@@ -63,13 +63,13 @@ pub(crate) fn step_of_code(code: &str) -> Step {
     }
     match code {
         // NPSHa y fluido.
-        "HM-DES-006" | "HM-DES-007" | "HM-DES-009" | "HM-DES-010" | "HM-DES-011"
-        | "HM-DES-012" | "HM-DES-018" | "HM-DES-022" => Step::Point,
+        "HM-DES-006" | "HM-DES-007" | "HM-DES-009" | "HM-DES-010" | "HM-DES-011" | "HM-DES-012"
+        | "HM-DES-018" | "HM-DES-022" => Step::Point,
         "HM-DES-027" | "HM-DES-051" => Step::Meridian,
         "HM-DES-036" | "HM-DES-050" => Step::Blade,
-        "HM-DES-023" | "HM-DES-024" | "HM-DES-037" | "HM-DES-038" | "HM-DES-039"
-        | "HM-DES-040" | "HM-DES-041" | "HM-DES-042" | "HM-DES-043" | "HM-DES-044"
-        | "HM-DES-045" | "HM-DES-046" | "HM-DES-047" | "HM-DES-048" => Step::Plan,
+        "HM-DES-023" | "HM-DES-024" | "HM-DES-037" | "HM-DES-038" | "HM-DES-039" | "HM-DES-040"
+        | "HM-DES-041" | "HM-DES-042" | "HM-DES-043" | "HM-DES-044" | "HM-DES-045"
+        | "HM-DES-046" | "HM-DES-047" | "HM-DES-048" => Step::Plan,
         "HM-DES-029" | "HM-DES-030" | "HM-DES-031" => Step::Performance,
         _ => Step::Main,
     }
@@ -225,14 +225,22 @@ pub(crate) fn step_tooltip(step: Step, state: &StepState) -> String {
                 parts.push(format!(
                     "{} {}",
                     state.errors,
-                    if state.errors == 1 { "error" } else { "errores" }
+                    if state.errors == 1 {
+                        "error"
+                    } else {
+                        "errores"
+                    }
                 ));
             }
             if state.warnings > 0 {
                 parts.push(format!(
                     "{} {}",
                     state.warnings,
-                    if state.warnings == 1 { "aviso" } else { "avisos" }
+                    if state.warnings == 1 {
+                        "aviso"
+                    } else {
+                        "avisos"
+                    }
                 ));
             }
             format!("{}: {}", step.title(), parts.join(", "))
@@ -299,7 +307,12 @@ mod tests {
     #[test]
     fn info_does_not_change_health() {
         let diagnostics = [diagnostic(Severity::Info, "HM-DES-051")];
-        let state = step_state(Step::Meridian, &Inputs::default(), &vec![], Some(&diagnostics));
+        let state = step_state(
+            Step::Meridian,
+            &Inputs::default(),
+            &vec![],
+            Some(&diagnostics),
+        );
         assert_eq!(state.health, Health::Ok);
     }
 
@@ -328,8 +341,7 @@ mod tests {
     #[test]
     fn summaries_give_the_essentials_of_each_step() {
         let inputs = Inputs::default();
-        let outcome =
-            crate::model::compute(&inputs, &crate::model::Basis::default()).unwrap();
+        let outcome = crate::model::compute(&inputs, &crate::model::Basis::default()).unwrap();
         let line = |step| step_summary(step, &inputs, Some(&outcome));
         assert!(line(Step::Main).starts_with("d2 ") && line(Step::Main).contains("b2 "));
         assert!(line(Step::Blade).contains("β1") && line(Step::Blade).contains("β2"));

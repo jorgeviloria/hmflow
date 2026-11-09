@@ -17,6 +17,7 @@ mod meridian_fillet;
 mod meridian_segments;
 mod model;
 mod plan;
+mod ribbon;
 mod session;
 mod step_panel;
 mod steps;

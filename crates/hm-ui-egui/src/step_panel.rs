@@ -117,10 +117,7 @@ fn step_row(ui: &mut egui::Ui, app: &mut App, step: Step, index: usize, last: bo
     job.wrap.break_anywhere = true;
     let galley = painter.layout_job(job);
     painter.galley(egui::pos2(text_x, rect.top() + 26.0), galley, weak);
-    if response
-        .on_hover_text(step_tooltip(step, &state))
-        .clicked()
-    {
+    if response.on_hover_text(step_tooltip(step, &state)).clicked() {
         app.step = step;
     }
 }

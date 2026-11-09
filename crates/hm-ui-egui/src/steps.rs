@@ -6,7 +6,7 @@
 use hm_core::{Diagnostic, Severity};
 use hm_project::Meridian;
 
-use crate::model::{FieldErrors, Inputs};
+use crate::model::{FieldErrors, Inputs, Outcome};
 
 /// Un paso del proceso, en el orden del cálculo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -180,6 +180,39 @@ pub(crate) fn step_state(
     }
 }
 
+/// Una línea con lo esencial del paso, para el panel de pasos. Sin
+/// resultado solo el punto de diseño tiene algo que decir: lo escrito.
+pub(crate) fn step_summary(step: Step, inputs: &Inputs, outcome: Option<&Outcome>) -> String {
+    let typed = |text: &str| {
+        let text = text.trim();
+        if text.is_empty() { "—" } else { text }.to_string()
+    };
+    if step == Step::Point {
+        return format!("{} · {}", typed(&inputs.q), typed(&inputs.h));
+    }
+    let Some(outcome) = outcome else {
+        return "sin datos".to_string();
+    };
+    let result = &outcome.result;
+    let mm = |meters: f64| format!("{:.0} mm", meters * 1000.0);
+    match step {
+        Step::Point => unreachable!("resuelto arriba"),
+        Step::Main => format!("d2 {} · b2 {}", mm(result.d2.si), mm(result.b2.si)),
+        Step::Meridian => format!("d1 {} · b1 {}", mm(result.d1.si), mm(result.b1.si)),
+        Step::Blade => format!(
+            "β1 {:.0}° · β2 {:.0}°",
+            result.beta1b.to_degrees(),
+            result.selection.beta2_deg
+        ),
+        Step::Plan => format!("Z {}", result.selection.blade_count),
+        Step::Performance => format!(
+            "P eje {:.1} kW · η {:.1} %",
+            result.p_shaft.si / 1000.0,
+            result.eta * 100.0
+        ),
+    }
+}
+
 /// El texto de la descripción emergente: dice con palabras lo que el icono
 /// y el color dicen sin ellas.
 pub(crate) fn step_tooltip(step: Step, state: &StepState) -> String {
@@ -290,6 +323,29 @@ mod tests {
         assert!(manual_values(Step::Meridian, &inputs).is_empty());
         inputs.meridian.hub_diameter = "20 mm".into();
         assert!(!manual_values(Step::Meridian, &inputs).is_empty());
+    }
+
+    #[test]
+    fn summaries_give_the_essentials_of_each_step() {
+        let inputs = Inputs::default();
+        let outcome =
+            crate::model::compute(&inputs, &crate::model::Basis::default()).unwrap();
+        let line = |step| step_summary(step, &inputs, Some(&outcome));
+        assert!(line(Step::Main).starts_with("d2 ") && line(Step::Main).contains("b2 "));
+        assert!(line(Step::Blade).contains("β1") && line(Step::Blade).contains("β2"));
+        assert!(line(Step::Plan).starts_with("Z "));
+        assert!(line(Step::Performance).contains("kW"));
+    }
+
+    #[test]
+    fn summary_without_result_only_the_point_speaks() {
+        let inputs = Inputs {
+            q: "1060 gpm".into(),
+            h: "".into(),
+            ..Inputs::default()
+        };
+        assert_eq!(step_summary(Step::Point, &inputs, None), "1060 gpm · —");
+        assert_eq!(step_summary(Step::Main, &inputs, None), "sin datos");
     }
 
     #[test]

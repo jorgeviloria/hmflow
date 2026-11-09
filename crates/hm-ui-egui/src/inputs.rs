@@ -23,13 +23,125 @@ fn inputs_content(ui: &mut egui::Ui, app: &mut App) {
     let mut changed = false;
     let errors = app.errors.clone();
     let eta_m_locked = app.session.basis.eta_m_is_locked();
-    for (field, label, hint) in [
-        (Field::Q, "Caudal Q", "1060 gpm"),
-        (Field::H, "Altura H", "83 m"),
-        (Field::N, "Velocidad n", "1750 rpm"),
-        (Field::Temperature, "Temperatura del agua, °C", "20"),
-        (Field::EtaM, "ηm cojinetes y cierre (vacío: Gülich)", "auto"),
-    ] {
+    card(ui, "Operación", |ui| {
+        changed |= point_boxes(
+            ui,
+            app,
+            &errors,
+            eta_m_locked,
+            &[
+                (Field::Q, "Caudal Q", "1060 gpm"),
+                (Field::H, "Altura H", "83 m"),
+                (Field::N, "Velocidad n", "1750 rpm"),
+            ],
+        );
+    });
+    card(ui, "Fluido y aspiración", |ui| {
+        changed |= point_boxes(
+            ui,
+            app,
+            &errors,
+            eta_m_locked,
+            &[(Field::Temperature, "Temperatura del agua, °C", "20")],
+        );
+        changed |= intake_boxes(ui, app, &errors);
+    });
+    card(ui, "Rendimiento mecánico", |ui| {
+        changed |= point_boxes(
+            ui,
+            app,
+            &errors,
+            eta_m_locked,
+            &[(Field::EtaM, "ηm cojinetes y cierre (vacío: Gülich)", "auto")],
+        );
+    });
+    ui.add_space(4.0);
+    changed |= casing_section(ui, app, &errors);
+    changed |= selections_section(ui, app, &errors);
+    if app.reselect_requested {
+        app.reselect_requested = false;
+        // El aviso del panel dice qué cambió o por qué no se pudo.
+        let _ = app.session.reselect();
+        changed = false;
+        app.recompute();
+    }
+    for (_, message) in errors.iter().filter(|(field, _)| *field == Field::General) {
+        ui.label(
+            RichText::new(message)
+                .small()
+                .color(ui.visuals().error_fg_color),
+        );
+    }
+    if changed {
+        app.session.edited();
+        app.recompute();
+    }
+    ui.separator();
+    ui.label(
+        RichText::new(
+            "Se recalcula al escribir. La densidad y la viscosidad salen de \
+                     la temperatura (Kell; IAPWS R12-08).",
+        )
+        .small()
+        .weak(),
+    );
+    if let Some(outcome) = &app.outcome {
+        ui.label(
+            RichText::new(format!("ρ = {:.1} kg/m³", outcome.input.rho.si))
+                .small()
+                .weak(),
+        );
+        if let Ok(Some(viscous)) = &outcome.viscous {
+            ui.label(
+                RichText::new(format!(
+                    "ν = {:.3} cSt · fH = {:.3} · fη = {:.3}",
+                    viscous.nu * 1e6,
+                    viscous.f_h,
+                    viscous.f_eta
+                ))
+                .small()
+                .weak(),
+            );
+        }
+    }
+}
+
+/// Una tarjeta del paso: título pequeño en mayúsculas y las cajas debajo.
+fn card(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) {
+    let palette = crate::theme::palette(ui.ctx());
+    egui::Frame::new()
+        .fill(palette.paper)
+        .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
+        .corner_radius(8.0)
+        .inner_margin(12.0)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            // Las cajas se hunden respecto a la tarjeta: con el mismo fondo
+            // desaparecerían.
+            ui.visuals_mut().extreme_bg_color = palette.background;
+            ui.visuals_mut().widgets.inactive.bg_stroke =
+                ui.visuals().widgets.noninteractive.bg_stroke;
+            ui.label(
+                RichText::new(title.to_uppercase())
+                    .small()
+                    .color(palette.text_weak),
+            );
+            ui.add_space(4.0);
+            add(ui);
+        });
+    ui.add_space(8.0);
+}
+
+/// Cajas de texto del punto de diseño. Devuelve si alguna cambió.
+fn point_boxes(
+    ui: &mut egui::Ui,
+    app: &mut App,
+    errors: &FieldErrors,
+    eta_m_locked: bool,
+    fields: &[(Field, &str, &str)],
+) -> bool {
+    let mut changed = false;
+    for &(field, label, hint) in fields {
         let value = match field {
             Field::Q => &mut app.session.inputs.q,
             Field::H => &mut app.session.inputs.h,
@@ -45,10 +157,16 @@ fn inputs_content(ui: &mut egui::Ui, app: &mut App) {
         // ηm en `locked` manda el archivo: escribir aquí no haría nada.
         let enabled = field != Field::EtaM || !eta_m_locked;
         ui.add_enabled_ui(enabled, |ui| {
-            changed |= text_box(ui, label, value, hint, error_of(&errors, field), label);
+            changed |= text_box(ui, label, value, hint, error_of(errors, field), label);
         });
     }
+    changed
+}
 
+/// De dónde sale el NPSHa: escrito o por la instalación de aspiración.
+fn intake_boxes(ui: &mut egui::Ui, app: &mut App, errors: &FieldErrors) -> bool {
+    let mut changed = false;
+    let errors = errors.clone();
     ui.label("NPSH disponible");
     ui.horizontal(|ui| {
         changed |= ui
@@ -113,55 +231,7 @@ fn inputs_content(ui: &mut egui::Ui, app: &mut App) {
             }
         }
     }
-    ui.add_space(4.0);
-    changed |= casing_section(ui, app, &errors);
-    changed |= selections_section(ui, app, &errors);
-    if app.reselect_requested {
-        app.reselect_requested = false;
-        // El aviso del panel dice qué cambió o por qué no se pudo.
-        let _ = app.session.reselect();
-        changed = false;
-        app.recompute();
-    }
-    for (_, message) in errors.iter().filter(|(field, _)| *field == Field::General) {
-        ui.label(
-            RichText::new(message)
-                .small()
-                .color(ui.visuals().error_fg_color),
-        );
-    }
-    if changed {
-        app.session.edited();
-        app.recompute();
-    }
-    ui.separator();
-    ui.label(
-        RichText::new(
-            "Se recalcula al escribir. La densidad y la viscosidad salen de \
-                     la temperatura (Kell; IAPWS R12-08).",
-        )
-        .small()
-        .weak(),
-    );
-    if let Some(outcome) = &app.outcome {
-        ui.label(
-            RichText::new(format!("ρ = {:.1} kg/m³", outcome.input.rho.si))
-                .small()
-                .weak(),
-        );
-        if let Ok(Some(viscous)) = &outcome.viscous {
-            ui.label(
-                RichText::new(format!(
-                    "ν = {:.3} cSt · fH = {:.3} · fη = {:.3}",
-                    viscous.nu * 1e6,
-                    viscous.f_h,
-                    viscous.f_eta
-                ))
-                .small()
-                .weak(),
-            );
-        }
-    }
+    changed
 }
 
 /// Bloque de la carcasa. Plegado sin carcasa. Devuelve si algo cambió.

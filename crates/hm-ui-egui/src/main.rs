@@ -17,6 +17,7 @@ mod meridian_segments;
 mod model;
 mod plan;
 mod session;
+mod steps;
 mod summary;
 mod theme;
 

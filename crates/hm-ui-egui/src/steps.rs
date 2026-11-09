@@ -280,9 +280,11 @@ mod tests {
 
     #[test]
     fn manual_values_are_listed_per_step() {
-        let mut inputs = Inputs::default();
-        inputs.phi = "0.08".into();
-        inputs.beta_bow1 = "6 deg".into();
+        let mut inputs = Inputs {
+            phi: "0.08".into(),
+            beta_bow1: "6 deg".into(),
+            ..Inputs::default()
+        };
         assert_eq!(manual_values(Step::Main, &inputs), ["φ"]);
         assert_eq!(manual_values(Step::Blade, &inputs), ["desviación de β"]);
         assert!(manual_values(Step::Meridian, &inputs).is_empty());

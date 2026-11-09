@@ -1,4 +1,4 @@
-//! Panel de entradas: punto de diseño, carcasa, selecciones y medidas.
+//! Paso «Punto de diseño»: punto de diseño, carcasa, selecciones y medidas.
 
 use eframe::egui;
 use egui::RichText;
@@ -10,13 +10,13 @@ use crate::model::{
     SUCTION_BOXES, suction_box_error, suction_group_errors,
 };
 
-pub(super) fn inputs_panel(ui: &mut egui::Ui, app: &mut App) {
-    egui::Panel::left("inputs")
-        .resizable(true)
-        .default_size(220.0)
-        .show(ui, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| inputs_content(ui, app));
-        });
+/// El paso «Punto de diseño»: las entradas en el panel central.
+pub(super) fn point_view(ui: &mut egui::Ui, app: &mut App) {
+    egui::ScrollArea::vertical().show(ui, |ui| {
+        // Las cajas no ganan nada con ocupar todo el ancho del lienzo.
+        ui.set_max_width(440.0);
+        inputs_content(ui, app);
+    });
 }
 
 fn inputs_content(ui: &mut egui::Ui, app: &mut App) {
@@ -262,7 +262,7 @@ fn casing_boxes(
 }
 
 /// El mensaje de error de un campo, si lo hay.
-fn error_of(errors: &FieldErrors, field: Field) -> Option<&str> {
+pub(super) fn error_of(errors: &FieldErrors, field: Field) -> Option<&str> {
     errors
         .iter()
         .find(|(which, _)| *which == field)
@@ -273,7 +273,7 @@ fn error_of(errors: &FieldErrors, field: Field) -> Option<&str> {
 ///
 /// `id` fija la identidad de la caja: sin él egui la saca de su posición y dos
 /// cajas de modos distintos en el mismo lugar se pasarían el foco.
-fn text_box(
+pub(super) fn text_box(
     ui: &mut egui::Ui,
     label: &str,
     value: &mut String,

@@ -1,0 +1,74 @@
+//! Panel de pasos del proceso: icono de estado, título y valores a mano.
+
+use eframe::egui;
+use egui::{Color32, RichText};
+
+use crate::App;
+use crate::steps::{Health, Step, step_state, step_tooltip};
+
+pub(super) fn step_panel(ui: &mut egui::Ui, app: &mut App) {
+    egui::Panel::left("steps")
+        .resizable(false)
+        .exact_size(190.0)
+        .show(ui, |ui| {
+            ui.add_space(4.0);
+            ui.label(RichText::new("Proceso de diseño").strong());
+            ui.add_space(4.0);
+            for step in Step::ALL {
+                step_row(ui, app, step);
+            }
+        });
+}
+
+fn step_row(ui: &mut egui::Ui, app: &mut App, step: Step) {
+    let state = step_state(
+        step,
+        &app.session.inputs,
+        &app.errors,
+        app.step_diagnostics(),
+    );
+    let color = health_color(ui, state.health);
+    let copper = crate::theme::palette(ui.ctx()).copper;
+    let mut title = egui::text::LayoutJob::default();
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    title.append(
+        health_icon(state.health),
+        0.0,
+        egui::TextFormat::simple(font.clone(), color),
+    );
+    title.append(
+        &format!("  {}", step.title()),
+        0.0,
+        egui::TextFormat::simple(font.clone(), ui.visuals().text_color()),
+    );
+    if !state.manual.is_empty() {
+        title.append(" ●", 0.0, egui::TextFormat::simple(font, copper));
+    }
+    let response = ui
+        .add_sized(
+            [ui.available_width(), 26.0],
+            egui::Button::selectable(app.step == step, title),
+        )
+        .on_hover_text(step_tooltip(step, &state));
+    if response.clicked() {
+        app.step = step;
+    }
+}
+
+fn health_icon(health: Health) -> &'static str {
+    match health {
+        Health::Ok => "✓",
+        Health::Warning => "!",
+        Health::Error => "✗",
+        Health::NoData => "–",
+    }
+}
+
+fn health_color(ui: &egui::Ui, health: Health) -> Color32 {
+    match health {
+        Health::Ok => crate::theme::palette(ui.ctx()).ok,
+        Health::Warning => ui.visuals().warn_fg_color,
+        Health::Error => ui.visuals().error_fg_color,
+        Health::NoData => ui.visuals().weak_text_color(),
+    }
+}

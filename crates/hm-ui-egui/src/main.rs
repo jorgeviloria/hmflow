@@ -17,6 +17,7 @@ mod meridian_segments;
 mod model;
 mod plan;
 mod session;
+mod step_panel;
 mod steps;
 mod summary;
 mod theme;
@@ -26,11 +27,13 @@ use hm_formula::Registry;
 
 use model::{FieldErrors, Outcome, compute};
 use session::Session;
+use step_panel::step_panel;
+use steps::Step;
 
 use bar::top_bar;
 use curves::curves;
 use diagnostics::diagnostics_panel;
-use inputs::inputs_panel;
+use inputs::point_view;
 use inspector::inspector_panel;
 use meridian::meridian_view;
 use plan::plan_view;
@@ -59,20 +62,12 @@ fn main() -> eframe::Result {
     )
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Tab {
-    Summary,
-    Curves,
-    Geometry,
-    Meridian,
-}
-
 struct App {
     session: Session,
     outcome: Option<Outcome>,
     errors: FieldErrors,
     selected: &'static str,
-    tab: Tab,
+    step: Step,
     registry: Registry,
     /// Captura de pantalla para revisar la interfaz sin abrirla a mano.
     capture: Option<Capture>,
@@ -83,7 +78,7 @@ struct App {
     beta_history: blade_beta::BetaHistory,
 }
 
-/// `HMF_SCREENSHOT=ruta.ppm` (y opcionalmente `HMF_TAB=curves|geometry|meridian`)
+/// `HMF_SCREENSHOT=ruta.ppm` (y opcionalmente `HMF_TAB=point|main|meridian|blade|plan|performance`)
 /// guarda la ventana en PPM tras unos fotogramas y cierra la aplicación.
 struct Capture {
     path: std::path::PathBuf,
@@ -98,12 +93,7 @@ impl App {
             outcome: None,
             errors: FieldErrors::new(),
             selected: "d2",
-            tab: match std::env::var("HMF_TAB").as_deref() {
-                Ok("curves") => Tab::Curves,
-                Ok("geometry") => Tab::Geometry,
-                Ok("meridian") => Tab::Meridian,
-                _ => Tab::Summary,
-            },
+            step: steps::step_from_env(std::env::var("HMF_TAB").ok().as_deref()),
             registry: Registry::all(),
             capture: std::env::var_os("HMF_SCREENSHOT").map(|path| Capture {
                 path: path.into(),
@@ -180,6 +170,20 @@ impl App {
     }
 }
 
+impl App {
+    /// Los avisos que valen ahora: los del archivo abierto sustituyen a los de
+    /// `compute` hasta que cambia una caja, igual que en el panel de avisos.
+    fn step_diagnostics(&self) -> Option<&[hm_core::Diagnostic]> {
+        let outcome = self.outcome.as_ref()?;
+        Some(
+            self.session
+                .opened_diagnostics
+                .as_deref()
+                .unwrap_or(&outcome.diagnostics),
+        )
+    }
+}
+
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         if let Some(capture) = &mut self.capture {
@@ -191,30 +195,31 @@ impl eframe::App for App {
             ui.ctx()
                 .send_viewport_cmd(egui::ViewportCommand::Title(title));
         }
-        inputs_panel(ui, self);
+        step_panel(ui, self);
         inspector_panel(ui, self);
         diagnostics_panel(ui, self);
         let mut meridian_edited = false;
         egui::CentralPanel::default().show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.tab, Tab::Summary, "Resumen");
-                ui.selectable_value(&mut self.tab, Tab::Curves, "Curvas");
-                ui.selectable_value(&mut self.tab, Tab::Geometry, "Geometría");
-                ui.selectable_value(&mut self.tab, Tab::Meridian, "Meridiano");
-            });
+            ui.heading(self.step.title());
             ui.separator();
+            // Las entradas se corrigen aunque no haya resultado.
+            if self.step == Step::Point {
+                point_view(ui, self);
+                return;
+            }
             let Some(outcome) = &self.outcome else {
                 ui.label("Sin diseño todavía: corrige las entradas.");
                 return;
             };
-            match self.tab {
-                Tab::Summary => {
+            match self.step {
+                Step::Point => {}
+                Step::Main => {
                     egui::ScrollArea::vertical().show(ui, |ui| {
                         summary(ui, outcome, &mut self.selected);
                     });
                 }
-                Tab::Curves => curves(ui, outcome),
-                Tab::Geometry => {
+                Step::Performance => curves(ui, outcome),
+                Step::Blade => {
                     if blade_beta::blade_beta_view(
                         ui,
                         outcome,
@@ -223,9 +228,9 @@ impl eframe::App for App {
                     ) {
                         meridian_edited = true;
                     }
-                    plan_view(ui, outcome);
                 }
-                Tab::Meridian => {
+                Step::Plan => plan_view(ui, outcome),
+                Step::Meridian => {
                     if meridian_view(
                         ui,
                         outcome,

@@ -30,13 +30,6 @@ pub(super) fn top_bar(ui: &mut egui::Ui, app: &mut App) {
     let mut export_meridian = false;
     egui::Panel::top("top").show(ui, |ui| {
         let menu = file_menu(ui);
-        new_design |= menu.new_design;
-        open |= menu.open;
-        save_file |= menu.save;
-        save_as |= menu.save_as;
-        export_file |= menu.export_report;
-        export_geometry |= menu.export_geometry;
-        export_meridian |= menu.export_meridian;
         ui.horizontal(|ui| {
             ui.heading("HidroMac Flow");
             if let Some(name) = app.session.bar_label() {
@@ -45,11 +38,16 @@ pub(super) fn top_bar(ui: &mut egui::Ui, app: &mut App) {
             ui.label(
                 RichText::new(format!("Diseño preliminar end-suction · método {}", METHOD)).weak(),
             );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let (text, color) = status(ui, app);
-                ui.label(RichText::new(text).strong().color(color));
-            });
         });
+        ui.separator();
+        let menu = menu.merge(crate::ribbon::ribbon(ui, app));
+        new_design |= menu.new_design;
+        open |= menu.open;
+        save_file |= menu.save;
+        save_as |= menu.save_as;
+        export_file |= menu.export_report;
+        export_geometry |= menu.export_geometry;
+        export_meridian |= menu.export_meridian;
         if let Some(notice) = app.session.discard_notice() {
             ui.label(RichText::new(notice).color(ui.visuals().error_fg_color));
         }
@@ -124,14 +122,39 @@ fn pressed_once(ctx: &egui::Context, shortcut: egui::KeyboardShortcut) -> bool {
     })
 }
 
-struct MenuChoice {
-    new_design: bool,
-    open: bool,
-    save: bool,
-    save_as: bool,
-    export_report: bool,
-    export_geometry: bool,
-    export_meridian: bool,
+#[derive(Default)]
+pub(super) struct MenuChoice {
+    pub(super) new_design: bool,
+    pub(super) open: bool,
+    pub(super) save: bool,
+    pub(super) save_as: bool,
+    pub(super) export_report: bool,
+    pub(super) export_geometry: bool,
+    pub(super) export_meridian: bool,
+}
+
+impl MenuChoice {
+    /// Lo pedido por el menú o por la cinta: cualquiera de las dos vale.
+    pub(super) fn merge(self, other: MenuChoice) -> MenuChoice {
+        MenuChoice {
+            new_design: self.new_design || other.new_design,
+            open: self.open || other.open,
+            save: self.save || other.save,
+            save_as: self.save_as || other.save_as,
+            export_report: self.export_report || other.export_report,
+            export_geometry: self.export_geometry || other.export_geometry,
+            export_meridian: self.export_meridian || other.export_meridian,
+        }
+    }
+}
+
+/// El icono que acompaña al texto del estado global.
+pub(super) fn status_icon(text: &str) -> &'static str {
+    match text {
+        "SIN AVISOS" => crate::icons::OK,
+        "REVISAR AVISOS" => crate::icons::WARNING,
+        _ => crate::icons::ERROR,
+    }
 }
 
 /// Archivo → Nuevo, Abrir…, Guardar, Guardar como…, Exportar informe… y
@@ -333,7 +356,7 @@ fn choose_and_export_geometry(app: &mut App) {
     let _ = app.session.export_to(&path, &csv, "csv");
 }
 
-fn status(ui: &egui::Ui, app: &App) -> (&'static str, Color32) {
+pub(super) fn status(ui: &egui::Ui, app: &App) -> (&'static str, Color32) {
     let visuals = ui.visuals();
     let ok = crate::theme::palette(ui.ctx()).ok;
     let Some(outcome) = &app.outcome else {
@@ -376,6 +399,30 @@ fn status(ui: &egui::Ui, app: &App) -> (&'static str, Color32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn menu_and_ribbon_choices_merge_field_by_field() {
+        let menu = MenuChoice {
+            open: true,
+            export_geometry: true,
+            ..MenuChoice::default()
+        };
+        let ribbon = MenuChoice {
+            save: true,
+            ..MenuChoice::default()
+        };
+        let merged = menu.merge(ribbon);
+        assert!(merged.open && merged.save && merged.export_geometry);
+        assert!(!merged.new_design && !merged.save_as && !merged.export_report);
+    }
+
+    #[test]
+    fn status_icon_matches_the_status_text() {
+        assert_eq!(status_icon("SIN AVISOS"), crate::icons::OK);
+        assert_eq!(status_icon("REVISAR AVISOS"), crate::icons::WARNING);
+        assert_eq!(status_icon("ERRORES"), crate::icons::ERROR);
+        assert_eq!(status_icon("SIN DISEÑO"), crate::icons::ERROR);
+    }
 
     fn key_event(key: egui::Key, pressed: bool) -> egui::RawInput {
         egui::RawInput {

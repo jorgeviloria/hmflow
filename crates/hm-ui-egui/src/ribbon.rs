@@ -1,12 +1,12 @@
 //! Cinta superior: acciones con iconos, resultados clave y estado.
-// Se quita al pintar la cinta (tarea 4 de B1).
-#![allow(dead_code)]
 //!
-//! Esta primera parte es lógica pura (las fichas de resultados); el pintado
-//! llega con la cinta misma.
+//! La lógica (fichas, tema, deshacer del paso) es pura y se prueba sin pintar;
+//! `ribbon` solo la dibuja y devuelve qué acciones de archivo se pidieron.
 
 use eframe::egui;
 
+use crate::App;
+use crate::bar::{MenuChoice, status, status_icon};
 use crate::blade_beta::{BetaHistory, BetaSnapshot};
 use crate::icons;
 use crate::meridian;
@@ -128,6 +128,237 @@ pub(crate) fn redo_step(step: Step, inputs: &mut Inputs, histories: &mut Histori
         }
         _ => false,
     }
+}
+
+const BUTTON_HEIGHT: f32 = 50.0;
+const FIGURE_WIDTH: f32 = 84.0;
+
+/// Un botón de cinta: icono de 22 px sobre una etiqueta de 11 px. Sin
+/// etiqueta (cinta estrecha) queda solo el icono.
+fn ribbon_button(
+    ui: &mut egui::Ui,
+    icon: &str,
+    label: &str,
+    enabled: bool,
+    show_label: bool,
+    tooltip: &str,
+) -> egui::Response {
+    let width = if show_label { 58.0 } else { 34.0 };
+    let sense = if enabled {
+        egui::Sense::click()
+    } else {
+        egui::Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, BUTTON_HEIGHT), sense);
+    let visuals = ui.visuals();
+    let color = if enabled {
+        visuals.text_color()
+    } else {
+        visuals.weak_text_color().gamma_multiply(0.6)
+    };
+    if enabled && response.hovered() {
+        ui.painter()
+            .rect_filled(rect, 6.0, visuals.widgets.hovered.weak_bg_fill);
+    }
+    let icon_y = if show_label {
+        rect.top() + 18.0
+    } else {
+        rect.center().y
+    };
+    ui.painter().text(
+        egui::pos2(rect.center().x, icon_y),
+        egui::Align2::CENTER_CENTER,
+        icon,
+        egui::FontId::proportional(22.0),
+        color,
+    );
+    if show_label {
+        ui.painter().text(
+            egui::pos2(rect.center().x, rect.bottom() - 9.0),
+            egui::Align2::CENTER_CENTER,
+            label,
+            egui::TextStyle::Small.resolve(ui.style()),
+            color,
+        );
+    }
+    response.on_hover_text(tooltip)
+}
+
+/// Un grupo: sus botones en fila y el nombre del grupo debajo.
+fn group(ui: &mut egui::Ui, name: &str, add: impl FnOnce(&mut egui::Ui)) {
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(2.0, 0.0);
+        ui.horizontal(add);
+        ui.label(egui::RichText::new(name).small().weak());
+    });
+    ui.separator();
+}
+
+/// La cinta: acciones con icono, resultados clave y estado. Devuelve las
+/// acciones de archivo pedidas; `top_bar` las ejecuta junto con las del menú.
+pub(super) fn ribbon(ui: &mut egui::Ui, app: &mut App) -> MenuChoice {
+    let mut choice = MenuChoice::default();
+    let show_labels = ui.available_width() > 1180.0;
+    let step = app.step;
+    ui.horizontal(|ui| {
+        group(ui, "Proyecto", |ui| {
+            let b = |ui: &mut egui::Ui, icon, label, tip: &str| {
+                ribbon_button(ui, icon, label, true, show_labels, tip).clicked()
+            };
+            choice.new_design = b(ui, icons::NEW, "Nuevo", "Nuevo diseño (⌘N)");
+            choice.open = b(ui, icons::OPEN, "Abrir", "Abrir un proyecto (⌘O)");
+            choice.save = b(ui, icons::SAVE, "Guardar", "Guardar (⌘S)");
+            choice.save_as = b(ui, icons::SAVE_AS, "Guardar como", "Guardar como…");
+            choice.export_report = b(ui, icons::EXPORT, "Exportar", "Exportar informe (⌘E)");
+        });
+        let (can_undo, can_redo) = {
+            let histories = Histories {
+                meridian: &mut app.meridian_history,
+                beta: &mut app.beta_history,
+            };
+            (
+                can_undo_step(step, &histories),
+                can_redo_step(step, &histories),
+            )
+        };
+        let (mut undo, mut redo) = (false, false);
+        group(ui, "Edición", |ui| {
+            undo = ribbon_button(
+                ui,
+                icons::UNDO,
+                "Deshacer",
+                can_undo,
+                show_labels,
+                "Deshacer en este paso (⌘Z)",
+            )
+            .clicked();
+            redo = ribbon_button(
+                ui,
+                icons::REDO,
+                "Rehacer",
+                can_redo,
+                show_labels,
+                "Rehacer en este paso (⇧⌘Z)",
+            )
+            .clicked();
+        });
+        let mut edited = false;
+        {
+            let mut histories = Histories {
+                meridian: &mut app.meridian_history,
+                beta: &mut app.beta_history,
+            };
+            if undo {
+                edited |= undo_step(step, &mut app.session.inputs, &mut histories);
+            }
+            if redo {
+                edited |= redo_step(step, &mut app.session.inputs, &mut histories);
+            }
+        }
+        group(ui, "Vista", |ui| {
+            let preference = ui.ctx().options(|o| o.theme_preference);
+            if ribbon_button(
+                ui,
+                theme_icon(preference),
+                "Tema",
+                true,
+                show_labels,
+                "Tema: sistema, claro u oscuro",
+            )
+            .clicked()
+            {
+                ui.ctx().set_theme(next_theme(preference));
+            }
+        });
+        let mut reselect = false;
+        group(ui, "Cálculo", |ui| {
+            reselect = ribbon_button(
+                ui,
+                icons::RESELECT,
+                "Reelegir",
+                app.session.project.is_some(),
+                show_labels,
+                "Reelegir con el motor lo que esté en manual (necesita un archivo abierto)",
+            )
+            .clicked();
+        });
+        if reselect {
+            // El aviso del panel dice qué cambió o por qué no se pudo.
+            let _ = app.session.reselect();
+            app.recompute();
+        }
+        if edited {
+            app.session.edited();
+            app.recompute();
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            status_pill(ui, app);
+            ui.add_space(8.0);
+            for figure in key_figures(app.outcome.as_ref()).iter().rev() {
+                if let (true, Some(key)) = (figure_cell(ui, figure), figure.key) {
+                    app.selected = key;
+                }
+            }
+        });
+    });
+    choice
+}
+
+/// Una ficha de resultado: etiqueta pequeña sobre el valor, en un rectángulo
+/// de ancho fijo. `true` si la pulsaron.
+fn figure_cell(ui: &mut egui::Ui, figure: &Figure) -> bool {
+    let sense = if figure.key.is_some() {
+        egui::Sense::click()
+    } else {
+        egui::Sense::hover()
+    };
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(FIGURE_WIDTH, BUTTON_HEIGHT - 8.0), sense);
+    let visuals = ui.visuals();
+    if figure.key.is_some() && response.hovered() {
+        ui.painter()
+            .rect_filled(rect, 6.0, visuals.widgets.hovered.weak_bg_fill);
+    }
+    let weak = visuals.weak_text_color();
+    let strong = visuals.strong_text_color();
+    ui.painter().text(
+        egui::pos2(rect.left() + 6.0, rect.top() + 11.0),
+        egui::Align2::LEFT_CENTER,
+        figure.label,
+        egui::TextStyle::Small.resolve(ui.style()),
+        weak,
+    );
+    ui.painter().text(
+        egui::pos2(rect.left() + 6.0, rect.top() + 29.0),
+        egui::Align2::LEFT_CENTER,
+        &figure.value,
+        egui::TextStyle::Monospace.resolve(ui.style()),
+        strong,
+    );
+    if figure.key.is_none() {
+        return false;
+    }
+    response
+        .on_hover_text("Ver fórmula y fuente en el inspector")
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
+}
+
+/// El estado global: icono y texto sobre un fondo tenue de su color.
+fn status_pill(ui: &mut egui::Ui, app: &App) {
+    let (text, color) = status(ui, app);
+    egui::Frame::new()
+        .fill(color.gamma_multiply(0.15))
+        .corner_radius(10.0)
+        .inner_margin(egui::Margin::symmetric(8, 3))
+        .show(ui, |ui| {
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(format!("{}  {text}", status_icon(text))).color(color),
+                )
+                .wrap_mode(egui::TextWrapMode::Extend),
+            );
+        });
 }
 
 #[cfg(test)]

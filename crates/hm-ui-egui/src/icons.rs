@@ -67,7 +67,7 @@ mod tests {
             let galley = ui.painter().layout_no_wrap(
                 SAVE.to_string(),
                 egui::FontId::proportional(20.0),
-                egui::Color32::WHITE,
+                ui.visuals().text_color(),
             );
             width = galley.size().x;
         });

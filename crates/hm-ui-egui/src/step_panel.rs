@@ -11,7 +11,7 @@ use crate::steps::{Health, Step, step_state, step_tooltip};
 pub(super) fn step_panel(ui: &mut egui::Ui, app: &mut App) {
     egui::Panel::left("steps")
         .resizable(false)
-        .exact_size(190.0)
+        .exact_size(230.0)
         .show(ui, |ui| {
             ui.add_space(4.0);
             ui.label(RichText::new("Proceso de diseño").strong());
@@ -50,10 +50,11 @@ fn step_row(ui: &mut egui::Ui, app: &mut App, step: Step) {
         title.append(" ●", 0.0, egui::TextFormat::simple(font, copper));
     }
     let response = ui
-        .add_sized(
-            [ui.available_width(), 26.0],
-            egui::Button::selectable(app.step == step, title),
+        .with_layout(
+            egui::Layout::top_down_justified(egui::Align::LEFT),
+            |ui| ui.selectable_label(app.step == step, title),
         )
+        .inner
         .on_hover_text(step_tooltip(step, &state));
     if response.clicked() {
         app.step = step;
@@ -94,7 +95,7 @@ fn design_point_line(ui: &mut egui::Ui, app: &mut App) {
     let title = point_line_title(&inputs.q, &inputs.h, &inputs.n);
     let errors = app.errors.clone();
     let mut changed = false;
-    egui::CollapsingHeader::new(title)
+    egui::CollapsingHeader::new(RichText::new(title).small())
         .id_salt("point_line")
         .default_open(false)
         .show(ui, |ui| {

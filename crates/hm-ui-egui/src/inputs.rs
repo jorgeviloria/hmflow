@@ -20,8 +20,6 @@ pub(super) fn point_view(ui: &mut egui::Ui, app: &mut App) {
 }
 
 fn inputs_content(ui: &mut egui::Ui, app: &mut App) {
-    ui.heading("Punto de diseño");
-    ui.add_space(4.0);
     let mut changed = false;
     let errors = app.errors.clone();
     let eta_m_locked = app.session.basis.eta_m_is_locked();

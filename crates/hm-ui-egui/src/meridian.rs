@@ -256,7 +256,7 @@ impl History {
         !self.undo.is_empty()
     }
 
-    fn can_redo(&self) -> bool {
+    pub(super) fn can_redo(&self) -> bool {
         !self.redo.is_empty()
     }
 
@@ -272,7 +272,7 @@ impl History {
     }
 
     /// Rehace el paso deshecho; `false` si no hay.
-    fn redo(&mut self, boxes: &mut Meridian) -> bool {
+    pub(super) fn redo(&mut self, boxes: &mut Meridian) -> bool {
         let Some(next) = self.redo.pop() else {
             return false;
         };

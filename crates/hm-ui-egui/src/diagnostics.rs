@@ -7,6 +7,16 @@ use hm_core::Severity;
 use crate::App;
 use crate::model;
 
+/// «1 error», «3 avisos»…: el texto completo de un recuento, para el tooltip.
+fn count_label(severity: Severity, number: usize) -> String {
+    let (one, many) = match severity {
+        Severity::Error | Severity::Blocking => ("error", "errores"),
+        Severity::Warning => ("aviso", "avisos"),
+        Severity::Info => ("informativo", "informativos"),
+    };
+    format!("{number} {}", if number == 1 { one } else { many })
+}
+
 /// El panel de avisos va plegado: solo la fila con los recuentos, para dejar
 /// el alto a los dibujos. Se abre con la flecha; los errores no se ocultan
 /// del todo, porque el recuento se pone en rojo.
@@ -49,16 +59,33 @@ pub(super) fn diagnostics_panel(ui: &mut egui::Ui, app: &App) {
                 {
                     ui.data_mut(|data| data.insert_temp(open_id, !open));
                 }
-                let text = RichText::new(format!(
-                    "{errors} errores · {} avisos · {} informativos",
-                    count(Severity::Warning),
-                    count(Severity::Info)
-                ));
-                ui.label(if errors > 0 {
-                    text.color(ui.visuals().error_fg_color)
-                } else {
-                    text
-                });
+                let weak = ui.visuals().weak_text_color();
+                let counts = [
+                    (
+                        crate::icons::ERROR,
+                        Severity::Error,
+                        errors,
+                        ui.visuals().error_fg_color,
+                    ),
+                    (
+                        crate::icons::WARNING,
+                        Severity::Warning,
+                        count(Severity::Warning),
+                        ui.visuals().warn_fg_color,
+                    ),
+                    (
+                        crate::icons::INFO,
+                        Severity::Info,
+                        count(Severity::Info),
+                        weak,
+                    ),
+                ];
+                for (icon, severity, number, color) in counts {
+                    // Con cero no hay nada que avisar: el icono se apaga.
+                    let color = if number == 0 { weak } else { color };
+                    ui.label(RichText::new(format!("{icon} {number}")).color(color))
+                        .on_hover_text(count_label(severity, number));
+                }
             });
             if !open {
                 return;
@@ -94,4 +121,18 @@ pub(super) fn diagnostics_panel(ui: &mut egui::Ui, app: &App) {
                 }
             });
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn count_label_uses_the_right_plural() {
+        assert_eq!(count_label(Severity::Error, 1), "1 error");
+        assert_eq!(count_label(Severity::Error, 0), "0 errores");
+        assert_eq!(count_label(Severity::Warning, 2), "2 avisos");
+        assert_eq!(count_label(Severity::Info, 1), "1 informativo");
+        assert_eq!(count_label(Severity::Info, 4), "4 informativos");
+    }
 }

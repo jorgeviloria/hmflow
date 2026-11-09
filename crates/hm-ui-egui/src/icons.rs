@@ -1,6 +1,4 @@
 //! Iconos de contorno (Phosphor) para la cinta y las barras.
-// Se quita al estrenarlos en la cinta (tarea 4 de B1).
-#![allow(dead_code)]
 
 use eframe::egui;
 use egui_phosphor::regular;

@@ -184,6 +184,7 @@ fn style(theme: egui::Theme) -> egui::Style {
 
 /// Registra los dos temas y deja que el sistema elija el activo.
 pub(crate) fn install(ctx: &egui::Context) {
+    crate::icons::install_fonts(ctx);
     ctx.set_style_of(egui::Theme::Light, style(egui::Theme::Light));
     ctx.set_style_of(egui::Theme::Dark, style(egui::Theme::Dark));
     ctx.set_theme(egui::ThemePreference::System);

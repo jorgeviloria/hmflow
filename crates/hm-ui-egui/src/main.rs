@@ -7,6 +7,7 @@ mod bar;
 mod blade_beta;
 mod curves;
 mod diagnostics;
+mod icons;
 mod inputs;
 mod inspector;
 mod meridian;

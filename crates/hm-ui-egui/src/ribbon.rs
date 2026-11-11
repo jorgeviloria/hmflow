@@ -132,6 +132,19 @@ pub(crate) fn redo_step(step: Step, inputs: &mut Inputs, histories: &mut Histori
 
 const BUTTON_HEIGHT: f32 = 50.0;
 const FIGURE_WIDTH: f32 = 84.0;
+/// Ancho mínimo de una ficha: cabe «71.2 kW» en monoespaciada.
+const FIGURE_MIN: f32 = 64.0;
+
+/// Cuántas fichas caben en `available` y con qué ancho: primero se estrechan
+/// hasta `FIGURE_MIN`; si aun así no caben las cinco, se quedan las primeras.
+fn figure_fit(available: f32, spacing: f32) -> (usize, f32) {
+    let width = available / 5.0 - spacing;
+    if width >= FIGURE_MIN {
+        return (5, width.min(FIGURE_WIDTH));
+    }
+    let count = (available.max(0.0) / (FIGURE_MIN + spacing)).floor() as usize;
+    (count.min(5), FIGURE_MIN)
+}
 
 /// Un botón de cinta: icono de 22 px sobre una etiqueta de 11 px. Sin
 /// etiqueta (cinta estrecha) queda solo el icono.
@@ -294,8 +307,10 @@ pub(super) fn ribbon(ui: &mut egui::Ui, app: &mut App) -> MenuChoice {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             status_pill(ui, app);
             ui.add_space(8.0);
-            for figure in key_figures(app.outcome.as_ref()).iter().rev() {
-                if let (true, Some(key)) = (figure_cell(ui, figure), figure.key) {
+            let (count, width) = figure_fit(ui.available_width(), ui.spacing().item_spacing.x);
+            let figures = key_figures(app.outcome.as_ref());
+            for figure in figures[..count].iter().rev() {
+                if let (true, Some(key)) = (figure_cell(ui, figure, width), figure.key) {
                     app.selected = key;
                 }
             }
@@ -305,15 +320,14 @@ pub(super) fn ribbon(ui: &mut egui::Ui, app: &mut App) -> MenuChoice {
 }
 
 /// Una ficha de resultado: etiqueta pequeña sobre el valor, en un rectángulo
-/// de ancho fijo. `true` si la pulsaron.
-fn figure_cell(ui: &mut egui::Ui, figure: &Figure) -> bool {
+/// de ancho `width`. `true` si la pulsaron.
+fn figure_cell(ui: &mut egui::Ui, figure: &Figure, width: f32) -> bool {
     let sense = if figure.key.is_some() {
         egui::Sense::click()
     } else {
         egui::Sense::hover()
     };
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(FIGURE_WIDTH, BUTTON_HEIGHT - 8.0), sense);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, BUTTON_HEIGHT - 8.0), sense);
     let visuals = ui.visuals();
     if figure.key.is_some() && response.hovered() {
         ui.painter()
@@ -365,6 +379,17 @@ fn status_pill(ui: &mut egui::Ui, app: &App) {
 mod tests {
     use super::*;
     use crate::model::{Basis, compute};
+
+    #[test]
+    fn figures_shrink_and_then_drop_to_fit() {
+        // Con sitio de sobra, las cinco a ancho completo.
+        assert_eq!(figure_fit(1000.0, 4.0), (5, FIGURE_WIDTH));
+        // Algo menos: las cinco, más estrechas.
+        assert_eq!(figure_fit(5.0 * (70.0 + 4.0), 4.0), (5, 70.0));
+        // Menos que el mínimo para cinco: solo las que caben, al mínimo.
+        assert_eq!(figure_fit(3.0 * (FIGURE_MIN + 4.0), 4.0), (3, FIGURE_MIN));
+        assert_eq!(figure_fit(0.0, 4.0).0, 0);
+    }
 
     #[test]
     fn figures_without_result_are_dashes() {

@@ -66,15 +66,12 @@ fn main() -> eframe::Result {
         "HidroMac Flow",
         options,
         Box::new(|cc| {
-            let settings = settings::Settings::default().with_env(&|k| std::env::var(k).ok());
+            let (settings, settings_path) =
+                settings::startup(egui::os::OperatingSystem::from_target_os(), &|k| {
+                    std::env::var(k).ok()
+                });
             settings.apply(&cc.egui_ctx);
-            cc.egui_ctx.set_theme(egui::ThemePreference::System);
-            if let Some(preference) =
-                theme::theme_from_env(std::env::var("HMF_THEME").ok().as_deref())
-            {
-                cc.egui_ctx.set_theme(preference);
-            }
-            Ok(Box::new(App::new(cc, settings)))
+            Ok(Box::new(App::new(cc, settings, settings_path)))
         }),
     )
 }
@@ -106,6 +103,11 @@ struct App {
     view3d: view3d::View3d,
     /// Lo que elige el usuario (tipografía, de momento).
     settings: settings::Settings,
+    /// Dónde se guarda `settings`; `None` en las capturas.
+    settings_path: Option<std::path::PathBuf>,
+    /// Por qué no se pudo guardar la última vez, para el modal (Tarea 8).
+    #[allow(dead_code)] // lo muestra el modal de Configuración
+    settings_error: Option<String>,
 }
 
 /// `HMF_SCREENSHOT=ruta.ppm` (y opcionalmente `HMF_TAB=curves|geometry|meridian|model3d`)
@@ -117,7 +119,25 @@ struct Capture {
 }
 
 impl App {
-    fn new(cc: &eframe::CreationContext<'_>, settings: settings::Settings) -> Self {
+    /// Aplica la configuración y, si hay ruta, la guarda. Si no se puede
+    /// guardar, el cambio vale para la sesión y el motivo queda en
+    /// `settings_error`.
+    fn settings_changed(&mut self, ctx: &egui::Context) {
+        self.settings.apply(ctx);
+        self.settings_error = self
+            .settings_path
+            .as_deref()
+            .and_then(|path| settings::save(path, &self.settings).err());
+        if let Some(error) = &self.settings_error {
+            eprintln!("{error}");
+        }
+    }
+
+    fn new(
+        cc: &eframe::CreationContext<'_>,
+        settings: settings::Settings,
+        settings_path: Option<std::path::PathBuf>,
+    ) -> Self {
         let mut app = Self {
             session: Session::default(),
             outcome: None,
@@ -141,6 +161,8 @@ impl App {
             beta_history: blade_beta::BetaHistory::default(),
             view3d: view3d::View3d::new(cc.wgpu_render_state.as_ref()),
             settings,
+            settings_path,
+            settings_error: None,
         };
         // Solo para las capturas: `HMF_MERIDIAN="hub_diameter=0 mm;edge_hub=0.4"`.
         if let Ok(text) = std::env::var("HMF_MERIDIAN") {

@@ -9,7 +9,7 @@ use crate::App;
 use crate::icons::{self, effective_style, icon_button};
 use crate::model::build_project;
 use crate::session::{Command, Gate};
-use crate::settings::ToolbarStyle;
+use crate::settings::{Settings, ToolbarStyle};
 use crate::theme::{BarState, bar_chip};
 
 const OPEN_SHORTCUT: egui::KeyboardShortcut =
@@ -31,6 +31,7 @@ pub(super) fn top_bar(ui: &mut egui::Ui, app: &mut App) {
     let mut export_file = export_requested(ui.ctx());
     let mut export_geometry = false;
     let mut export_meridian = false;
+    let mut settings_changed = false;
     let palette = crate::theme::palette(ui.ctx());
     let frame = egui::Frame::new()
         .fill(palette.bar)
@@ -38,7 +39,7 @@ pub(super) fn top_bar(ui: &mut egui::Ui, app: &mut App) {
     egui::Panel::top("top").frame(frame).show(ui, |ui| {
         *ui.visuals_mut() = crate::theme::bar_visuals(ui.ctx().theme());
         let style = effective_style(app.settings.toolbar, ui.available_width());
-        let menu = file_menu(ui, style);
+        let menu = file_menu(ui, &mut app.settings, style);
         new_design |= menu.new_design;
         open |= menu.open;
         save_file |= menu.save;
@@ -46,6 +47,7 @@ pub(super) fn top_bar(ui: &mut egui::Ui, app: &mut App) {
         export_file |= menu.export_report;
         export_geometry |= menu.export_geometry;
         export_meridian |= menu.export_meridian;
+        settings_changed |= menu.settings_changed;
         ui.horizontal(|ui| {
             ui.heading("HidroMac Flow");
             if let Some(name) = app.session.bar_label() {
@@ -63,6 +65,10 @@ pub(super) fn top_bar(ui: &mut egui::Ui, app: &mut App) {
             bar_chip(ui, notice, BarState::Error);
         }
     });
+    if settings_changed {
+        let ctx = ui.ctx().clone();
+        app.settings_changed(&ctx);
+    }
     if new_design {
         apply_new(app);
     }
@@ -141,11 +147,12 @@ struct MenuChoice {
     export_report: bool,
     export_geometry: bool,
     export_meridian: bool,
+    settings_changed: bool,
 }
 
 /// Archivo → Nuevo, Abrir…, Guardar, Guardar como…, Exportar informe… y
 /// Exportar geometría….
-fn file_menu(ui: &mut egui::Ui, style: ToolbarStyle) -> MenuChoice {
+fn file_menu(ui: &mut egui::Ui, settings: &mut Settings, style: ToolbarStyle) -> MenuChoice {
     let mut choice = MenuChoice {
         new_design: false,
         open: false,
@@ -154,6 +161,7 @@ fn file_menu(ui: &mut egui::Ui, style: ToolbarStyle) -> MenuChoice {
         export_report: false,
         export_geometry: false,
         export_meridian: false,
+        settings_changed: false,
     };
     egui::MenuBar::new().ui(ui, |ui| {
         ui.menu_button("Archivo", |ui| {
@@ -198,14 +206,15 @@ fn file_menu(ui: &mut egui::Ui, style: ToolbarStyle) -> MenuChoice {
         });
         ui.menu_button("Ver", |ui| {
             ui.label("Tema");
-            let mut preference = ui.ctx().options(|o| o.theme_preference);
-            let before = preference;
-            ui.radio_value(&mut preference, egui::ThemePreference::System, "Sistema");
-            ui.radio_value(&mut preference, egui::ThemePreference::Light, "Claro");
-            ui.radio_value(&mut preference, egui::ThemePreference::Dark, "Oscuro");
-            if preference != before {
-                ui.ctx().set_theme(preference);
-            }
+            let before = settings.theme;
+            ui.radio_value(
+                &mut settings.theme,
+                egui::ThemePreference::System,
+                "Sistema",
+            );
+            ui.radio_value(&mut settings.theme, egui::ThemePreference::Light, "Claro");
+            ui.radio_value(&mut settings.theme, egui::ThemePreference::Dark, "Oscuro");
+            choice.settings_changed |= settings.theme != before;
         });
         ui.separator();
         let buttons = [

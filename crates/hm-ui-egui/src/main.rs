@@ -111,8 +111,11 @@ struct App {
     workspace: workspace::Workspace,
 }
 
-/// `HMF_SCREENSHOT=ruta.ppm` (y opcionalmente `HMF_TAB=curves|geometry|meridian|model3d`)
-/// guarda la ventana en PPM tras unos fotogramas y cierra la aplicación.
+/// `HMF_SCREENSHOT=ruta.ppm` guarda la ventana en PPM tras unos fotogramas y
+/// cierra la aplicación. Qué se ve lo eligen `HMF_STEP=1..8` y
+/// `HMF_VIEW=data|values|meridian|beta|planform|thickness|model3d|curves|preview`
+/// (`HMF_TAB` sigue valiendo con los nombres de las pestañas antiguas) y
+/// `HMF_MODAL=settings|warnings|formulas` abre un modal.
 struct Capture {
     path: std::path::PathBuf,
     frames: u32,

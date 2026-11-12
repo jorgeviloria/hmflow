@@ -11,6 +11,7 @@ mod blade_inlet;
 mod blade_thickness;
 mod curves;
 mod diagnostics;
+mod dialogs;
 mod fonts;
 mod icons;
 mod inputs;
@@ -129,6 +130,10 @@ struct App {
     /// El modal de Configuración está abierto (`HMF_MODAL=settings` lo abre al
     /// arrancar, solo para capturas).
     settings_open: bool,
+    /// Los modales provisionales de avisos y de fórmulas (los rehace E8).
+    /// `HMF_MODAL=warnings|formulas` los abre al arrancar, para capturas.
+    warnings_open: bool,
+    formulas_open: bool,
     /// Paso abierto, pestaña por paso y marcas «por revisar». Aún no se pinta
     /// (Tarea 6 de E2).
     #[allow(dead_code)]
@@ -197,6 +202,8 @@ impl App {
             settings_path,
             settings_error: None,
             settings_open: std::env::var("HMF_MODAL").as_deref() == Ok("settings"),
+            warnings_open: std::env::var("HMF_MODAL").as_deref() == Ok("warnings"),
+            formulas_open: std::env::var("HMF_MODAL").as_deref() == Ok("formulas"),
             workspace: workspace::Workspace::new(steps::start_from_env(
                 std::env::var("HMF_STEP").ok().as_deref(),
                 std::env::var("HMF_TAB").ok().as_deref(),
@@ -365,6 +372,12 @@ impl eframe::App for App {
         if meridian_edited {
             self.session.edited();
             self.recompute();
+        }
+        if self.warnings_open && dialogs::warnings_modal(ui.ctx(), self) {
+            self.warnings_open = false;
+        }
+        if self.formulas_open && dialogs::formulas_modal(ui.ctx(), self) {
+            self.formulas_open = false;
         }
         if self.settings_open {
             let ctx = ui.ctx().clone();

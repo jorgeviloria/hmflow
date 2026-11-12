@@ -33,6 +33,10 @@ pub(super) fn top_bar(ui: &mut egui::Ui, app: &mut App) {
     let mut export_meridian = false;
     let mut settings_changed = false;
     let mut open_settings = false;
+    let mut open_warnings = false;
+    let mut open_formulas = false;
+    let (warnings, errors) = crate::diagnostics::counts(app);
+    let badge = crate::dialogs::warnings_badge(warnings, errors);
     let palette = crate::theme::palette(ui.ctx());
     let frame = egui::Frame::new()
         .fill(palette.bar)
@@ -40,7 +44,7 @@ pub(super) fn top_bar(ui: &mut egui::Ui, app: &mut App) {
     egui::Panel::top("top").frame(frame).show(ui, |ui| {
         *ui.visuals_mut() = crate::theme::bar_visuals(ui.ctx().theme());
         let style = effective_style(app.settings.toolbar, ui.available_width());
-        let menu = file_menu(ui, &mut app.settings, style);
+        let menu = file_menu(ui, &mut app.settings, style, &badge);
         new_design |= menu.new_design;
         open |= menu.open;
         save_file |= menu.save;
@@ -50,6 +54,8 @@ pub(super) fn top_bar(ui: &mut egui::Ui, app: &mut App) {
         export_meridian |= menu.export_meridian;
         settings_changed |= menu.settings_changed;
         open_settings |= menu.open_settings;
+        open_warnings |= menu.open_warnings;
+        open_formulas |= menu.open_formulas;
         ui.horizontal(|ui| {
             ui.heading("HidroMac Flow");
             if let Some(name) = app.session.bar_label() {
@@ -70,6 +76,8 @@ pub(super) fn top_bar(ui: &mut egui::Ui, app: &mut App) {
     if open_settings {
         app.settings_open = true;
     }
+    app.warnings_open |= open_warnings;
+    app.formulas_open |= open_formulas;
     if settings_changed {
         let ctx = ui.ctx().clone();
         app.settings_changed(&ctx);
@@ -154,11 +162,18 @@ struct MenuChoice {
     export_meridian: bool,
     settings_changed: bool,
     open_settings: bool,
+    open_warnings: bool,
+    open_formulas: bool,
 }
 
 /// Archivo → Nuevo, Abrir…, Guardar, Guardar como…, Exportar informe… y
 /// Exportar geometría….
-fn file_menu(ui: &mut egui::Ui, settings: &mut Settings, style: ToolbarStyle) -> MenuChoice {
+fn file_menu(
+    ui: &mut egui::Ui,
+    settings: &mut Settings,
+    style: ToolbarStyle,
+    badge: &(String, bool),
+) -> MenuChoice {
     let mut choice = MenuChoice {
         new_design: false,
         open: false,
@@ -169,6 +184,8 @@ fn file_menu(ui: &mut egui::Ui, settings: &mut Settings, style: ToolbarStyle) ->
         export_meridian: false,
         settings_changed: false,
         open_settings: false,
+        open_warnings: false,
+        open_formulas: false,
     };
     egui::MenuBar::new().ui(ui, |ui| {
         ui.menu_button("Archivo", |ui| {
@@ -252,6 +269,20 @@ fn file_menu(ui: &mut egui::Ui, settings: &mut Settings, style: ToolbarStyle) ->
             let gear = icon_button(ui, icons::SETTINGS, "Configuración", style);
             if ui.add(gear).on_hover_text("Configuración").clicked() {
                 choice.open_settings = true;
+            }
+            let book = icon_button(ui, icons::FORMULAS, "Fórmulas", style);
+            if ui.add(book).on_hover_text("Fórmulas y fuentes").clicked() {
+                choice.open_formulas = true;
+            }
+            let (text, has_errors) = badge;
+            let icon = if *has_errors {
+                icons::ERRORS
+            } else {
+                icons::WARNINGS
+            };
+            let warnings = icon_button(ui, icon, text, style);
+            if ui.add(warnings).on_hover_text(text).clicked() {
+                choice.open_warnings = true;
             }
         });
     });

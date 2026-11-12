@@ -11,6 +11,9 @@ pub(crate) const SAVE: &str = regular::FLOPPY_DISK;
 pub(crate) const EXPORT: &str = regular::EXPORT;
 pub(crate) const SETTINGS: &str = regular::GEAR;
 pub(crate) const CLOSE: &str = regular::X;
+pub(crate) const WARNINGS: &str = regular::WARNING;
+pub(crate) const ERRORS: &str = regular::WARNING_OCTAGON;
+pub(crate) const FORMULAS: &str = regular::BOOK_OPEN_TEXT;
 
 /// Por debajo de este ancho de barra, los botones pasan solos a solo icono.
 pub(crate) const BAR_TEXT_MIN_WIDTH: f32 = 1100.0;
@@ -55,7 +58,9 @@ mod tests {
 
     #[test]
     fn icons_are_non_empty_and_distinct() {
-        let all = [NEW, OPEN, SAVE, EXPORT, SETTINGS, CLOSE];
+        let all = [
+            NEW, OPEN, SAVE, EXPORT, SETTINGS, CLOSE, WARNINGS, ERRORS, FORMULAS,
+        ];
         for (index, icon) in all.iter().enumerate() {
             assert!(!icon.is_empty());
             assert!(!all[..index].contains(icon), "icono repetido: {icon:?}");

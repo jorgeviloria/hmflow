@@ -25,6 +25,9 @@ mod plan;
 mod session;
 mod settings;
 mod settings_modal;
+// Se estrena en la Tarea 3 (workspace); hasta entonces solo lo prueban los tests.
+#[allow(dead_code)]
+mod steps;
 mod summary;
 mod symbols;
 mod theme;
@@ -434,5 +437,6 @@ mod tests {
         assert_eq!(window_from_env(Some("900x600")), Some([900.0, 600.0]));
         assert_eq!(window_from_env(Some("900")), None);
         assert_eq!(window_from_env(None), None);
+        assert_eq!(window_from_env(Some("")), None);
     }
 }

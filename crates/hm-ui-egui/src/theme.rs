@@ -249,7 +249,6 @@ pub(crate) fn bar_chip(ui: &mut egui::Ui, text: &str, state: BarState) -> egui::
 }
 
 /// Botón principal relleno con `accent`. En E1 solo lo usa «Cerrar» del modal.
-#[allow(dead_code)] // hasta la Tarea 8
 pub(crate) fn primary_button<'a>(ctx: &egui::Context, text: &'a str) -> egui::Button<'a> {
     let p = palette(ctx);
     egui::Button::new(

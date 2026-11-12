@@ -9,9 +9,7 @@ pub(crate) const NEW: &str = regular::FILE_PLUS;
 pub(crate) const OPEN: &str = regular::FOLDER_OPEN;
 pub(crate) const SAVE: &str = regular::FLOPPY_DISK;
 pub(crate) const EXPORT: &str = regular::EXPORT;
-#[allow(dead_code)] // los usa el engranaje de la Tarea 8
 pub(crate) const SETTINGS: &str = regular::GEAR;
-#[allow(dead_code)] // los usa el modal de la Tarea 8
 pub(crate) const CLOSE: &str = regular::X;
 
 /// Por debajo de este ancho de barra, los botones pasan solos a solo icono.

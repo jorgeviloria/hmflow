@@ -24,6 +24,7 @@ mod model;
 mod plan;
 mod session;
 mod settings;
+mod settings_modal;
 mod summary;
 mod symbols;
 mod theme;
@@ -106,8 +107,10 @@ struct App {
     /// Dónde se guarda `settings`; `None` en las capturas.
     settings_path: Option<std::path::PathBuf>,
     /// Por qué no se pudo guardar la última vez, para el modal (Tarea 8).
-    #[allow(dead_code)] // lo muestra el modal de Configuración
     settings_error: Option<String>,
+    /// El modal de Configuración está abierto (`HMF_MODAL=settings` lo abre al
+    /// arrancar, solo para capturas).
+    settings_open: bool,
 }
 
 /// `HMF_SCREENSHOT=ruta.ppm` (y opcionalmente `HMF_TAB=curves|geometry|meridian|model3d`)
@@ -115,6 +118,9 @@ struct App {
 struct Capture {
     path: std::path::PathBuf,
     frames: u32,
+    /// Fotograma en que se saca la captura: más tarde con el modal, que entra
+    /// con un fundido.
+    at_frame: u32,
     done: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
@@ -154,6 +160,11 @@ impl App {
             capture: std::env::var_os("HMF_SCREENSHOT").map(|path| Capture {
                 path: path.into(),
                 frames: 0,
+                at_frame: if std::env::var_os("HMF_MODAL").is_some() {
+                    60
+                } else {
+                    5
+                },
                 done: Default::default(),
             }),
             reselect_requested: false,
@@ -163,6 +174,7 @@ impl App {
             settings,
             settings_path,
             settings_error: None,
+            settings_open: std::env::var("HMF_MODAL").as_deref() == Ok("settings"),
         };
         // Solo para las capturas: `HMF_MERIDIAN="hub_diameter=0 mm;edge_hub=0.4"`.
         if let Ok(text) = std::env::var("HMF_MERIDIAN") {
@@ -339,13 +351,28 @@ impl eframe::App for App {
             self.session.edited();
             self.recompute();
         }
+        if self.settings_open {
+            let ctx = ui.ctx().clone();
+            let outcome = settings_modal::settings_modal(
+                &ctx,
+                &mut self.settings,
+                self.settings_error.as_deref(),
+            );
+            // Solo al cambiar: reinstalar las fuentes rehace el atlas de texto.
+            if outcome.changed {
+                self.settings_changed(&ctx);
+            }
+            if outcome.close {
+                self.settings_open = false;
+            }
+        }
     }
 }
 
 fn capture_step(ctx: &egui::Context, capture: &mut Capture) {
     capture.frames += 1;
     ctx.request_repaint();
-    if capture.frames == 5 {
+    if capture.frames == capture.at_frame {
         let path = capture.path.clone();
         let done = capture.done.clone();
         let callback = egui::ScreenshotCallback::new(move |image| {

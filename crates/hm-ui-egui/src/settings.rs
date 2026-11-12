@@ -48,7 +48,6 @@ pub(crate) enum TextSize {
 }
 
 impl TextSize {
-    #[allow(dead_code)] // lo recorre el modal de Configuración (Tarea 8)
     pub(crate) const ALL: [TextSize; 2] = [TextSize::Normal, TextSize::Large];
 
     pub(crate) fn key(self) -> &'static str {
@@ -64,7 +63,6 @@ impl TextSize {
             .find(|t| t.key() == key)
     }
 
-    #[allow(dead_code)] // lo muestra el modal de Configuración (Tarea 8)
     pub(crate) fn label(self) -> &'static str {
         match self {
             TextSize::Normal => "Normal",

@@ -32,6 +32,7 @@ pub(super) fn top_bar(ui: &mut egui::Ui, app: &mut App) {
     let mut export_geometry = false;
     let mut export_meridian = false;
     let mut settings_changed = false;
+    let mut open_settings = false;
     let palette = crate::theme::palette(ui.ctx());
     let frame = egui::Frame::new()
         .fill(palette.bar)
@@ -48,6 +49,7 @@ pub(super) fn top_bar(ui: &mut egui::Ui, app: &mut App) {
         export_geometry |= menu.export_geometry;
         export_meridian |= menu.export_meridian;
         settings_changed |= menu.settings_changed;
+        open_settings |= menu.open_settings;
         ui.horizontal(|ui| {
             ui.heading("HidroMac Flow");
             if let Some(name) = app.session.bar_label() {
@@ -65,6 +67,9 @@ pub(super) fn top_bar(ui: &mut egui::Ui, app: &mut App) {
             bar_chip(ui, notice, BarState::Error);
         }
     });
+    if open_settings {
+        app.settings_open = true;
+    }
     if settings_changed {
         let ctx = ui.ctx().clone();
         app.settings_changed(&ctx);
@@ -148,6 +153,7 @@ struct MenuChoice {
     export_geometry: bool,
     export_meridian: bool,
     settings_changed: bool,
+    open_settings: bool,
 }
 
 /// Archivo → Nuevo, Abrir…, Guardar, Guardar como…, Exportar informe… y
@@ -162,6 +168,7 @@ fn file_menu(ui: &mut egui::Ui, settings: &mut Settings, style: ToolbarStyle) ->
         export_geometry: false,
         export_meridian: false,
         settings_changed: false,
+        open_settings: false,
     };
     egui::MenuBar::new().ui(ui, |ui| {
         ui.menu_button("Archivo", |ui| {
@@ -215,6 +222,11 @@ fn file_menu(ui: &mut egui::Ui, settings: &mut Settings, style: ToolbarStyle) ->
             ui.radio_value(&mut settings.theme, egui::ThemePreference::Light, "Claro");
             ui.radio_value(&mut settings.theme, egui::ThemePreference::Dark, "Oscuro");
             choice.settings_changed |= settings.theme != before;
+            ui.separator();
+            if ui.button("Configuración…").clicked() {
+                ui.close();
+                choice.open_settings = true;
+            }
         });
         ui.separator();
         let buttons = [
@@ -236,6 +248,12 @@ fn file_menu(ui: &mut egui::Ui, settings: &mut Settings, style: ToolbarStyle) ->
                 _ => choice.export_report |= clicked,
             }
         }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let gear = icon_button(ui, icons::SETTINGS, "Configuración", style);
+            if ui.add(gear).on_hover_text("Configuración").clicked() {
+                choice.open_settings = true;
+            }
+        });
     });
     choice
 }

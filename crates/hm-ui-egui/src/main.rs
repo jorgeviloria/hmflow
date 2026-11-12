@@ -24,6 +24,7 @@ mod plan;
 mod session;
 mod settings;
 mod summary;
+mod symbols;
 mod theme;
 mod view3d;
 

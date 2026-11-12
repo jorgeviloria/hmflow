@@ -1,16 +1,19 @@
 //! Pestaña Resumen: las filas de resultados y su formato.
 
+use std::borrow::Cow;
+
 use eframe::egui;
 use egui::RichText;
 use hm_engine::PARAM_SPECS;
 
 use crate::model;
 use crate::model::Outcome;
+use crate::symbols::symbol;
 
 /// Fila del resumen: clave para el inspector, etiqueta, valor y fórmula.
 pub(super) struct Row {
     pub(super) key: &'static str,
-    pub(super) label: &'static str,
+    pub(super) label: Cow<'static, str>,
     pub(super) value: String,
     pub(super) formula: Option<&'static str>,
 }
@@ -38,25 +41,25 @@ pub(super) fn rows(outcome: &Outcome) -> Vec<(&'static str, Vec<Row>)> {
     let mut design = vec![
         Row {
             key: "psi",
-            label: "ψ",
+            label: "ψ".into(),
             value: format!("{:.3}", selection.psi),
             formula: Some("design.head_coefficient"),
         },
         Row {
             key: "phi",
-            label: "φ",
+            label: "φ".into(),
             value: format!("{:.3}", selection.phi),
             formula: Some("design.flow_coefficient"),
         },
         Row {
             key: "beta2",
-            label: "β2",
+            label: "β₂".into(),
             value: format!("{:.1}°", selection.beta2_deg),
             formula: Some("design.euler_cu2"),
         },
         Row {
             key: "blade_count",
-            label: "Z",
+            label: "Z".into(),
             value: selection.blade_count.to_string(),
             formula: None,
         },
@@ -65,7 +68,7 @@ pub(super) fn rows(outcome: &Outcome) -> Vec<(&'static str, Vec<Row>)> {
         if let Some(value) = hm_design::designed_si(result, spec.name) {
             design.push(Row {
                 key: spec.name,
-                label: spec.name,
+                label: symbol(spec.name),
                 value: format_si(value, spec.unit),
                 formula: spec.formula,
             });
@@ -75,19 +78,19 @@ pub(super) fn rows(outcome: &Outcome) -> Vec<(&'static str, Vec<Row>)> {
     let hydraulics = vec![
         Row {
             key: "beta1b",
-            label: "β1B",
+            label: "β₁B".into(),
             value: format_si(result.beta1b, "rad"),
             formula: Some("design.blade_inlet_angle"),
         },
         Row {
             key: "transition",
-            label: "Subida NPSH3 Qsa/Qd",
+            label: "Subida NPSH3 Qsa/Qd".into(),
             value: format!("{:.2}", result.transition_ratio),
             formula: Some("design.volute_matching_flow_cm"),
         },
         Row {
             key: "recirculation",
-            label: "Recirculación q*RB",
+            label: "Recirculación q*RB".into(),
             value: format!("{:.2}", result.recirculation_onset),
             formula: Some("design.recirculation_onset"),
         },
@@ -177,7 +180,7 @@ pub(super) fn rows(outcome: &Outcome) -> Vec<(&'static str, Vec<Row>)> {
         ];
         mechanics.extend(items.into_iter().map(|(key, label, value, formula)| Row {
             key,
-            label,
+            label: label.into(),
             value,
             formula,
         }));
@@ -187,7 +190,7 @@ pub(super) fn rows(outcome: &Outcome) -> Vec<(&'static str, Vec<Row>)> {
         .into_iter()
         .map(|row| Row {
             key: row.key,
-            label: row.label,
+            label: row.label.into(),
             value: row.value,
             formula: row.formula,
         })

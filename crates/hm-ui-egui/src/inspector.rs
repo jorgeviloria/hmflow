@@ -24,7 +24,7 @@ pub(super) fn inspector_panel(ui: &mut egui::Ui, app: &App) {
                 ui.label("Elige un valor en el resumen.");
                 return;
             };
-            ui.label(RichText::new(row.label).weak());
+            ui.label(RichText::new(row.label.as_ref()).weak());
             ui.label(RichText::new(&row.value).size(26.0).strong());
             let Some(id) = row.formula else {
                 ui.label(if row.key.starts_with("casing.") {
@@ -58,7 +58,7 @@ pub(super) fn inspector_panel(ui: &mut egui::Ui, app: &App) {
                     ui.end_row();
                     for (name, unit) in &spec.inputs {
                         ui.label(RichText::new("Entrada").weak());
-                        ui.label(format!("{name} [{unit}]"));
+                        ui.label(format!("{} [{unit}]", crate::symbols::symbol(name)));
                         ui.end_row();
                     }
                 });

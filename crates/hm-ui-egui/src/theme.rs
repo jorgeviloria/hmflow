@@ -4,6 +4,9 @@
 
 use eframe::egui::{self, Color32};
 
+use crate::fonts::{self, Weight};
+use crate::settings::TextSize;
+
 /// Colores semánticos de la interfaz y de la máquina; iguales en todas las vistas.
 pub(crate) struct Palette {
     pub background: Color32,
@@ -161,8 +164,11 @@ pub(crate) fn visuals(theme: egui::Theme) -> egui::Visuals {
     v
 }
 
-fn style(theme: egui::Theme) -> egui::Style {
+fn style(theme: egui::Theme, size: TextSize) -> egui::Style {
     use egui::{FontFamily, FontId, TextStyle};
+    let large = size == TextSize::Large;
+    // Tamaños derivados del cuerpo: (Normal, Grande).
+    let pick = |normal: f32, big: f32| if large { big } else { normal };
     let mut style = egui::Style {
         visuals: visuals(theme),
         ..egui::Style::default()
@@ -170,33 +176,37 @@ fn style(theme: egui::Theme) -> egui::Style {
     style.text_styles = [
         (
             TextStyle::Heading,
-            FontId::new(18.0, FontFamily::Proportional),
+            FontId::new(pick(20.0, 22.0), fonts::family(Weight::Semibold)),
         ),
-        (TextStyle::Body, FontId::new(12.5, FontFamily::Proportional)),
+        (
+            TextStyle::Body,
+            FontId::new(size.body(), FontFamily::Proportional),
+        ),
         (
             TextStyle::Button,
-            FontId::new(12.5, FontFamily::Proportional),
+            FontId::new(size.body(), fonts::family(Weight::Medium)),
         ),
         (
             TextStyle::Monospace,
-            FontId::new(12.0, FontFamily::Monospace),
+            FontId::new(pick(13.0, 14.5), FontFamily::Monospace),
         ),
         (
             TextStyle::Small,
-            FontId::new(10.0, FontFamily::Proportional),
+            FontId::new(pick(11.5, 12.5), FontFamily::Proportional),
         ),
     ]
     .into();
-    style.spacing.item_spacing = egui::vec2(8.0, 5.0);
-    style.spacing.button_padding = egui::vec2(6.0, 3.0);
+    style.spacing.item_spacing = egui::vec2(10.0, 6.0);
+    style.spacing.button_padding = egui::vec2(8.0, 5.0);
+    style.spacing.interact_size.y = pick(26.0, 28.0);
     style
 }
 
-/// Registra los dos temas y deja que el sistema elija el activo.
-pub(crate) fn install(ctx: &egui::Context) {
-    ctx.set_style_of(egui::Theme::Light, style(egui::Theme::Light));
-    ctx.set_style_of(egui::Theme::Dark, style(egui::Theme::Dark));
-    ctx.set_theme(egui::ThemePreference::System);
+/// Registra los dos temas con el tamaño de letra elegido. La preferencia de
+/// tema (Sistema, Claro, Oscuro) la fija quien llama.
+pub(crate) fn install(ctx: &egui::Context, size: TextSize) {
+    ctx.set_style_of(egui::Theme::Light, style(egui::Theme::Light, size));
+    ctx.set_style_of(egui::Theme::Dark, style(egui::Theme::Dark, size));
 }
 
 /// Tema pedido por `HMF_THEME` (solo para capturas). Un valor desconocido
@@ -334,7 +344,7 @@ mod tests {
     #[test]
     fn palette_follows_context_theme() {
         let ctx = egui::Context::default();
-        install(&ctx);
+        install(&ctx, TextSize::Normal);
         ctx.set_theme(egui::Theme::Dark);
         assert_eq!(palette(&ctx).paper, DARK.paper);
         ctx.set_theme(egui::Theme::Light);
@@ -401,6 +411,43 @@ mod tests {
             let v = visuals(theme);
             let r = contrast_ratio(v.selection.stroke.color, v.selection.bg_fill);
             assert!(r >= 4.5, "{theme:?}: {r}");
+        }
+    }
+
+    #[test]
+    fn body_size_follows_the_setting() {
+        use egui::TextStyle::Body;
+        assert_eq!(
+            style(egui::Theme::Light, TextSize::Normal).text_styles[&Body].size,
+            14.0
+        );
+        assert_eq!(
+            style(egui::Theme::Dark, TextSize::Large).text_styles[&Body].size,
+            15.5
+        );
+    }
+
+    #[test]
+    fn headings_and_buttons_use_heavier_weights() {
+        let s = style(egui::Theme::Light, TextSize::Normal);
+        assert_eq!(
+            s.text_styles[&egui::TextStyle::Heading].family,
+            fonts::family(Weight::Semibold)
+        );
+        assert_eq!(
+            s.text_styles[&egui::TextStyle::Button].family,
+            fonts::family(Weight::Medium)
+        );
+    }
+
+    #[test]
+    fn small_text_stays_readable() {
+        for size in [TextSize::Normal, TextSize::Large] {
+            let s = style(egui::Theme::Light, size);
+            assert!(
+                s.text_styles[&egui::TextStyle::Small].size >= 11.0,
+                "{size:?}"
+            );
         }
     }
 }

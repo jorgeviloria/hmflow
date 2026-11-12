@@ -13,7 +13,7 @@ use crate::model::{
 pub(super) fn inputs_panel(ui: &mut egui::Ui, app: &mut App) {
     egui::Panel::left("inputs")
         .resizable(true)
-        .default_size(220.0)
+        .default_size(250.0)
         .show(ui, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| inputs_content(ui, app));
         });

@@ -42,11 +42,18 @@ use meridian::meridian_view;
 use plan::plan_view;
 use summary::summary;
 
+/// Tamaño de ventana pedido por `HMF_WINDOW=900x600` (solo para capturas).
+fn window_from_env(value: Option<&str>) -> Option<[f32; 2]> {
+    let (w, h) = value?.split_once('x')?;
+    Some([w.trim().parse().ok()?, h.trim().parse().ok()?])
+}
+
 fn main() -> eframe::Result {
+    let window = window_from_env(std::env::var("HMF_WINDOW").ok().as_deref());
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("HidroMac Flow")
-            .with_inner_size([1360.0, 860.0])
+            .with_inner_size(window.unwrap_or([1360.0, 860.0]))
             .with_min_inner_size([900.0, 600.0]),
         // El visor 3D dibuja con wgpu; se escribe aquí para que no dependa
         // del motor por defecto de eframe.
@@ -59,7 +66,7 @@ fn main() -> eframe::Result {
         Box::new(|cc| {
             let settings = settings::Settings::default().with_env(&|k| std::env::var(k).ok());
             settings.apply(&cc.egui_ctx);
-            theme::install(&cc.egui_ctx);
+            cc.egui_ctx.set_theme(egui::ThemePreference::System);
             if let Some(preference) =
                 theme::theme_from_env(std::env::var("HMF_THEME").ok().as_deref())
             {
@@ -333,5 +340,17 @@ fn capture_step(ctx: &egui::Context, capture: &mut Capture) {
     }
     if capture.done.load(std::sync::atomic::Ordering::SeqCst) {
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn window_env_parses() {
+        assert_eq!(window_from_env(Some("900x600")), Some([900.0, 600.0]));
+        assert_eq!(window_from_env(Some("900")), None);
+        assert_eq!(window_from_env(None), None);
     }
 }

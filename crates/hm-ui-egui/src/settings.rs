@@ -36,9 +36,52 @@ impl Typeface {
     }
 }
 
+/// Tamaño de la letra: «Grande» sube el cuerpo de 14 a 15,5 px.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum TextSize {
+    #[default]
+    Normal,
+    Large,
+}
+
+impl TextSize {
+    #[allow(dead_code)] // lo recorre el modal de Configuración (Tarea 8)
+    pub(crate) const ALL: [TextSize; 2] = [TextSize::Normal, TextSize::Large];
+
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            TextSize::Normal => "normal",
+            TextSize::Large => "large",
+        }
+    }
+
+    pub(crate) fn from_key(key: &str) -> Option<Self> {
+        [TextSize::Normal, TextSize::Large]
+            .into_iter()
+            .find(|t| t.key() == key)
+    }
+
+    #[allow(dead_code)] // lo muestra el modal de Configuración (Tarea 8)
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            TextSize::Normal => "Normal",
+            TextSize::Large => "Grande",
+        }
+    }
+
+    /// Tamaño del cuerpo en px.
+    pub(crate) fn body(self) -> f32 {
+        match self {
+            TextSize::Normal => 14.0,
+            TextSize::Large => 15.5,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct Settings {
     pub typeface: Typeface,
+    pub text_size: TextSize,
 }
 
 impl Settings {
@@ -54,11 +97,21 @@ impl Settings {
                 ),
             }
         }
+        if let Some(value) = env("HMF_TEXT") {
+            match TextSize::from_key(&value) {
+                Some(size) => self.text_size = size,
+                None => eprintln!(
+                    "HMF_TEXT: no entiendo `{value}`; uso {}",
+                    self.text_size.label()
+                ),
+            }
+        }
         self
     }
 
     pub(crate) fn apply(&self, ctx: &egui::Context) {
         crate::fonts::install(ctx, self.typeface);
+        crate::theme::install(ctx, self.text_size);
     }
 }
 
@@ -82,5 +135,15 @@ mod tests {
         assert_eq!(unknown.typeface, Typeface::Plex);
         let none = Settings::default().with_env(&|_| None);
         assert_eq!(none, Settings::default());
+    }
+
+    #[test]
+    fn env_picks_the_text_size() {
+        let large = Settings::default().with_env(&|k| (k == "HMF_TEXT").then(|| "large".into()));
+        assert_eq!(large.text_size, TextSize::Large);
+        let unknown = Settings::default().with_env(&|k| (k == "HMF_TEXT").then(|| "huge".into()));
+        assert_eq!(unknown.text_size, TextSize::Normal);
+        assert_eq!(TextSize::Normal.body(), 14.0);
+        assert_eq!(TextSize::Large.body(), 15.5);
     }
 }

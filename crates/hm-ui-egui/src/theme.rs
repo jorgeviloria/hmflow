@@ -33,6 +33,13 @@ pub(crate) struct Palette {
     pub chip_text: Color32,
     /// Texto sobre el relleno de `accent` (botón principal).
     pub on_accent: Color32,
+    /// Carril de pasos: fondo, fila elegida y los cuatro estados de un paso.
+    pub rail_bg: Color32,
+    pub rail_selected_bg: Color32,
+    pub status_done: Color32,
+    pub status_review: Color32,
+    pub status_error: Color32,
+    pub status_pending: Color32,
     /// Tapa trasera.
     pub hub: Color32,
     /// Tapa delantera.
@@ -87,6 +94,12 @@ pub(crate) const LIGHT: Palette = Palette {
     bar_error: rgb(235, 110, 95),
     chip_text: rgb(20, 26, 28),
     on_accent: rgb(252, 252, 251),
+    rail_bg: rgb(236, 239, 241),
+    rail_selected_bg: rgb(200, 226, 230),
+    status_done: rgb(30, 120, 70),
+    status_review: rgb(145, 96, 0),
+    status_error: rgb(176, 42, 32),
+    status_pending: rgb(92, 100, 108),
     hub: rgb(37, 82, 150),
     shroud: rgb(46, 120, 50),
     leading_edge: rgb(30, 35, 40),
@@ -134,6 +147,12 @@ pub(crate) const DARK: Palette = Palette {
     bar_error: rgb(235, 110, 95),
     chip_text: rgb(20, 26, 28),
     on_accent: rgb(20, 26, 28),
+    rail_bg: rgb(22, 27, 31),
+    rail_selected_bg: rgb(14, 56, 64),
+    status_done: rgb(95, 195, 130),
+    status_review: rgb(230, 180, 70),
+    status_error: rgb(235, 110, 95),
+    status_pending: rgb(160, 168, 175),
     hub: rgb(110, 160, 220),
     shroud: rgb(120, 195, 120),
     leading_edge: rgb(230, 233, 236),
@@ -552,6 +571,25 @@ mod tests {
             assert!(contrast_ratio(p.bar_text, p.bar) >= 4.5);
             assert!(contrast_ratio(p.bar_text_weak, p.bar) >= 4.5);
             assert!(contrast_ratio(p.bar_text, p.bar_hover) >= 4.5);
+        }
+    }
+
+    #[test]
+    fn rail_text_reaches_aa_and_status_colours_3_to_1() {
+        for p in BOTH {
+            assert!(contrast_ratio(p.text, p.rail_bg) >= 4.5);
+            assert!(contrast_ratio(p.text_weak, p.rail_bg) >= 4.5);
+            assert!(contrast_ratio(p.text, p.rail_selected_bg) >= 4.5);
+            for fill in [p.rail_bg, p.rail_selected_bg] {
+                for status in [
+                    p.status_done,
+                    p.status_review,
+                    p.status_error,
+                    p.status_pending,
+                ] {
+                    assert!(contrast_ratio(status, fill) >= 3.0);
+                }
+            }
         }
     }
 

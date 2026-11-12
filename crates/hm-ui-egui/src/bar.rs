@@ -292,6 +292,7 @@ fn file_menu(
 fn apply_new(app: &mut App) {
     if app.session.request(Command::New) == Gate::Proceed {
         app.session.new_design();
+        app.workspace.reset_review();
         app.recompute();
     }
 }
@@ -312,6 +313,7 @@ fn choose_and_open(app: &mut App) {
         return;
     };
     if app.session.open_path(&path) {
+        app.workspace.reset_review();
         app.recompute();
     }
 }

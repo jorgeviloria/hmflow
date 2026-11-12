@@ -1,5 +1,5 @@
-//! Avisos del diseño: el panel de abajo (hasta que lo quite el carril de pasos)
-//! y el cuerpo que comparte con el modal provisional de avisos.
+//! Avisos del diseño: el cuerpo del modal provisional de avisos y los
+//! recuentos de la barra.
 
 use eframe::egui;
 use egui::RichText;
@@ -22,6 +22,14 @@ fn count(diagnostics: &[Diagnostic], severity: Severity) -> usize {
         .iter()
         .filter(|diagnostic| diagnostic.severity == severity)
         .count()
+}
+
+/// Los avisos vigentes, para el estado de cada paso; sin resultado, ninguno.
+pub(super) fn current(app: &App) -> &[Diagnostic] {
+    match &app.outcome {
+        Some(outcome) => shown(app, outcome).0,
+        None => &[],
+    }
 }
 
 /// (avisos, errores) de lo que se enseña; sin resultado, (0, 0).
@@ -91,41 +99,6 @@ fn list(ui: &mut egui::Ui, outcome: &Outcome, diagnostics: &[Diagnostic], from_f
             }
         }
     });
-}
-
-/// El panel de avisos va plegado: solo la fila con los recuentos, para dejar
-/// el alto a los dibujos. Se abre con la flecha; los errores no se ocultan
-/// del todo, porque el recuento se pone en rojo.
-pub(super) fn diagnostics_panel(ui: &mut egui::Ui, app: &App) {
-    let open_id = egui::Id::unique("diagnostics_open");
-    let open: bool = ui.data(|data| data.get_temp(open_id)).unwrap_or(false);
-    egui::Panel::bottom("diagnostics")
-        .resizable(open)
-        .default_size(150.0)
-        .show(ui, |ui| {
-            notices(ui, app);
-            let Some(outcome) = &app.outcome else {
-                return;
-            };
-            if outcome.reselect_hint {
-                ui.label(RichText::new(model::RESELECT_HINT).color(ui.visuals().warn_fg_color));
-            }
-            let (diagnostics, from_file) = shown(app, outcome);
-            ui.horizontal(|ui| {
-                let arrow = if open { "▾" } else { "▸" };
-                if ui
-                    .button(RichText::new(format!("{arrow} Avisos")).strong())
-                    .on_hover_text("Mostrar u ocultar los avisos")
-                    .clicked()
-                {
-                    ui.data_mut(|data| data.insert_temp(open_id, !open));
-                }
-                counts_label(ui, diagnostics);
-            });
-            if open {
-                list(ui, outcome, diagnostics, from_file);
-            }
-        });
 }
 
 /// Todo el contenido de los avisos, siempre desplegado, para el modal.

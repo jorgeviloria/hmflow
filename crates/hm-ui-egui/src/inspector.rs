@@ -1,4 +1,5 @@
-//! Inspector: la fórmula, la fuente y los supuestos del valor elegido.
+//! Fórmula, fuente y supuestos del valor elegido: el cuerpo del modal
+//! provisional de fórmulas (antes, el Inspector).
 
 use eframe::egui;
 use egui::RichText;
@@ -6,19 +7,7 @@ use egui::RichText;
 use crate::App;
 use crate::summary::rows;
 
-pub(super) fn inspector_panel(ui: &mut egui::Ui, app: &App) {
-    egui::Panel::right("inspector")
-        .resizable(true)
-        .default_size(crate::panel_default(ui.ctx(), 330.0, 0.28))
-        .size_range(crate::panel_range(ui.ctx(), 0.28))
-        .show(ui, |ui| {
-            ui.heading("Inspector");
-            inspector_body(ui, app);
-        });
-}
-
-/// El contenido del Inspector, sin la columna: lo dibuja el panel de hoy y el
-/// modal provisional de fórmulas.
+/// El contenido, sin envoltura: lo dibuja el modal provisional de fórmulas.
 pub(super) fn inspector_body(ui: &mut egui::Ui, app: &App) {
     let Some(outcome) = &app.outcome else {
         return;

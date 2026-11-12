@@ -26,15 +26,12 @@ mod plan;
 mod session;
 mod settings;
 mod settings_modal;
-// Se estrena en la Tarea 3 (workspace); hasta entonces solo lo prueban los tests.
-#[allow(dead_code)]
+mod step_rail;
 mod steps;
 mod summary;
 mod symbols;
 mod theme;
 mod view3d;
-// Se estrena en la Tarea 6 (carril); hasta entonces solo lo prueban los tests.
-#[allow(dead_code)]
 mod workspace;
 
 use eframe::egui;
@@ -45,24 +42,10 @@ use session::Session;
 
 use bar::top_bar;
 use curves::curves;
-use diagnostics::diagnostics_panel;
-use inputs::inputs_panel;
-use inspector::inspector_panel;
 use meridian::meridian_view;
 use plan::plan_view;
+use steps::Pane;
 use summary::summary;
-
-/// Ancho máximo de un panel lateral: una fracción de la ventana, para que el
-/// centro conserve sitio en la ventana mínima (900 px) aunque la letra sea Grande.
-fn panel_range(ctx: &egui::Context, fraction: f32) -> std::ops::RangeInclusive<f32> {
-    const MIN: f32 = 180.0;
-    MIN..=(ctx.content_rect().width() * fraction).max(MIN)
-}
-
-/// Ancho inicial de un panel lateral: el de siempre, sin pasar de su máximo.
-fn panel_default(ctx: &egui::Context, wanted: f32, fraction: f32) -> f32 {
-    wanted.min(*panel_range(ctx, fraction).end())
-}
 
 /// Tamaño de ventana pedido por `HMF_WINDOW=900x600` (solo para capturas).
 fn window_from_env(value: Option<&str>) -> Option<[f32; 2]> {
@@ -96,21 +79,11 @@ fn main() -> eframe::Result {
     )
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Tab {
-    Summary,
-    Curves,
-    Geometry,
-    Meridian,
-    Model3d,
-}
-
 struct App {
     session: Session,
     outcome: Option<Outcome>,
     errors: FieldErrors,
     selected: &'static str,
-    tab: Tab,
     registry: Registry,
     /// Captura de pantalla para revisar la interfaz sin abrirla a mano.
     capture: Option<Capture>,
@@ -134,9 +107,7 @@ struct App {
     /// `HMF_MODAL=warnings|formulas` los abre al arrancar, para capturas.
     warnings_open: bool,
     formulas_open: bool,
-    /// Paso abierto, pestaña por paso y marcas «por revisar». Aún no se pinta
-    /// (Tarea 6 de E2).
-    #[allow(dead_code)]
+    /// Paso abierto, pestaña por paso y marcas «por revisar».
     workspace: workspace::Workspace,
 }
 
@@ -176,13 +147,6 @@ impl App {
             outcome: None,
             errors: FieldErrors::new(),
             selected: "d2",
-            tab: match std::env::var("HMF_TAB").as_deref() {
-                Ok("curves") => Tab::Curves,
-                Ok("geometry") => Tab::Geometry,
-                Ok("meridian") => Tab::Meridian,
-                Ok("model3d") => Tab::Model3d,
-                _ => Tab::Summary,
-            },
             registry: Registry::all(),
             capture: std::env::var_os("HMF_SCREENSHOT").map(|path| Capture {
                 path: path.into(),
@@ -285,6 +249,14 @@ impl App {
         }
     }
 
+    /// Una edición del usuario: el diseño queda sin guardar y los pasos
+    /// posteriores al abierto, que ya estaban hechos, quedan por revisar.
+    fn note_edit(&mut self) {
+        self.session.edited();
+        let health = steps::Step::ALL.map(|step| step_rail::health(self, step));
+        self.workspace.edited(&|step| health[step.number() - 1]);
+    }
+
     /// Los resultados mostrados no corresponden a las entradas actuales.
     fn stale(&self) -> bool {
         self.outcome
@@ -304,20 +276,34 @@ impl eframe::App for App {
             ui.ctx()
                 .send_viewport_cmd(egui::ViewportCommand::Title(title));
         }
-        inputs_panel(ui, self);
-        inspector_panel(ui, self);
-        diagnostics_panel(ui, self);
+        if let Some(step) = step_rail::rail(ui, self) {
+            self.workspace.select_step(step);
+        }
         let mut meridian_edited = false;
         egui::CentralPanel::default().show(ui, |ui| {
-            tab_row(ui, &mut self.tab, &mut self.view3d.panel_open);
+            let step = self.workspace.step();
+            let side = step.side_3d().then_some(&mut self.view3d.panel_open);
+            if let Some(pane) = step_rail::pane_row(ui, step, self.workspace.pane(), side) {
+                self.workspace.select_pane(pane);
+            }
             ui.separator();
+            let pane = self.workspace.pane();
+            // Los datos se escriben aunque no haya diseño: es donde se corrige.
+            if pane == Pane::Data {
+                inputs::inputs_body(ui, self);
+                return;
+            }
+            if pane == Pane::Preview {
+                ui.label("Disponible en E9.");
+                return;
+            }
             let Some(outcome) = &self.outcome else {
                 ui.label("Sin diseño todavía: corrige las entradas.");
                 return;
             };
-            let side_panel =
-                self.view3d.panel_open && matches!(self.tab, Tab::Geometry | Tab::Meridian);
-            if side_panel || self.tab == Tab::Model3d {
+            let side_panel = step.side_3d() && self.view3d.panel_open && pane != Pane::Model3d;
+            // El visor solo se sincroniza cuando se ve.
+            if side_panel || pane == Pane::Model3d {
                 let dragging = ui.input(|input| input.pointer.primary_down());
                 self.view3d.sync(outcome, dragging);
             }
@@ -335,27 +321,27 @@ impl eframe::App for App {
             let clip = ui.clip_rect().intersect(free);
             ui.scope_builder(egui::UiBuilder::new().max_rect(free), |ui| {
                 ui.set_clip_rect(clip);
-                match self.tab {
-                    Tab::Summary => {
+                match pane {
+                    Pane::Data | Pane::Preview => {}
+                    Pane::Values => {
                         egui::ScrollArea::vertical().show(ui, |ui| {
                             summary(ui, outcome, &mut self.selected);
                         });
                     }
-                    Tab::Curves => curves(ui, outcome),
-                    Tab::Geometry => {
+                    Pane::Curves => curves(ui, outcome),
+                    Pane::Beta | Pane::Thickness => {
                         if blade_beta::blade_beta_view(
                             ui,
                             outcome,
                             &mut self.session.inputs,
                             &mut self.beta_history,
-                            // Hasta el carril (Tarea 6), Geometría las ofrece todas.
-                            &blade_development::BladeChart::EVERY,
+                            blade_development::BladeChart::offered(pane),
                         ) {
                             meridian_edited = true;
                         }
-                        plan_view(ui, outcome);
                     }
-                    Tab::Meridian => {
+                    Pane::Planform => plan_view(ui, outcome),
+                    Pane::Meridian => {
                         if meridian_view(
                             ui,
                             outcome,
@@ -365,14 +351,14 @@ impl eframe::App for App {
                             meridian_edited = true;
                         }
                     }
-                    Tab::Model3d => self.view3d.show(ui),
+                    Pane::Model3d => self.view3d.show(ui),
                 }
             });
         });
         // Fuera del panel, que tiene prestado el resultado: sin recalcular,
         // la barra diría «entradas inválidas» tras cada edición del meridiano.
         if meridian_edited {
-            self.session.edited();
+            self.note_edit();
             self.recompute();
         }
         if self.warnings_open && dialogs::warnings_modal(ui.ctx(), self) {
@@ -396,38 +382,6 @@ impl eframe::App for App {
                 self.settings_open = false;
             }
         }
-    }
-}
-
-/// Las cinco pestañas y el botón del visor. Con sitio, el botón va a la
-/// derecha; si no cabe todo, las pestañas pasan a una segunda línea.
-fn tab_row(ui: &mut egui::Ui, tab: &mut Tab, panel_open: &mut bool) {
-    const WIDE: f32 = 620.0;
-    let wide = ui.available_width() >= WIDE;
-    let tabs = |ui: &mut egui::Ui, tab: &mut Tab, panel_open: &mut bool| {
-        ui.selectable_value(tab, Tab::Summary, "Resumen");
-        ui.selectable_value(tab, Tab::Curves, "Curvas");
-        ui.selectable_value(tab, Tab::Geometry, "Geometría");
-        ui.selectable_value(tab, Tab::Meridian, "Meridiano");
-        ui.selectable_value(tab, Tab::Model3d, "Modelo 3D");
-        if matches!(*tab, Tab::Geometry | Tab::Meridian) {
-            let toggle = |ui: &mut egui::Ui, panel_open: &mut bool| {
-                ui.toggle_value(panel_open, "3D")
-                    .on_hover_text("Visor 3D en un panel a la derecha");
-            };
-            if wide {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    toggle(ui, panel_open);
-                });
-            } else {
-                toggle(ui, panel_open);
-            }
-        }
-    };
-    if wide {
-        ui.horizontal(|ui| tabs(ui, tab, panel_open));
-    } else {
-        ui.horizontal_wrapped(|ui| tabs(ui, tab, panel_open));
     }
 }
 

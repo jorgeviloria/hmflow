@@ -10,14 +10,13 @@ use crate::model::{
     SUCTION_BOXES, suction_box_error, suction_group_errors,
 };
 
-pub(super) fn inputs_panel(ui: &mut egui::Ui, app: &mut App) {
-    egui::Panel::left("inputs")
-        .resizable(true)
-        .default_size(crate::panel_default(ui.ctx(), 250.0, 0.26))
-        .size_range(crate::panel_range(ui.ctx(), 0.26))
-        .show(ui, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| inputs_content(ui, app));
-        });
+/// El formulario de «Datos» (paso 1): lo de siempre, a ancho limitado para que
+/// no se estire por toda la vista. E3 lo rehace con el campo con unidad.
+pub(super) fn inputs_body(ui: &mut egui::Ui, app: &mut App) {
+    egui::ScrollArea::vertical().show(ui, |ui| {
+        ui.set_max_width(460.0);
+        inputs_content(ui, app);
+    });
 }
 
 fn inputs_content(ui: &mut egui::Ui, app: &mut App) {
@@ -134,7 +133,7 @@ fn inputs_content(ui: &mut egui::Ui, app: &mut App) {
         );
     }
     if changed {
-        app.session.edited();
+        app.note_edit();
         app.recompute();
     }
     ui.separator();

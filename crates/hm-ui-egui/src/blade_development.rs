@@ -38,13 +38,8 @@ impl BladeChart {
         (Self::Profile, "Perfil"),
     ];
 
-    /// Todas, en el orden del selector.
-    pub(super) const EVERY: [Self; 3] = [Self::Beta, Self::Thickness, Self::Profile];
-
     /// Las gráficas que ofrece una pestaña del carril: β(r) solo β; «Espesor y
     /// bordes», Espesor y Perfil. Las demás pestañas no dibujan este selector.
-    // Lo llama el carril en la Tarea 6; hasta entonces solo las pruebas.
-    #[allow(dead_code)]
     pub(super) fn offered(pane: Pane) -> &'static [Self] {
         match pane {
             Pane::Beta => &[Self::Beta],

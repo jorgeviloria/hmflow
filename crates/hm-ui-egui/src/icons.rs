@@ -14,6 +14,9 @@ pub(crate) const CLOSE: &str = regular::X;
 pub(crate) const WARNINGS: &str = regular::WARNING;
 pub(crate) const ERRORS: &str = regular::WARNING_OCTAGON;
 pub(crate) const FORMULAS: &str = regular::BOOK_OPEN_TEXT;
+pub(crate) const STEP_DONE: &str = regular::CHECK_CIRCLE;
+pub(crate) const STEP_REVIEW: &str = regular::ARROWS_CLOCKWISE;
+pub(crate) const STEP_PENDING: &str = regular::CIRCLE_DASHED;
 
 /// Por debajo de este ancho de barra, los botones pasan solos a solo icono.
 pub(crate) const BAR_TEXT_MIN_WIDTH: f32 = 1100.0;
@@ -59,7 +62,18 @@ mod tests {
     #[test]
     fn icons_are_non_empty_and_distinct() {
         let all = [
-            NEW, OPEN, SAVE, EXPORT, SETTINGS, CLOSE, WARNINGS, ERRORS, FORMULAS,
+            NEW,
+            OPEN,
+            SAVE,
+            EXPORT,
+            SETTINGS,
+            CLOSE,
+            WARNINGS,
+            ERRORS,
+            FORMULAS,
+            STEP_DONE,
+            STEP_REVIEW,
+            STEP_PENDING,
         ];
         for (index, icon) in all.iter().enumerate() {
             assert!(!icon.is_empty());

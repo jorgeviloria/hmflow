@@ -6,8 +6,10 @@ use hm_core::Severity;
 use hm_engine::METHOD;
 
 use crate::App;
+use crate::icons::{self, effective_style, icon_button};
 use crate::model::build_project;
 use crate::session::{Command, Gate};
+use crate::settings::ToolbarStyle;
 use crate::theme::{BarState, bar_chip};
 
 const OPEN_SHORTCUT: egui::KeyboardShortcut =
@@ -35,7 +37,8 @@ pub(super) fn top_bar(ui: &mut egui::Ui, app: &mut App) {
         .inner_margin(egui::Margin::symmetric(10, 6));
     egui::Panel::top("top").frame(frame).show(ui, |ui| {
         *ui.visuals_mut() = crate::theme::bar_visuals(ui.ctx().theme());
-        let menu = file_menu(ui);
+        let style = effective_style(app.settings.toolbar, ui.available_width());
+        let menu = file_menu(ui, style);
         new_design |= menu.new_design;
         open |= menu.open;
         save_file |= menu.save;
@@ -142,7 +145,7 @@ struct MenuChoice {
 
 /// Archivo → Nuevo, Abrir…, Guardar, Guardar como…, Exportar informe… y
 /// Exportar geometría….
-fn file_menu(ui: &mut egui::Ui) -> MenuChoice {
+fn file_menu(ui: &mut egui::Ui, style: ToolbarStyle) -> MenuChoice {
     let mut choice = MenuChoice {
         new_design: false,
         open: false,
@@ -204,6 +207,26 @@ fn file_menu(ui: &mut egui::Ui) -> MenuChoice {
                 ui.ctx().set_theme(preference);
             }
         });
+        ui.separator();
+        let buttons = [
+            (icons::NEW, "Nuevo", NEW_SHORTCUT),
+            (icons::OPEN, "Abrir", OPEN_SHORTCUT),
+            (icons::SAVE, "Guardar", SAVE_SHORTCUT),
+            (icons::EXPORT, "Exportar informe", EXPORT_SHORTCUT),
+        ];
+        for (icon, name, shortcut) in buttons {
+            let hint = format!("{name} ({})", ui.ctx().format_shortcut(&shortcut));
+            let clicked = ui
+                .add(icon_button(ui, icon, name, style))
+                .on_hover_text(hint)
+                .clicked();
+            match icon {
+                icons::NEW => choice.new_design |= clicked,
+                icons::OPEN => choice.open |= clicked,
+                icons::SAVE => choice.save |= clicked,
+                _ => choice.export_report |= clicked,
+            }
+        }
     });
     choice
 }

@@ -78,14 +78,45 @@ impl TextSize {
     }
 }
 
+/// Botones de la barra superior: con texto o solo el icono.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum ToolbarStyle {
+    #[default]
+    IconsAndText,
+    IconsOnly,
+}
+
+impl ToolbarStyle {
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            ToolbarStyle::IconsAndText => "icons_and_text",
+            ToolbarStyle::IconsOnly => "icons_only",
+        }
+    }
+
+    pub(crate) fn from_key(key: &str) -> Option<Self> {
+        [ToolbarStyle::IconsAndText, ToolbarStyle::IconsOnly]
+            .into_iter()
+            .find(|style| style.key() == key)
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            ToolbarStyle::IconsAndText => "Iconos con texto",
+            ToolbarStyle::IconsOnly => "Solo iconos",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct Settings {
     pub typeface: Typeface,
     pub text_size: TextSize,
+    pub toolbar: ToolbarStyle,
 }
 
 impl Settings {
-    /// Aplica las variables de entorno (hoy solo `HMF_FONT`, para capturas).
+    /// Aplica las variables de entorno (`HMF_FONT`, `HMF_TEXT`, `HMF_ICONS`, para capturas).
     /// Un valor desconocido avisa por `stderr` y deja el que había.
     pub(crate) fn with_env(mut self, env: &dyn Fn(&str) -> Option<String>) -> Self {
         if let Some(value) = env("HMF_FONT") {
@@ -103,6 +134,15 @@ impl Settings {
                 None => eprintln!(
                     "HMF_TEXT: no entiendo `{value}`; uso {}",
                     self.text_size.label()
+                ),
+            }
+        }
+        if let Some(value) = env("HMF_ICONS") {
+            match ToolbarStyle::from_key(&value) {
+                Some(style) => self.toolbar = style,
+                None => eprintln!(
+                    "HMF_ICONS: no entiendo `{value}`; uso {}",
+                    self.toolbar.label()
                 ),
             }
         }
@@ -145,5 +185,14 @@ mod tests {
         assert_eq!(unknown.text_size, TextSize::Normal);
         assert_eq!(TextSize::Normal.body(), 14.0);
         assert_eq!(TextSize::Large.body(), 15.5);
+    }
+
+    #[test]
+    fn env_picks_the_toolbar_style() {
+        let only =
+            Settings::default().with_env(&|k| (k == "HMF_ICONS").then(|| "icons_only".into()));
+        assert_eq!(only.toolbar, ToolbarStyle::IconsOnly);
+        let unknown = Settings::default().with_env(&|k| (k == "HMF_ICONS").then(|| "big".into()));
+        assert_eq!(unknown.toolbar, ToolbarStyle::IconsAndText);
     }
 }

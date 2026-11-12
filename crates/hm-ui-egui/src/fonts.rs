@@ -69,6 +69,14 @@ pub(crate) fn definitions(typeface: Typeface) -> egui::FontDefinitions {
         chain.extend(fallbacks.iter().cloned());
         defs.families.insert(family(weight), chain);
     }
+    // Phosphor entra en segundo lugar de `Proportional` (lo hace la biblioteca)
+    // y lo copiamos a los otros dos pesos: los iconos van tras la fuente de texto.
+    egui_phosphor::add_to_fonts(&mut defs, egui_phosphor::Variant::Regular);
+    for weight in [Weight::Medium, Weight::Semibold] {
+        if let Some(chain) = defs.families.get_mut(&family(weight)) {
+            chain.insert(1, "phosphor".into());
+        }
+    }
     defs
 }
 
@@ -139,7 +147,40 @@ mod tests {
             family(Weight::Medium),
             family(Weight::Semibold),
         ] {
-            assert_eq!(&d.families[&f][1..], fallbacks.as_slice(), "{f:?}");
+            assert_eq!(&d.families[&f][2..], fallbacks.as_slice(), "{f:?}");
+        }
+    }
+
+    #[test]
+    fn icons_sit_behind_the_text_font_in_every_family() {
+        for t in Typeface::ALL {
+            let d = definitions(t);
+            for f in [
+                egui::FontFamily::Proportional,
+                family(Weight::Medium),
+                family(Weight::Semibold),
+            ] {
+                assert_eq!(d.families[&f][1], "phosphor", "{t:?} {f:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_icon_takes_space_in_every_weight() {
+        for t in Typeface::ALL {
+            let ctx = egui::Context::default();
+            install(&ctx, t);
+            let _ = ctx.run_ui(Default::default(), |_| {});
+            for w in WEIGHTS {
+                let id = egui::FontId::new(20.0, family(w));
+                let width = ctx
+                    .fonts_mut(|f| f.glyph_width(&id, crate::icons::SAVE.chars().next().unwrap()));
+                assert!(width > 0.0, "{t:?} {w:?}: el icono no ocupa espacio");
+                assert!(
+                    ctx.fonts_mut(|f| f.has_glyphs(&id, crate::icons::SAVE)),
+                    "{t:?} {w:?}: falta el glifo de Guardar"
+                );
+            }
         }
     }
 

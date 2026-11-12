@@ -20,6 +20,7 @@ eframe = "0.37"
 bytemuck = { version = "1", features = ["derive"] }
 glam = "0.30"
 egui_plot = "0.38"
+egui-pop-phosphor = "0.15"
 hm-core = { path = "../hm-core" }
 hm-design = { path = "../hm-design" }
 hm-engine = { path = "../hm-engine" }

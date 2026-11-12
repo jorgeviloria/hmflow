@@ -32,6 +32,7 @@ Este archivo declara el origen de todo lo que no es código propio.
 | IBM Plex Sans 1.1.0 | SIL OFL 1.1 | Tipografía de la interfaz, incrustada |
 | Inter 4.1 (con `tnum` fijado en el archivo) | SIL OFL 1.1 | Tipografía de la interfaz, incrustada |
 | Source Sans 3 3.052R | SIL OFL 1.1 | Tipografía de la interfaz, incrustada |
+| egui-pop-phosphor / Phosphor Icons | MIT OR Apache-2.0 / MIT | Iconos de la interfaz |
 
 ## Assets
 

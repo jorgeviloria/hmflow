@@ -12,6 +12,7 @@ mod blade_thickness;
 mod curves;
 mod diagnostics;
 mod fonts;
+mod icons;
 mod inputs;
 mod inspector;
 mod meridian;
@@ -104,7 +105,6 @@ struct App {
     /// Visor 3D de la pestaña «Modelo 3D».
     view3d: view3d::View3d,
     /// Lo que elige el usuario (tipografía, de momento).
-    #[allow(dead_code)] // lo leen las tareas siguientes de E1
     settings: settings::Settings,
 }
 

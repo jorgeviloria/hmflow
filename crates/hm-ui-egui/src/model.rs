@@ -1367,8 +1367,8 @@ pub fn balanced_axial_thrust(result: &DesignResult) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{Basis, CasingBoxes, Field, Inputs};
+pub(crate) mod tests {
+    use super::{Basis, CasingBoxes, Field, Inputs, IntakeMode};
 
     fn free(edit: impl FnOnce(&mut Inputs)) -> Inputs {
         let mut inputs = Inputs::default();
@@ -2792,5 +2792,187 @@ mod tests {
         });
         let error = open_loaded(project).unwrap_err();
         assert!(error.contains("helicoidal"), "{error}");
+    }
+
+    // ---- Lectura de números con unidad, tal como la hace hoy (E3, Tarea 1) ----
+    //
+    // Fija lo que el motor lee de cada texto antes de que el campo con unidad parta
+    // el texto en número y unidad. Pasan antes y después del cambio.
+
+    /// Lo que sale de leer un texto en un campo.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    pub(crate) enum Expect {
+        /// El valor SI que lee el motor (temperatura en kelvin).
+        Value(f64),
+        /// Vacío: lo decide el motor.
+        Auto,
+        /// Se acepta; solo cuenta que no haya error.
+        Accepted,
+        /// Error en ese campo.
+        Error(Field),
+    }
+
+    const SUCTION_ERROR: Expect = Expect::Error(Field::Suction);
+
+    /// Campo, texto y lectura esperada. Los campos son: `q`, `h`, `n`,
+    /// `temperature`, `eta_m`, `npsha`, `suction_pressure`, `suction_height`, y las
+    /// claves de [`SELECTION_BOXES`] y [`CASING_BOXES`]/[`LEAKAGE_BOXES`].
+    pub(crate) const READING_CASES: &[(&str, &str, Expect)] = &[
+        (
+            "q",
+            "1060 gpm",
+            Expect::Value(1060.0 * 3.785411784e-3 / 60.0),
+        ),
+        ("q", "240 m3/h", Expect::Value(240.0 / 3600.0)),
+        ("q", "12 l/s", Expect::Value(0.012)),
+        ("q", "", Expect::Error(Field::Q)),
+        ("q", "mucho", Expect::Error(Field::Q)),
+        ("q", "1,5 m3/h", Expect::Error(Field::Q)),
+        ("h", "83 m", Expect::Value(83.0)),
+        ("h", "272 ft", Expect::Value(272.0 * 0.3048)),
+        ("h", "83 kg", Expect::Error(Field::H)),
+        // El motor lee rpm como 1/s (no rad/s).
+        ("n", "1750 rpm", Expect::Value(1750.0 / 60.0)),
+        ("n", "", Expect::Error(Field::N)),
+        ("temperature", "20", Expect::Value(293.15)),
+        ("temperature", "20,5", Expect::Value(293.65)),
+        ("temperature", "200", Expect::Error(Field::Temperature)),
+        ("temperature", "abc", Expect::Error(Field::Temperature)),
+        ("eta_m", "", Expect::Auto),
+        ("eta_m", "0,9", Expect::Value(0.9)),
+        ("eta_m", "0.9", Expect::Value(0.9)),
+        ("eta_m", "1.5", Expect::Error(Field::EtaM)),
+        ("eta_m", "0", Expect::Error(Field::EtaM)),
+        ("npsha", "15 m", Expect::Accepted),
+        ("npsha", "", Expect::Accepted),
+        ("npsha", "basura", Expect::Error(Field::Npsha)),
+        ("phi", "0.0785", Expect::Value(0.0785)),
+        ("phi", "", Expect::Accepted),
+        ("phi", "mucho", Expect::Error(Field::Selection("phi"))),
+        ("blade_count", "7", Expect::Value(7.0)),
+        (
+            "blade_count",
+            "0",
+            Expect::Error(Field::Selection("blade_count")),
+        ),
+        ("beta2", "24 deg", Expect::Value(24.0)),
+        ("beta2", "mucho", Expect::Error(Field::Selection("beta2"))),
+        ("impeller_roughness", "0.05 mm", Expect::Accepted),
+        (
+            "impeller_roughness",
+            "mucho",
+            Expect::Error(Field::Selection("impeller_roughness")),
+        ),
+        ("incidence_deg", "4 deg", Expect::Accepted),
+        (
+            "incidence_deg",
+            "mucho",
+            Expect::Error(Field::Selection("incidence_deg")),
+        ),
+        ("beta_bow1_deg", "6 deg", Expect::Accepted),
+        (
+            "beta_bow1_deg",
+            "mucho",
+            Expect::Error(Field::Selection("beta_bow1_deg")),
+        ),
+        ("d2", "210 mm", Expect::Value(0.210)),
+        ("d2", "21 cm", Expect::Value(0.210)),
+        ("wrap", "180 deg", Expect::Accepted),
+        ("d2", "210", Expect::Error(Field::Casing("d2"))),
+        ("throat_area", "", Expect::Accepted),
+        ("suction_pressure", "1 atm", Expect::Accepted),
+        ("suction_pressure", "", SUCTION_ERROR),
+        ("suction_height", "2 m", Expect::Accepted),
+        ("suction_height", "2 kg", SUCTION_ERROR),
+    ];
+
+    /// Lee `text` en `field` por el camino real de la interfaz.
+    pub(crate) fn reading_of(field: &str, text: &str) -> Expect {
+        let mut inputs = free(|_| ());
+        let basis = Basis::default();
+        match field {
+            "q" => inputs.q = text.into(),
+            "h" => inputs.h = text.into(),
+            "n" => inputs.n = text.into(),
+            "temperature" => inputs.temperature_c = text.into(),
+            "eta_m" => inputs.eta_m = text.into(),
+            "npsha" => inputs.npsha = text.into(),
+            "suction_pressure" | "suction_height" => {
+                inputs.intake = IntakeMode::Installation;
+                if field == "suction_pressure" {
+                    inputs.suction_pressure = text.into();
+                } else {
+                    inputs.suction_height = text.into();
+                }
+            }
+            name if inputs.selection_mut(name).is_some() => {
+                *inputs.selection_mut(name).unwrap() = text.into();
+            }
+            name => {
+                inputs = with_casing(|boxes| {
+                    // «Entre lenguas» solo cuenta con dos canales; con uno es un error.
+                    if name == "wrap" {
+                        *boxes.text_mut("channels").unwrap() = "2".into();
+                    }
+                    *boxes.text_mut(name).expect("campo desconocido") = text.into();
+                });
+            }
+        }
+        let case = super::case_from_inputs(&inputs, &basis);
+        let outcome = super::compute(&inputs, &basis);
+        let errors = match (&case, &outcome) {
+            (Err(errors), _) | (_, Err(errors)) => Some(errors),
+            _ => None,
+        };
+        if let Some(errors) = errors {
+            return Expect::Error(errors[0].0);
+        }
+        let (case, outcome) = (case.unwrap(), outcome.unwrap());
+        match field {
+            "q" => Expect::Value(case.duty.q.quantity.si),
+            "h" => Expect::Value(case.duty.h.quantity.si),
+            "n" => Expect::Value(case.duty.n.quantity.si),
+            "temperature" => Expect::Value(case.fluid.temperature.expect("temperatura").kelvin),
+            "eta_m" => case
+                .mechanical_efficiency
+                .map_or(Expect::Auto, Expect::Value),
+            "phi" if !text.trim().is_empty() => Expect::Value(outcome.result.selection.phi),
+            "blade_count" => Expect::Value(f64::from(outcome.result.selection.blade_count)),
+            "beta2" => Expect::Value(outcome.result.selection.beta2_deg),
+            "d2" => Expect::Value(outcome.result.d2.si),
+            _ => Expect::Accepted,
+        }
+    }
+
+    fn same(expected: Expect, found: Expect) -> bool {
+        match (expected, found) {
+            (Expect::Value(a), Expect::Value(b)) => (a - b).abs() <= 1e-9 * a.abs().max(1.0),
+            (a, b) => a == b,
+        }
+    }
+
+    #[test]
+    fn reading_cases_read_as_today() {
+        let wrong: Vec<String> = READING_CASES
+            .iter()
+            .filter_map(|(field, text, expected)| {
+                let found = reading_of(field, text);
+                (!same(*expected, found))
+                    .then(|| format!("{field} = {text:?}: {found:?}, no {expected:?}"))
+            })
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[test]
+    fn reading_ignores_surrounding_blanks() {
+        assert!(same(
+            reading_of("q", "240 m3/h"),
+            reading_of("q", "  240 m3/h  ")
+        ));
+        assert!(same(
+            reading_of("temperature", "20"),
+            reading_of("temperature", " 20 ")
+        ));
     }
 }

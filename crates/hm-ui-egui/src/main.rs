@@ -32,6 +32,9 @@ mod summary;
 mod symbols;
 mod theme;
 mod view3d;
+// Se estrena en la Tarea 6 (carril); hasta entonces solo lo prueban los tests.
+#[allow(dead_code)]
+mod workspace;
 
 use eframe::egui;
 use hm_formula::Registry;
@@ -126,6 +129,10 @@ struct App {
     /// El modal de Configuración está abierto (`HMF_MODAL=settings` lo abre al
     /// arrancar, solo para capturas).
     settings_open: bool,
+    /// Paso abierto, pestaña por paso y marcas «por revisar». Aún no se pinta
+    /// (Tarea 6 de E2).
+    #[allow(dead_code)]
+    workspace: workspace::Workspace,
 }
 
 /// `HMF_SCREENSHOT=ruta.ppm` (y opcionalmente `HMF_TAB=curves|geometry|meridian|model3d`)
@@ -190,6 +197,11 @@ impl App {
             settings_path,
             settings_error: None,
             settings_open: std::env::var("HMF_MODAL").as_deref() == Ok("settings"),
+            workspace: workspace::Workspace::new(steps::start_from_env(
+                std::env::var("HMF_STEP").ok().as_deref(),
+                std::env::var("HMF_TAB").ok().as_deref(),
+                std::env::var("HMF_VIEW").ok().as_deref(),
+            )),
         };
         // Solo para las capturas: `HMF_MERIDIAN="hub_diameter=0 mm;edge_hub=0.4"`.
         if let Ok(text) = std::env::var("HMF_MERIDIAN") {

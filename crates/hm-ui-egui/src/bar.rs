@@ -1,13 +1,14 @@
 //! Barra superior: menú Archivo, atajos, abrir, guardar, exportar y estado.
 
 use eframe::egui;
-use egui::{Color32, RichText};
+use egui::RichText;
 use hm_core::Severity;
 use hm_engine::METHOD;
 
 use crate::App;
 use crate::model::build_project;
 use crate::session::{Command, Gate};
+use crate::theme::{BarState, bar_chip};
 
 const OPEN_SHORTCUT: egui::KeyboardShortcut =
     egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::O);
@@ -28,7 +29,12 @@ pub(super) fn top_bar(ui: &mut egui::Ui, app: &mut App) {
     let mut export_file = export_requested(ui.ctx());
     let mut export_geometry = false;
     let mut export_meridian = false;
-    egui::Panel::top("top").show(ui, |ui| {
+    let palette = crate::theme::palette(ui.ctx());
+    let frame = egui::Frame::new()
+        .fill(palette.bar)
+        .inner_margin(egui::Margin::symmetric(10, 6));
+    egui::Panel::top("top").frame(frame).show(ui, |ui| {
+        *ui.visuals_mut() = crate::theme::bar_visuals(ui.ctx().theme());
         let menu = file_menu(ui);
         new_design |= menu.new_design;
         open |= menu.open;
@@ -46,12 +52,12 @@ pub(super) fn top_bar(ui: &mut egui::Ui, app: &mut App) {
                 RichText::new(format!("Diseño preliminar end-suction · método {}", METHOD)).weak(),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let (text, color) = status(ui, app);
-                ui.label(RichText::new(text).strong().color(color));
+                let (text, state) = status(app);
+                bar_chip(ui, text, state);
             });
         });
         if let Some(notice) = app.session.discard_notice() {
-            ui.label(RichText::new(notice).color(ui.visuals().error_fg_color));
+            bar_chip(ui, notice, BarState::Error);
         }
     });
     if new_design {
@@ -333,16 +339,14 @@ fn choose_and_export_geometry(app: &mut App) {
     let _ = app.session.export_to(&path, &csv, "csv");
 }
 
-fn status(ui: &egui::Ui, app: &App) -> (&'static str, Color32) {
-    let visuals = ui.visuals();
-    let ok = crate::theme::palette(ui.ctx()).ok;
+fn status(app: &App) -> (&'static str, BarState) {
     let Some(outcome) = &app.outcome else {
-        return ("SIN DISEÑO", visuals.error_fg_color);
+        return ("SIN DISEÑO", BarState::Error);
     };
     if !app.errors.is_empty() || app.stale() {
         return (
             "ENTRADAS INVÁLIDAS · resultados anteriores",
-            visuals.error_fg_color,
+            BarState::Error,
         );
     }
     // Con un archivo recién abierto, la barra mira esos avisos, no los de
@@ -351,25 +355,25 @@ fn status(ui: &egui::Ui, app: &App) -> (&'static str, Color32) {
         let stage_failed =
             outcome.geometry.is_err() || outcome.mechanics.is_err() || outcome.viscous.is_err();
         if stage_failed || diagnostics.iter().any(hm_core::Diagnostic::is_error) {
-            ("ERRORES", visuals.error_fg_color)
+            ("ERRORES", BarState::Error)
         } else if diagnostics
             .iter()
             .any(|diagnostic| diagnostic.severity == Severity::Warning)
         {
-            ("REVISAR AVISOS", visuals.warn_fg_color)
+            ("REVISAR AVISOS", BarState::Warn)
         } else {
-            ("SIN AVISOS", ok)
+            ("SIN AVISOS", BarState::Ok)
         }
     } else if outcome.has_errors() {
-        ("ERRORES", visuals.error_fg_color)
+        ("ERRORES", BarState::Error)
     } else if outcome
         .diagnostics
         .iter()
         .any(|diagnostic| diagnostic.severity == Severity::Warning)
     {
-        ("REVISAR AVISOS", visuals.warn_fg_color)
+        ("REVISAR AVISOS", BarState::Warn)
     } else {
-        ("SIN AVISOS", ok)
+        ("SIN AVISOS", BarState::Ok)
     }
 }
 

@@ -20,6 +20,19 @@ pub(crate) struct Palette {
     pub ok: Color32,
     pub warn: Color32,
     pub error: Color32,
+    /// Barra superior: fondo, texto, texto tenue y fondo al pasar el ratón.
+    pub bar: Color32,
+    pub bar_text: Color32,
+    pub bar_text_weak: Color32,
+    pub bar_hover: Color32,
+    /// Relleno de la etiqueta de estado sobre la barra (los tonos del tema
+    /// oscuro en los dos temas) y su texto oscuro.
+    pub bar_ok: Color32,
+    pub bar_warn: Color32,
+    pub bar_error: Color32,
+    pub chip_text: Color32,
+    /// Texto sobre el relleno de `accent` (botón principal).
+    pub on_accent: Color32,
     /// Tapa trasera.
     pub hub: Color32,
     /// Tapa delantera.
@@ -65,6 +78,15 @@ pub(crate) const LIGHT: Palette = Palette {
     ok: rgb(30, 120, 70),
     warn: rgb(145, 96, 0),
     error: rgb(176, 42, 32),
+    bar: rgb(14, 58, 64),
+    bar_text: rgb(237, 245, 245),
+    bar_text_weak: rgb(156, 198, 201),
+    bar_hover: rgb(45, 84, 89),
+    bar_ok: rgb(95, 195, 130),
+    bar_warn: rgb(230, 180, 70),
+    bar_error: rgb(235, 110, 95),
+    chip_text: rgb(20, 26, 28),
+    on_accent: rgb(252, 252, 251),
     hub: rgb(37, 82, 150),
     shroud: rgb(46, 120, 50),
     leading_edge: rgb(30, 35, 40),
@@ -103,6 +125,15 @@ pub(crate) const DARK: Palette = Palette {
     ok: rgb(95, 195, 130),
     warn: rgb(230, 180, 70),
     error: rgb(235, 110, 95),
+    bar: rgb(10, 36, 40),
+    bar_text: rgb(237, 245, 245),
+    bar_text_weak: rgb(156, 198, 201),
+    bar_hover: rgb(42, 64, 68),
+    bar_ok: rgb(95, 195, 130),
+    bar_warn: rgb(230, 180, 70),
+    bar_error: rgb(235, 110, 95),
+    chip_text: rgb(20, 26, 28),
+    on_accent: rgb(20, 26, 28),
     hub: rgb(110, 160, 220),
     shroud: rgb(120, 195, 120),
     leading_edge: rgb(230, 233, 236),
@@ -162,6 +193,71 @@ pub(crate) fn visuals(theme: egui::Theme) -> egui::Visuals {
     v.widgets.active.corner_radius = corner;
     v.widgets.open.corner_radius = corner;
     v
+}
+
+/// `Visuals` de la barra superior: los del tema con el texto claro de la barra,
+/// botones sin fondo ni borde y `bar_hover` al pasar el ratón o al abrir.
+pub(crate) fn bar_visuals(theme: egui::Theme) -> egui::Visuals {
+    let p = match theme {
+        egui::Theme::Dark => &DARK,
+        egui::Theme::Light => &LIGHT,
+    };
+    let mut v = visuals(theme);
+    v.override_text_color = Some(p.bar_text);
+    v.weak_text_color = Some(p.bar_text_weak);
+    v.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+    v.widgets.inactive.bg_stroke = egui::Stroke::NONE;
+    for state in [
+        &mut v.widgets.hovered,
+        &mut v.widgets.active,
+        &mut v.widgets.open,
+    ] {
+        state.weak_bg_fill = p.bar_hover;
+        state.bg_fill = p.bar_hover;
+        state.bg_stroke = egui::Stroke::NONE;
+    }
+    v
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BarState {
+    Ok,
+    Warn,
+    Error,
+}
+
+/// Etiqueta rellena con el estado de la barra: texto oscuro en semibold.
+pub(crate) fn bar_chip(ui: &mut egui::Ui, text: &str, state: BarState) -> egui::Response {
+    let p = palette(ui.ctx());
+    let fill = match state {
+        BarState::Ok => p.bar_ok,
+        BarState::Warn => p.bar_warn,
+        BarState::Error => p.bar_error,
+    };
+    egui::Frame::new()
+        .fill(fill)
+        .corner_radius(egui::CornerRadius::same(3))
+        .inner_margin(egui::Margin::symmetric(8, 3))
+        .show(ui, |ui| {
+            ui.label(
+                egui::RichText::new(text)
+                    .color(p.chip_text)
+                    .family(fonts::family(Weight::Semibold)),
+            );
+        })
+        .response
+}
+
+/// Botón principal relleno con `accent`. En E1 solo lo usa «Cerrar» del modal.
+#[allow(dead_code)] // hasta la Tarea 8
+pub(crate) fn primary_button<'a>(ctx: &egui::Context, text: &'a str) -> egui::Button<'a> {
+    let p = palette(ctx);
+    egui::Button::new(
+        egui::RichText::new(text)
+            .color(p.on_accent)
+            .family(fonts::family(Weight::Semibold)),
+    )
+    .fill(p.accent)
 }
 
 fn style(theme: egui::Theme, size: TextSize) -> egui::Style {
@@ -449,5 +545,44 @@ mod tests {
                 "{size:?}"
             );
         }
+    }
+
+    #[test]
+    fn bar_text_reaches_aa() {
+        for p in BOTH {
+            assert!(contrast_ratio(p.bar_text, p.bar) >= 4.5);
+            assert!(contrast_ratio(p.bar_text_weak, p.bar) >= 4.5);
+            assert!(contrast_ratio(p.bar_text, p.bar_hover) >= 4.5);
+        }
+    }
+
+    #[test]
+    fn bar_chips_reach_aa() {
+        for p in BOTH {
+            for fill in [p.bar_ok, p.bar_warn, p.bar_error] {
+                assert!(contrast_ratio(p.chip_text, fill) >= 4.5);
+                // La etiqueta se distingue de la barra.
+                assert!(contrast_ratio(fill, p.bar) >= 3.0);
+            }
+        }
+    }
+
+    #[test]
+    fn primary_button_text_reaches_aa() {
+        for p in BOTH {
+            assert!(contrast_ratio(p.on_accent, p.accent) >= 4.5);
+        }
+    }
+
+    #[test]
+    fn bar_visuals_use_the_bar_tokens() {
+        assert_eq!(
+            bar_visuals(egui::Theme::Light).override_text_color,
+            Some(LIGHT.bar_text)
+        );
+        assert_eq!(
+            bar_visuals(egui::Theme::Dark).override_text_color,
+            Some(DARK.bar_text)
+        );
     }
 }

@@ -348,6 +348,8 @@ impl eframe::App for App {
                             outcome,
                             &mut self.session.inputs,
                             &mut self.beta_history,
+                            // Hasta el carril (Tarea 6), Geometría las ofrece todas.
+                            &blade_development::BladeChart::EVERY,
                         ) {
                             meridian_edited = true;
                         }

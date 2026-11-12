@@ -463,6 +463,7 @@ pub(super) fn blade_beta_view(
     outcome: &Outcome,
     inputs: &mut Inputs,
     history: &mut BetaHistory,
+    charts: &[crate::blade_development::BladeChart],
 ) -> bool {
     use egui::{Key, KeyboardShortcut, Modifiers};
     history.follow(&BetaSnapshot::of(inputs));
@@ -528,13 +529,22 @@ pub(super) fn blade_beta_view(
             // Una vez por fotograma: la vista «Perfil» y el panel comparten el
             // álabe con espesor.
             let solid = crate::blade_inlet::solid_of(outcome);
-            let mut chart = crate::blade_development::BladeChart::stored(ui.ctx());
-            ui.horizontal(|ui| {
-                for (value, label) in crate::blade_development::BladeChart::ALL {
-                    ui.selectable_value(&mut chart, value, label);
-                }
-            });
-            chart.store(ui.ctx());
+            let mut chart = crate::blade_development::BladeChart::resolve(
+                crate::blade_development::BladeChart::stored(ui.ctx()),
+                charts,
+            );
+            // Con una sola gráfica no hay selector, y no se guarda nada: la
+            // elección de otro paso se queda como estaba.
+            if charts.len() > 1 {
+                ui.horizontal(|ui| {
+                    for (value, label) in crate::blade_development::BladeChart::ALL {
+                        if charts.contains(&value) {
+                            ui.selectable_value(&mut chart, value, label);
+                        }
+                    }
+                });
+                chart.store(ui.ctx());
+            }
             match chart {
                 crate::blade_development::BladeChart::Beta => {
                     edited |= beta_3d_plot(ui, outcome, inputs, history, camber);

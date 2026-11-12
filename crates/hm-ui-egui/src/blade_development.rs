@@ -18,6 +18,7 @@ use crate::blade_edges::{
 use crate::blade_thickness::ThicknessGraph;
 use crate::curves::line;
 use crate::model::{Inputs, Outcome};
+use crate::steps::Pane;
 
 /// Qué gráfica enseña el paso con forma 3D. Se guarda en los datos temporales
 /// de egui.
@@ -36,6 +37,30 @@ impl BladeChart {
         (Self::Thickness, "Espesor"),
         (Self::Profile, "Perfil"),
     ];
+
+    /// Todas, en el orden del selector.
+    pub(super) const EVERY: [Self; 3] = [Self::Beta, Self::Thickness, Self::Profile];
+
+    /// Las gráficas que ofrece una pestaña del carril: β(r) solo β; «Espesor y
+    /// bordes», Espesor y Perfil. Las demás pestañas no dibujan este selector.
+    // Lo llama el carril en la Tarea 6; hasta entonces solo las pruebas.
+    #[allow(dead_code)]
+    pub(super) fn offered(pane: Pane) -> &'static [Self] {
+        match pane {
+            Pane::Beta => &[Self::Beta],
+            Pane::Thickness => &[Self::Thickness, Self::Profile],
+            _ => &[],
+        }
+    }
+
+    /// La guardada si está entre las ofrecidas; si no, la primera.
+    pub(super) fn resolve(stored: Self, offered: &[Self]) -> Self {
+        if offered.contains(&stored) {
+            stored
+        } else {
+            offered.first().copied().unwrap_or(stored)
+        }
+    }
 
     /// Solo para las capturas: `HMF_CHART=beta|thickness|profile`.
     pub(super) fn from_env(text: Option<&str>) -> Option<Self> {
@@ -1025,6 +1050,47 @@ mod tests {
         assert_eq!(marks.len(), 1);
         assert_eq!(marks[0].0, plane_of(&camber.lines[2])(0.9, 0.4));
         assert_eq!(marks[0].1, "poco espesor");
+    }
+
+    #[test]
+    fn beta_pane_offers_only_beta() {
+        assert_eq!(BladeChart::offered(Pane::Beta), [BladeChart::Beta]);
+    }
+
+    #[test]
+    fn thickness_pane_offers_thickness_and_profile() {
+        assert_eq!(
+            BladeChart::offered(Pane::Thickness),
+            [BladeChart::Thickness, BladeChart::Profile]
+        );
+    }
+
+    #[test]
+    fn other_panes_offer_nothing() {
+        assert!(BladeChart::offered(Pane::Planform).is_empty());
+        assert!(BladeChart::offered(Pane::Model3d).is_empty());
+    }
+
+    #[test]
+    fn a_stored_chart_outside_the_offer_falls_back_to_the_first() {
+        assert_eq!(
+            BladeChart::resolve(BladeChart::Profile, &[BladeChart::Beta]),
+            BladeChart::Beta
+        );
+        assert_eq!(
+            BladeChart::resolve(
+                BladeChart::Profile,
+                &[BladeChart::Thickness, BladeChart::Profile]
+            ),
+            BladeChart::Profile
+        );
+        assert_eq!(
+            BladeChart::resolve(
+                BladeChart::Beta,
+                &[BladeChart::Thickness, BladeChart::Profile]
+            ),
+            BladeChart::Thickness
+        );
     }
 
     #[test]

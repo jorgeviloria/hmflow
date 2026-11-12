@@ -216,7 +216,15 @@ pub(super) fn summary(ui: &mut egui::Ui, outcome: &Outcome, selected: &mut &'sta
         }
         // Los valores de diseño son cortos; los de mecánica llevan etiquetas
         // largas y van en dos columnas.
-        let columns = if title == "Diseño" { 4 } else { 2 };
+        // Con el centro estrecho (ventana mínima, letra Grande) bajan para no
+        // cortarse por la derecha.
+        let width = ui.available_width();
+        let columns = match (title == "Diseño", width) {
+            (true, w) if w >= 640.0 => 4,
+            (true, w) if w >= 340.0 => 2,
+            (false, w) if w >= 640.0 => 2,
+            _ => 1,
+        };
         egui::CollapsingHeader::new(RichText::new(title).strong())
             .default_open(true)
             .show(ui, |ui| {

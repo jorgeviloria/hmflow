@@ -45,6 +45,18 @@ use meridian::meridian_view;
 use plan::plan_view;
 use summary::summary;
 
+/// Ancho máximo de un panel lateral: una fracción de la ventana, para que el
+/// centro conserve sitio en la ventana mínima (900 px) aunque la letra sea Grande.
+fn panel_range(ctx: &egui::Context, fraction: f32) -> std::ops::RangeInclusive<f32> {
+    const MIN: f32 = 180.0;
+    MIN..=(ctx.content_rect().width() * fraction).max(MIN)
+}
+
+/// Ancho inicial de un panel lateral: el de siempre, sin pasar de su máximo.
+fn panel_default(ctx: &egui::Context, wanted: f32, fraction: f32) -> f32 {
+    wanted.min(*panel_range(ctx, fraction).end())
+}
+
 /// Tamaño de ventana pedido por `HMF_WINDOW=900x600` (solo para capturas).
 fn window_from_env(value: Option<&str>) -> Option<[f32; 2]> {
     let (w, h) = value?.split_once('x')?;
@@ -275,19 +287,7 @@ impl eframe::App for App {
         diagnostics_panel(ui, self);
         let mut meridian_edited = false;
         egui::CentralPanel::default().show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.tab, Tab::Summary, "Resumen");
-                ui.selectable_value(&mut self.tab, Tab::Curves, "Curvas");
-                ui.selectable_value(&mut self.tab, Tab::Geometry, "Geometría");
-                ui.selectable_value(&mut self.tab, Tab::Meridian, "Meridiano");
-                ui.selectable_value(&mut self.tab, Tab::Model3d, "Modelo 3D");
-                if matches!(self.tab, Tab::Geometry | Tab::Meridian) {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.toggle_value(&mut self.view3d.panel_open, "3D")
-                            .on_hover_text("Visor 3D en un panel a la derecha");
-                    });
-                }
-            });
+            tab_row(ui, &mut self.tab, &mut self.view3d.panel_open);
             ui.separator();
             let Some(outcome) = &self.outcome else {
                 ui.label("Sin diseño todavía: corrige las entradas.");
@@ -366,6 +366,38 @@ impl eframe::App for App {
                 self.settings_open = false;
             }
         }
+    }
+}
+
+/// Las cinco pestañas y el botón del visor. Con sitio, el botón va a la
+/// derecha; si no cabe todo, las pestañas pasan a una segunda línea.
+fn tab_row(ui: &mut egui::Ui, tab: &mut Tab, panel_open: &mut bool) {
+    const WIDE: f32 = 620.0;
+    let wide = ui.available_width() >= WIDE;
+    let tabs = |ui: &mut egui::Ui, tab: &mut Tab, panel_open: &mut bool| {
+        ui.selectable_value(tab, Tab::Summary, "Resumen");
+        ui.selectable_value(tab, Tab::Curves, "Curvas");
+        ui.selectable_value(tab, Tab::Geometry, "Geometría");
+        ui.selectable_value(tab, Tab::Meridian, "Meridiano");
+        ui.selectable_value(tab, Tab::Model3d, "Modelo 3D");
+        if matches!(*tab, Tab::Geometry | Tab::Meridian) {
+            let toggle = |ui: &mut egui::Ui, panel_open: &mut bool| {
+                ui.toggle_value(panel_open, "3D")
+                    .on_hover_text("Visor 3D en un panel a la derecha");
+            };
+            if wide {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    toggle(ui, panel_open);
+                });
+            } else {
+                toggle(ui, panel_open);
+            }
+        }
+    };
+    if wide {
+        ui.horizontal(|ui| tabs(ui, tab, panel_open));
+    } else {
+        ui.horizontal_wrapped(|ui| tabs(ui, tab, panel_open));
     }
 }
 

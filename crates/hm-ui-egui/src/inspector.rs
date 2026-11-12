@@ -9,7 +9,8 @@ use crate::summary::rows;
 pub(super) fn inspector_panel(ui: &mut egui::Ui, app: &App) {
     egui::Panel::right("inspector")
         .resizable(true)
-        .default_size(330.0)
+        .default_size(crate::panel_default(ui.ctx(), 330.0, 0.28))
+        .size_range(crate::panel_range(ui.ctx(), 0.28))
         .show(ui, |ui| {
             ui.heading("Inspector");
             let Some(outcome) = &app.outcome else {

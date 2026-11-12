@@ -29,6 +29,9 @@ Este archivo declara el origen de todo lo que no es código propio.
 | iced / iced_aw | MIT | Interfaz (a partir de la Parte 1) |
 | wgpu | MIT OR Apache-2.0 | Render |
 | Typst | Apache-2.0 | Informes |
+| IBM Plex Sans 1.1.0 | SIL OFL 1.1 | Tipografía de la interfaz, incrustada |
+| Inter 4.1 (con `tnum` fijado en el archivo) | SIL OFL 1.1 | Tipografía de la interfaz, incrustada |
+| Source Sans 3 3.052R | SIL OFL 1.1 | Tipografía de la interfaz, incrustada |
 
 ## Assets
 

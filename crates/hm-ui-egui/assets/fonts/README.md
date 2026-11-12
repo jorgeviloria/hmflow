@@ -51,5 +51,15 @@ Cada archivo se mide sobre los caracteres `αβγδεηλμνρστφψωΔ₀�
   | Inter-Medium | 500 | sí | **sí** | 1327 | ninguno |
   | Inter-SemiBold | 600 | sí | **sí** | 1325 | ninguno |
 
-  Son los archivos que irán al repositorio en la Tarea 2.
+  Son los archivos que están en el repositorio desde la Tarea 2.
   - Nota de licencia: la licencia de Inter no declara «Reserved Font Name» (las de Plex —«Plex»— y Source Sans —«Source»— sí), así que modificar Inter no obliga a renombrarla.
+
+## Tamaño en el binario
+
+| Familia | Archivo | Bytes |
+|---|---|---|
+| IBM Plex Sans | Regular / Medium / SemiBold | 200 500 / 202 460 / 202 632 |
+| Inter (con `tnum`) | Regular / Medium / SemiBold | 411 736 / 417 396 / 419 840 |
+| Source Sans 3 | Regular / Medium / Semibold | 431 196 / 424 748 / 425 904 |
+
+Los nueve suman 3 136 412 bytes. `ls -l target/release/hmflow-egui`, compilación release: **18 848 304 → 22 032 208 bytes** (+3 183 904, unos 3,0 MiB).

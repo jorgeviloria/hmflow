@@ -11,6 +11,7 @@ mod blade_inlet;
 mod blade_thickness;
 mod curves;
 mod diagnostics;
+mod fonts;
 mod inputs;
 mod inspector;
 mod meridian;
@@ -21,6 +22,7 @@ mod meridian_segments;
 mod model;
 mod plan;
 mod session;
+mod settings;
 mod summary;
 mod theme;
 mod view3d;
@@ -55,13 +57,15 @@ fn main() -> eframe::Result {
         "HidroMac Flow",
         options,
         Box::new(|cc| {
+            let settings = settings::Settings::default().with_env(&|k| std::env::var(k).ok());
+            settings.apply(&cc.egui_ctx);
             theme::install(&cc.egui_ctx);
             if let Some(preference) =
                 theme::theme_from_env(std::env::var("HMF_THEME").ok().as_deref())
             {
                 cc.egui_ctx.set_theme(preference);
             }
-            Ok(Box::new(App::new(cc)))
+            Ok(Box::new(App::new(cc, settings)))
         }),
     )
 }
@@ -91,6 +95,9 @@ struct App {
     beta_history: blade_beta::BetaHistory,
     /// Visor 3D de la pestaña «Modelo 3D».
     view3d: view3d::View3d,
+    /// Lo que elige el usuario (tipografía, de momento).
+    #[allow(dead_code)] // lo leen las tareas siguientes de E1
+    settings: settings::Settings,
 }
 
 /// `HMF_SCREENSHOT=ruta.ppm` (y opcionalmente `HMF_TAB=curves|geometry|meridian|model3d`)
@@ -102,7 +109,7 @@ struct Capture {
 }
 
 impl App {
-    fn new(cc: &eframe::CreationContext<'_>) -> Self {
+    fn new(cc: &eframe::CreationContext<'_>, settings: settings::Settings) -> Self {
         let mut app = Self {
             session: Session::default(),
             outcome: None,
@@ -125,6 +132,7 @@ impl App {
             meridian_history: meridian::History::default(),
             beta_history: blade_beta::BetaHistory::default(),
             view3d: view3d::View3d::new(cc.wgpu_render_state.as_ref()),
+            settings,
         };
         // Solo para las capturas: `HMF_MERIDIAN="hub_diameter=0 mm;edge_hub=0.4"`.
         if let Ok(text) = std::env::var("HMF_MERIDIAN") {

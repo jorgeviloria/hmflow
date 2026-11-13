@@ -162,6 +162,7 @@ impl App {
                 frames: 0,
                 at_frame: if std::env::var_os("HMF_MODAL").is_some()
                     || std::env::var_os("HMF_COTAS").is_some()
+                    || std::env::var_os("HMF_GRAFICA").is_some()
                 {
                     60
                 } else {

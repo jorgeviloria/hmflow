@@ -6,8 +6,9 @@
 
 use eframe::egui;
 use egui::{Color32, RichText};
-use egui_plot::{Legend, Plot, PlotPoint, Points};
+use egui_plot::{Plot, PlotPoint, Points};
 
+use crate::chart::{self, AxisTitle, Series};
 use crate::curves::line;
 use crate::icons::{self, COLUMN_MARGIN, COLUMN_PAD, TOOL_GAP, TOOL_SIZE, blocked_by_column};
 use crate::settings::ToolbarStyle;
@@ -1749,10 +1750,13 @@ impl ChannelGraph {
         }
     }
 
-    fn x_label(self) -> &'static str {
+    /// Títulos de los ejes X e Y: «símbolo, unidad».
+    fn axes(self) -> (AxisTitle, AxisTitle) {
+        let title = |symbol, unit| AxisTitle { symbol, unit };
         match self {
-            Self::Area | Self::Curvature => "M/Mmax",
-            Self::Velocity => "m desde el borde de ataque, mm",
+            Self::Area => (title("M/Mmax", ""), title("A", "cm²")),
+            Self::Velocity => (title("m", "mm"), title("cm", "m/s")),
+            Self::Curvature => (title("M/Mmax", ""), title("κ", "1/mm")),
         }
     }
 }
@@ -1770,93 +1774,110 @@ pub(super) fn open_graph_id() -> egui::Id {
     egui::Id::unique("channel_graph_open")
 }
 
+/// Los datos de las tres gráficas del canal para un modelo y un caudal.
+fn graph_data(model: &MeridionalModel, qth: f64) -> GraphData<'_> {
+    let channel = model.channel();
+    let (_, velocity) = profiles(&channel, qth);
+    let (area, reference) = area_against_length(&channel);
+    GraphData {
+        model,
+        area,
+        reference,
+        velocity,
+    }
+}
+
+/// Las curvas de una gráfica. Las marcas (el rombo de la curvatura máxima) no
+/// son series: no llevan rótulo ni entran en una exportación.
+fn channel_series(graph: ChannelGraph, data: &GraphData<'_>, pal: &Palette) -> Vec<Series> {
+    match graph {
+        ChannelGraph::Area => vec![
+            Series::new("A", data.area.clone(), pal.head),
+            Series::new(
+                "Recta entrada–salida",
+                data.reference.clone(),
+                pal.reference,
+            )
+            .dashed(),
+        ],
+        ChannelGraph::Velocity => vec![Series::new("cm", data.velocity.clone(), pal.power)],
+        ChannelGraph::Curvature => Wall::ALL
+            .into_iter()
+            .filter_map(|wall| {
+                let profile = data
+                    .model
+                    .params
+                    .wall(wall)
+                    .curvature_profile(CURVATURE_SAMPLES)
+                    .ok()?;
+                Some(Series::new(
+                    wall.name(),
+                    profile,
+                    meridian_color(pal, wall.name()),
+                ))
+            })
+            .collect(),
+    }
+}
+
+/// Dónde guarda egui la lectura bajo el puntero del modal.
+fn reading_id() -> egui::Id {
+    egui::Id::NULL.with("channel_graph_reading")
+}
+
 /// Dibuja una gráfica. Sin zoom, sin arrastre y sin desplazamiento: se lee
-/// tal cual. `large` añade leyenda y ejes (el modal); la miniatura va sin ellos.
+/// tal cual. `large` añade ejes y rejilla (el modal); la miniatura va sin
+/// ellos. Sin leyenda: cada curva lleva su rótulo. Devuelve la respuesta y la
+/// X bajo el puntero, si lo hay.
 fn draw_channel_graph(
     ui: &mut egui::Ui,
     graph: ChannelGraph,
     data: &GraphData<'_>,
     side: f32,
     large: bool,
-) -> egui::Response {
+) -> (egui::Response, Option<f64>) {
     let pal = theme::palette(ui.ctx());
-    let mut plot = Plot::new(("channel_graph", graph as u8, large))
-        .width(side)
-        .height(side)
-        .allow_zoom(false)
-        .allow_drag(false)
-        .allow_scroll(false)
-        .allow_boxed_zoom(false)
-        .allow_double_click_reset(false);
-    if large {
-        plot = plot
-            .legend(Legend::default().position(egui_plot::Corner::RightTop))
-            .x_axis_label(graph.x_label());
-    } else {
-        plot = plot.show_axes([false, false]).show_grid(false);
+    let (x, y) = graph.axes();
+    let mut style = chart::Style::new(x, y).square(side);
+    if !large {
+        style = style.compact();
     }
-    plot.show(ui, |plot_ui| match graph {
-        ChannelGraph::Area => {
-            plot_ui.line(line("A, cm²", data.area.clone(), pal.head));
-            plot_ui.line(
-                line(
-                    "Recta entrada–salida",
-                    data.reference.clone(),
-                    pal.reference,
-                )
-                .width(1.0)
-                .style(egui_plot::LineStyle::dashed_loose()),
-            );
-        }
-        ChannelGraph::Velocity => {
-            plot_ui.line(line("cm, m/s", data.velocity.clone(), pal.power));
-        }
-        ChannelGraph::Curvature => {
-            for wall in Wall::ALL {
-                let Ok(profile) = data
-                    .model
-                    .params
-                    .wall(wall)
-                    .curvature_profile(CURVATURE_SAMPLES)
-                else {
-                    continue;
-                };
-                let colour = meridian_color(pal, wall.name());
-                let peak = profile
-                    .iter()
-                    .copied()
-                    .max_by(|a, b| a[1].abs().total_cmp(&b[1].abs()));
-                plot_ui.line(line(wall.name(), profile, colour));
-                if let Some(peak) = peak {
-                    plot_ui.points(
-                        Points::new("Curvatura máxima", vec![peak])
-                            .shape(egui_plot::MarkerShape::Diamond)
-                            .radius(5.0)
-                            .color(pal.marker),
-                    );
+    let series = channel_series(graph, data, pal);
+    let shown =
+        chart::plot(("channel_graph", graph as u8, large), &style, pal).show(ui, |plot_ui| {
+            chart::draw_series(plot_ui, &series);
+            if graph == ChannelGraph::Curvature {
+                for s in &series {
+                    let peak = s
+                        .finite()
+                        .into_iter()
+                        .max_by(|a, b| a[1].abs().total_cmp(&b[1].abs()));
+                    if let Some(peak) = peak {
+                        plot_ui.points(
+                            Points::new("", vec![peak])
+                                .shape(egui_plot::MarkerShape::Diamond)
+                                .radius(5.0)
+                                .color(pal.marker),
+                        );
+                    }
                 }
             }
-        }
-    })
-    .response
+        });
+    let hover_x = shown
+        .response
+        .hover_pos()
+        .map(|pos| shown.transform.value_from_position(pos).x);
+    (shown.response, hover_x)
 }
 
 /// Pestaña «Gráficas del canal»: una tarjeta cuadrada por gráfica; pulsarla
 /// abre esa gráfica grande en un modal, sin zoom.
 fn channel_graphs(ui: &mut egui::Ui, model: &MeridionalModel, qth: f64) {
-    let channel = model.channel();
-    let (_, velocity) = profiles(&channel, qth);
-    let (area, reference) = area_against_length(&channel);
-    let data = GraphData {
-        model,
-        area,
-        reference,
-        velocity,
-    };
+    let data = graph_data(model, qth);
     ui.label(
         RichText::new(
-            "Sobre la línea media del canal. Pulsa una gráfica para verla grande y leerla con su \
-             leyenda y sus ejes.",
+            "Sobre la línea media del canal. Pulsa una gráfica para verla grande, con sus \
+             ejes y su rejilla.",
         )
         .small()
         .weak(),
@@ -1869,7 +1890,7 @@ fn channel_graphs(ui: &mut egui::Ui, model: &MeridionalModel, qth: f64) {
         for graph in ChannelGraph::ALL {
             ui.vertical(|ui| {
                 ui.label(RichText::new(graph.title()).strong());
-                let response = draw_channel_graph(ui, graph, &data, side, false);
+                let (response, _) = draw_channel_graph(ui, graph, &data, side, false);
                 let click = ui.interact(
                     response.rect,
                     ui.scope_id().with(("channel_graph_card", graph as u8)),
@@ -1899,7 +1920,35 @@ fn channel_graphs(ui: &mut egui::Ui, model: &MeridionalModel, qth: f64) {
         ui.heading(graph.title());
         ui.label(RichText::new(graph.caption()).weak());
         ui.add_space(6.0);
-        draw_channel_graph(ui, graph, &data, big, true);
+        // Una línea fija con el valor bajo el puntero (del fotograma anterior:
+        // la gráfica va debajo y no se puede leer antes de pintarla).
+        let reading: String = ui.data(|d| d.get_temp(reading_id())).unwrap_or_default();
+        ui.label(
+            RichText::new(if reading.is_empty() {
+                " ".to_string()
+            } else {
+                reading
+            })
+            .small(),
+        );
+        let (_, hover_x) = draw_channel_graph(ui, graph, &data, big, true);
+        let (x_title, _) = graph.axes();
+        let text = hover_x.map_or(String::new(), |x| {
+            let series = channel_series(graph, &data, theme::palette(ui.ctx()));
+            let values: Vec<String> = chart::reading_at(&series, x)
+                .into_iter()
+                .filter_map(|(name, value)| {
+                    value.map(|v| format!("{name} = {}", chart::format_value(v, 3)))
+                })
+                .collect();
+            format!(
+                "{} = {} · {}",
+                x_title.text(),
+                chart::format_value(x, 3),
+                values.join(" · ")
+            )
+        });
+        ui.data_mut(|d| d.insert_temp(reading_id(), text));
         ui.add_space(6.0);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.button("Cerrar").clicked()
@@ -3201,5 +3250,25 @@ mod tests {
         };
         let bezier = meridional_model_with(&result, &curved).unwrap();
         assert!(edge_reading(&bezier, &curved).contains("forma Bézier"));
+    }
+
+    #[test]
+    fn the_channel_graphs_have_no_legend_and_label_their_curves() {
+        let model = default_model();
+        let data = graph_data(&model, 0.01);
+        let pal = &LIGHT;
+        let area = channel_series(ChannelGraph::Area, &data, pal);
+        let names: Vec<&str> = area.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["A", "Recta entrada–salida"]);
+        assert!(area.iter().all(|s| s.label));
+        let curvature = channel_series(ChannelGraph::Curvature, &data, pal);
+        assert_eq!(curvature.len(), Wall::ALL.len());
+        // El rombo de la curvatura máxima es una marca, no una serie.
+        assert!(curvature.iter().all(|s| s.name != "Curvatura máxima"));
+        let velocity = channel_series(ChannelGraph::Velocity, &data, pal);
+        assert_eq!(velocity.len(), 1);
+        for graph in ChannelGraph::ALL {
+            assert!(!graph.axes().1.symbol.is_empty());
+        }
     }
 }

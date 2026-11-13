@@ -4,7 +4,12 @@
 // Las tareas 3 a 7 de E6 lo van usando; hasta entonces hay piezas sin usar.
 #![allow(dead_code)]
 
-use eframe::egui::Color32;
+use std::hash::Hash;
+
+use eframe::egui::{self, Color32, RichText};
+use egui_plot::{GridMark, Line, LineStyle, Plot, PlotPoint, PlotPoints, PlotUi, Points, Text};
+
+use crate::theme::Palette;
 
 /// Una curva de una gráfica.
 #[derive(Debug, Clone, PartialEq)]
@@ -218,6 +223,207 @@ pub(crate) fn format_value(value: f64, decimals: usize) -> String {
     } else {
         "—".to_string()
     }
+}
+
+/// Cuántas marcas mayores se piden por eje (el paso sale 1, 2 o 5 × 10ⁿ).
+const GRID_MARKS: usize = 6;
+/// Separación mínima entre rótulos sobre las curvas, en píxeles.
+const LABEL_GAP_PX: f32 = 14.0;
+
+/// Cómo se dibuja una gráfica.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Style {
+    pub x: AxisTitle,
+    pub y: AxisTitle,
+    /// Miniatura: sin ejes ni rejilla.
+    pub compact: bool,
+    /// Lado, si la gráfica es cuadrada.
+    pub square: Option<f32>,
+}
+
+impl Style {
+    pub(crate) fn new(x: AxisTitle, y: AxisTitle) -> Self {
+        Self {
+            x,
+            y,
+            compact: false,
+            square: None,
+        }
+    }
+
+    pub(crate) fn compact(mut self) -> Self {
+        self.compact = true;
+        self
+    }
+
+    pub(crate) fn square(mut self, side: f32) -> Self {
+        self.square = Some(side);
+        self
+    }
+
+    pub(crate) fn show_axes(&self) -> [bool; 2] {
+        [!self.compact; 2]
+    }
+
+    pub(crate) fn show_grid(&self) -> bool {
+        !self.compact
+    }
+}
+
+/// Marcas mayores de un eje con el paso de cada una (el que `egui_plot` usa
+/// para el grosor de la línea).
+pub(crate) fn grid_marks(bounds: (f64, f64), approx_count: usize) -> Vec<(f64, f64)> {
+    let marks = major_marks(bounds, approx_count);
+    let step = match marks.as_slice() {
+        [first, second, ..] => second - first,
+        _ => (bounds.1 - bounds.0).abs().max(f64::MIN_POSITIVE),
+    };
+    marks.into_iter().map(|value| (value, step)).collect()
+}
+
+/// Los desplazamientos de `place_labels`, o `None` si los rótulos no caben en
+/// la gráfica (entonces no se pinta ninguno).
+pub(crate) fn label_layout(
+    anchors: &[LabelAnchor],
+    plot_height_px: f32,
+    min_gap_px: f32,
+) -> Option<Vec<f32>> {
+    if anchors.len() as f32 * min_gap_px > plot_height_px {
+        return None;
+    }
+    Some(place_labels(anchors, plot_height_px, min_gap_px))
+}
+
+/// Una `Plot` con el aspecto común: rejilla mayor tenue, títulos de eje con
+/// «símbolo, unidad», sin leyenda y sin zoom, arrastre ni desplazamiento (el
+/// llamador reactiva lo que necesite).
+pub(crate) fn plot(
+    id: impl Hash + std::fmt::Debug,
+    style: &Style,
+    palette: &Palette,
+) -> Plot<'static> {
+    let mut plot = Plot::new(id)
+        .allow_zoom(false)
+        .allow_drag(false)
+        .allow_scroll(false)
+        .allow_boxed_zoom(false)
+        .allow_double_click_reset(false)
+        .show_axes(style.show_axes())
+        .show_grid(style.show_grid());
+    if let Some(side) = style.square {
+        plot = plot.width(side).height(side);
+    }
+    if !style.compact {
+        let spacer = |input: egui_plot::GridInput| {
+            grid_marks(input.bounds, GRID_MARKS)
+                .into_iter()
+                .map(|(value, step_size)| GridMark { value, step_size })
+                .collect()
+        };
+        plot = plot
+            .x_axis_label(style.x.text())
+            .y_axis_label(style.y.text())
+            .x_grid_spacer(spacer)
+            .y_grid_spacer(spacer)
+            .grid_color(palette.chart_grid);
+    }
+    plot
+}
+
+/// Dibuja las series y, si caben, el rótulo de cada una junto a su último
+/// punto, del color de la curva, sin montarse con los demás.
+pub(crate) fn draw_series(plot_ui: &mut PlotUi<'_>, series: &[Series]) {
+    for s in series {
+        let points = s.finite();
+        if points.is_empty() {
+            continue;
+        }
+        let mut line = Line::new(s.name.clone(), PlotPoints::from(points))
+            .color(s.color)
+            .width(s.width);
+        if s.dashed {
+            line = line.style(LineStyle::dashed_loose());
+        }
+        plot_ui.line(line);
+    }
+    let transform = *plot_ui.transform();
+    let frame = *transform.frame();
+    let at = |p: [f64; 2]| transform.position_from_point(&PlotPoint::new(p[0], p[1]));
+    // Cada rótulo va junto al último punto, del lado donde la curva no pasa.
+    let labelled: Vec<(&Series, egui::Pos2, bool)> = series
+        .iter()
+        .filter(|s| s.label)
+        .filter_map(|s| {
+            let points = s.finite();
+            let end = at(*points.last()?);
+            Some((
+                s,
+                end,
+                label_below(&points.iter().map(|&p| at(p)).collect::<Vec<_>>()),
+            ))
+        })
+        .collect();
+    let anchors: Vec<LabelAnchor> = labelled
+        .iter()
+        .map(|(_, end, below)| LabelAnchor {
+            y_px: end.y - frame.top()
+                + if *below {
+                    LABEL_GAP_PX / 2.0
+                } else {
+                    -LABEL_GAP_PX / 2.0
+                },
+        })
+        .collect();
+    let Some(offsets) = label_layout(&anchors, frame.height(), LABEL_GAP_PX) else {
+        return;
+    };
+    for ((s, end, below), offset) in labelled.iter().zip(offsets) {
+        let mut pos = *end;
+        pos.y += offset;
+        let align = if *below {
+            egui::Align2::RIGHT_TOP
+        } else {
+            egui::Align2::RIGHT_BOTTOM
+        };
+        plot_ui.text(
+            Text::new(
+                "",
+                transform.value_from_position(pos),
+                RichText::new(format!("{} ", s.name)).small().color(s.color),
+            )
+            .anchor(align),
+        );
+    }
+}
+
+/// ¿Va el rótulo bajo el final de la curva? Sí si la curva llega bajando (en
+/// pantalla): entonces lo de arriba a la izquierda es la propia curva. Mira
+/// el punto más cercano que está al menos 20 px atrás.
+pub(crate) fn label_below(screen: &[egui::Pos2]) -> bool {
+    let Some(end) = screen.last() else {
+        return false;
+    };
+    screen
+        .iter()
+        .rev()
+        .find(|p| (**p - *end).length() >= 20.0)
+        .is_some_and(|before| before.y < end.y)
+}
+
+/// El punto de diseño: un círculo y, junto a él, su valor.
+pub(crate) fn design_point(plot_ui: &mut PlotUi<'_>, at: [f64; 2], text: &str, color: Color32) {
+    if !at[0].is_finite() || !at[1].is_finite() {
+        return;
+    }
+    plot_ui.points(Points::new("", vec![at]).radius(5.0).color(color));
+    plot_ui.text(
+        Text::new(
+            "",
+            PlotPoint::new(at[0], at[1]),
+            RichText::new(format!(" {text}")).small().color(color),
+        )
+        .anchor(egui::Align2::LEFT_BOTTOM),
+    );
 }
 
 #[cfg(test)]
@@ -441,5 +647,59 @@ mod tests {
         assert_eq!(format_value(f64::INFINITY, 1), "—");
         assert_eq!(format_value(31.234, 1), "31.2");
         assert_eq!(format_value(7.0, 0), "7");
+    }
+
+    #[test]
+    fn compact_style_hides_axes_and_grid() {
+        let full = Style::new(Q, H);
+        assert_eq!((full.show_axes(), full.show_grid()), ([true, true], true));
+        let small = Style::new(Q, H).compact();
+        assert_eq!(
+            (small.show_axes(), small.show_grid()),
+            ([false, false], false)
+        );
+        assert_eq!(Style::new(Q, H).square(240.0).square, Some(240.0));
+    }
+
+    #[test]
+    fn grid_marks_carry_their_step() {
+        let marks = grid_marks((0.0, 100.0), 5);
+        assert_eq!(
+            marks,
+            vec![
+                (0.0, 20.0),
+                (20.0, 20.0),
+                (40.0, 20.0),
+                (60.0, 20.0),
+                (80.0, 20.0),
+                (100.0, 20.0)
+            ]
+        );
+        assert!(grid_marks((f64::NAN, 1.0), 5).is_empty());
+        // Una sola marca: su paso es el ancho del rango, no cero.
+        assert!(grid_marks((5.0, 5.0), 5).iter().all(|m| m.1 > 0.0));
+    }
+
+    #[test]
+    fn a_label_goes_below_a_curve_that_arrives_falling() {
+        let p = eframe::egui::pos2;
+        // En pantalla, y crece hacia abajo: la curva viene de arriba.
+        assert!(label_below(&[p(0.0, 10.0), p(50.0, 40.0)]));
+        assert!(!label_below(&[p(0.0, 40.0), p(50.0, 10.0)]));
+        // Un solo punto o todos muy juntos: arriba, como por defecto.
+        assert!(!label_below(&[p(0.0, 0.0)]));
+        assert!(!label_below(&[p(0.0, 0.0), p(1.0, 1.0)]));
+        assert!(!label_below(&[]));
+    }
+
+    #[test]
+    fn a_label_is_dropped_when_the_plot_is_too_small() {
+        let anchors = [LabelAnchor { y_px: 5.0 }; 3];
+        assert_eq!(label_layout(&anchors, 20.0, 14.0), None);
+        assert_eq!(
+            label_layout(&anchors, 200.0, 14.0).map(|o| o.len()),
+            Some(3)
+        );
+        assert_eq!(label_layout(&[], 10.0, 14.0), Some(Vec::new()));
     }
 }

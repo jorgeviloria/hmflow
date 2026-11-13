@@ -233,6 +233,14 @@ impl App {
         if std::env::var("HMF_VISOR").as_deref() == Ok("pieces") {
             app.view3d.pieces_open = true;
         }
+        // Solo para las capturas: `HMF_VISOR=image:<ruta>` guarda la imagen del
+        // visor en esa ruta, sin diálogo, y no cierra la aplicación.
+        if let Some(path) = std::env::var("HMF_VISOR")
+            .ok()
+            .and_then(|value| value.strip_prefix("image:").map(std::path::PathBuf::from))
+        {
+            app.view3d.demo_image(path);
+        }
         // Solo para las capturas: `HMF_VISOR=cut:<grados>` o `cutz:<mm>` deja el
         // visor cortando con ese plano.
         if let Ok(value) = std::env::var("HMF_VISOR") {
@@ -351,6 +359,8 @@ impl eframe::App for App {
         let mut goto_readings = false;
         egui::CentralPanel::default().show(ui, |ui| {
             let step = self.workspace.step();
+            // Mientras se guarda la imagen del visor, un fotograma va sin la píldora.
+            let hide_pill = self.view3d.hides_overlays();
             let side = step.side_3d().then_some(&mut self.view3d.panel_open);
             // Las pestañas flotan arriba y centradas sobre lo que deja libre el
             // panel lateral (el borde del fotograma anterior).
@@ -361,8 +371,9 @@ impl eframe::App for App {
                 area.min,
                 egui::pos2(edge.unwrap_or(area.max.x).min(area.max.x), area.max.y),
             );
-            if let Some(pane) =
-                step_rail::pane_pill(ui, step, self.workspace.pane(), side, pill_area)
+            if !hide_pill
+                && let Some(pane) =
+                    step_rail::pane_pill(ui, step, self.workspace.pane(), side, pill_area)
             {
                 self.workspace.select_pane(pane);
             }

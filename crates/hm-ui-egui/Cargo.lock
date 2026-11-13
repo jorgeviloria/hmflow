@@ -1565,6 +1565,7 @@ dependencies = [
  "hm-geometry",
  "hm-project",
  "hm-units",
+ "png",
  "rfd",
  "serde_json",
 ]

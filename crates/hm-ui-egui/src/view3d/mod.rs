@@ -4,6 +4,7 @@
 pub(crate) mod camera;
 pub(crate) mod clip;
 pub(crate) mod cube;
+pub(crate) mod export;
 pub(crate) mod input;
 pub(crate) mod pick;
 pub(crate) mod pieces;
@@ -210,6 +211,13 @@ pub(crate) struct View3d {
     colours: pieces::PieceColors,
     /// La lista de piezas está desplegada.
     pub(crate) pieces_open: bool,
+    /// Guardar imagen: en qué punto está y el último error al guardar.
+    shot: export::Shot,
+    shot_error: Option<String>,
+    /// Solo para las capturas: guardar la imagen en esta ruta, sin diálogo, al
+    /// primer dibujo.
+    demo_image: Option<std::path::PathBuf>,
+    demo_image_asked: bool,
     /// Corte: la herramienta encendida y su plano.
     cut_on: bool,
     clip: clip::Clip,
@@ -248,6 +256,10 @@ impl View3d {
             white_background: false,
             colours: pieces::PieceColors::default(),
             pieces_open: false,
+            shot: export::Shot::default(),
+            shot_error: None,
+            demo_image: None,
+            demo_image_asked: false,
             cut_on: false,
             clip: clip::Clip::default(),
             measuring: false,
@@ -306,6 +318,17 @@ impl View3d {
         self.scene_error
             .as_ref()
             .map(|error| format!("escena anterior: {error}"))
+    }
+
+    /// ¿Este fotograma va sin las ayudas de encima porque se está guardando la
+    /// imagen? La píldora de pestañas, que pinta `main`, también se aparta.
+    pub(crate) fn hides_overlays(&self) -> bool {
+        self.shot.hides_overlays()
+    }
+
+    /// Solo para las capturas: guarda la imagen del visor en `path`, sin diálogo.
+    pub(crate) fn demo_image(&mut self, path: std::path::PathBuf) {
+        self.demo_image = Some(path);
     }
 
     /// Solo para las capturas: deja el visor cortando con ese plano.
@@ -375,6 +398,8 @@ impl View3d {
         let (rect, response) =
             ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
         let viewport = [rect.width(), rect.height()];
+        // Con la imagen en marcha este fotograma se pinta sin columna, gizmo ni lista.
+        let hiding = self.shot.hides_overlays();
         let bounds = self
             .scene
             .as_ref()
@@ -420,7 +445,9 @@ impl View3d {
         let hovered = ui
             .input(|input| input.pointer.hover_pos())
             .and_then(|pointer| cube::hit(&self.camera, cube_centre, pointer));
-        cube::paint_cube(ui.painter(), cube_centre, &self.camera, palette, hovered);
+        if !hiding {
+            cube::paint_cube(ui.painter(), cube_centre, &self.camera, palette, hovered);
+        }
         if let Some(hit) = hovered {
             ui.interact(
                 placed.cube,
@@ -468,6 +495,15 @@ impl View3d {
                 }
             }
         }
+        if self.demo_image.is_some()
+            && !self.demo_image_asked
+            && self.scene.is_some()
+            && self.shot.is_idle()
+        {
+            self.demo_image_asked = true;
+            self.shot = export::Shot::Requested;
+            ui.ctx().request_repaint();
+        }
         // Solo para las capturas: dos puntos de la superficie en el primer dibujo.
         if self.demo_measure && self.scene.is_some() {
             self.demo_measure = false;
@@ -504,7 +540,12 @@ impl View3d {
             measuring: self.measuring,
             window_available: false,
         };
-        match tools::icon_column(ui, column, &tools::tools(&state)) {
+        let pressed = if hiding {
+            None
+        } else {
+            tools::icon_column(ui, column, &tools::tools(&state))
+        };
+        match pressed {
             Some(tools::Tool::Fit) => {
                 self.camera.fit(bounds, viewport);
                 ui.ctx().request_repaint();
@@ -516,6 +557,13 @@ impl View3d {
                     Projection::Perspective
                 };
                 ui.ctx().request_repaint();
+            }
+            Some(tools::Tool::Image) => {
+                if self.shot.is_idle() {
+                    self.shot_error = None;
+                    self.shot = export::Shot::Requested;
+                    ui.ctx().request_repaint();
+                }
             }
             Some(tools::Tool::Cut) => {
                 self.cut_on = !self.cut_on;
@@ -544,21 +592,25 @@ impl View3d {
                 ]
             });
         let before = (self.visibility, self.colours, self.white_background);
-        let drawn = pieces::piece_list(
-            ui,
-            placed.slot,
-            placed.list,
-            &mut self.pieces_open,
-            &mut self.visibility,
-            &mut self.colours,
-            &groups,
-            palette,
-            &mut self.white_background,
-        );
+        let drawn = if hiding {
+            egui::Rect::NOTHING
+        } else {
+            pieces::piece_list(
+                ui,
+                placed.slot,
+                placed.list,
+                &mut self.pieces_open,
+                &mut self.visibility,
+                &mut self.colours,
+                &groups,
+                palette,
+                &mut self.white_background,
+            )
+        };
         ui.data_mut(|data| data.insert_temp(pieces::list_id(), drawn));
         // El panel del corte, encima de la barra y a su izquierda, solo con
         // Corte encendido; «Encuadrar» no lo usa (el corte no mueve la cámara).
-        let panel_rect = if self.cut_on {
+        let panel_rect = if self.cut_on && !hiding {
             let z_range = bounds.map(|(low, high)| (low[2], high[2]));
             let (rect, changed) = clip::clip_panel(
                 ui,
@@ -583,7 +635,7 @@ impl View3d {
                 .is_preview()
                 .then(|| ("actualizando".to_string(), palette.text_weak)),
         };
-        if let Some((text, colour)) = mark {
+        if let Some((text, colour)) = mark.filter(|_| !hiding) {
             let galley = ui.painter().layout(
                 text,
                 egui::FontId::proportional(12.0),
@@ -593,6 +645,76 @@ impl View3d {
             let at = rect.left_top() + egui::vec2(8.0, 8.0);
             ui.painter().galley(at, galley, colour);
         }
+        if let (Some(error), false) = (&self.shot_error, hiding) {
+            ui.painter().text(
+                rect.center_bottom() - egui::vec2(0.0, 76.0),
+                egui::Align2::CENTER_BOTTOM,
+                format!("No se pudo guardar la imagen: {error}"),
+                egui::FontId::proportional(12.0),
+                palette.error,
+            );
+        }
+        self.advance_shot(ui, rect);
+    }
+
+    /// Lleva la imagen un paso: pedida → fotograma sin ayudas → captura de
+    /// pantalla pedida → imagen recibida, recortada al lienzo y guardada.
+    fn advance_shot(&mut self, ui: &egui::Ui, rect: egui::Rect) {
+        match std::mem::take(&mut self.shot) {
+            export::Shot::Idle => {}
+            export::Shot::Requested => {
+                self.shot = export::Shot::Hiding;
+                ui.ctx().request_repaint();
+            }
+            export::Shot::Hiding => {
+                // Este fotograma ya se pintó sin ayudas: ahora se pide la captura.
+                let (sender, receiver) = std::sync::mpsc::channel();
+                let ctx = ui.ctx().clone();
+                let callback = egui::ScreenshotCallback::new(move |image| {
+                    let _ = sender.send(image);
+                    ctx.request_repaint();
+                });
+                ui.ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::Screenshot(callback));
+                self.shot = export::Shot::Waiting {
+                    rect,
+                    pixels_per_point: ui.ctx().pixels_per_point(),
+                    receiver,
+                };
+                ui.ctx().request_repaint();
+            }
+            export::Shot::Waiting {
+                rect: shot_rect,
+                pixels_per_point,
+                receiver,
+            } => match receiver.try_recv() {
+                Ok(image) => self.save_shot(&image, shot_rect, pixels_per_point),
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    self.shot = export::Shot::Waiting {
+                        rect: shot_rect,
+                        pixels_per_point,
+                        receiver,
+                    };
+                    ui.ctx().request_repaint();
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
+            },
+        }
+    }
+
+    /// Recorta la captura al lienzo y pregunta dónde guardarla.
+    fn save_shot(&mut self, image: &egui::ColorImage, rect: egui::Rect, pixels_per_point: f32) {
+        let cropped = export::crop(image, rect, pixels_per_point);
+        let chosen = self.demo_image.take().or_else(|| {
+            rfd::FileDialog::new()
+                .add_filter("PNG", &["png"])
+                .set_file_name("visor-3d.png")
+                .save_file()
+        });
+        let Some(path) = chosen else {
+            return;
+        };
+        self.shot_error = export::write_png(&path, &cropped).err();
     }
 }
 

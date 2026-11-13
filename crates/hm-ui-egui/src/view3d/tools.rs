@@ -49,7 +49,8 @@ impl Tool {
             Tool::Perspective => "Perspectiva o vista ortográfica",
             Tool::Measure => "Medir la distancia entre dos puntos de la superficie (Esc borra)",
             Tool::Cut => "Cortar con un plano meridional o axial",
-            Tool::Image | Tool::Window => LATER,
+            Tool::Image => "Guardar la vista como imagen PNG",
+            Tool::Window => LATER,
         }
     }
 
@@ -57,7 +58,7 @@ impl Tool {
     fn implemented(self) -> bool {
         matches!(
             self,
-            Tool::Fit | Tool::Perspective | Tool::Measure | Tool::Cut
+            Tool::Fit | Tool::Perspective | Tool::Measure | Tool::Cut | Tool::Image
         )
     }
 }

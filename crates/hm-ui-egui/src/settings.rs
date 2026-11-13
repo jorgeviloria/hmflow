@@ -81,34 +81,13 @@ impl TextSize {
     }
 }
 
-/// Botones de la barra superior: con texto o solo el icono.
+/// Botones de una barra: con texto o solo el icono. Ya no es un ajuste: la
+/// barra superior es siempre de iconos y la del reporte pide texto si cabe.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum ToolbarStyle {
     #[default]
     IconsAndText,
     IconsOnly,
-}
-
-impl ToolbarStyle {
-    pub(crate) fn key(self) -> &'static str {
-        match self {
-            ToolbarStyle::IconsAndText => "icons_and_text",
-            ToolbarStyle::IconsOnly => "icons_only",
-        }
-    }
-
-    pub(crate) fn from_key(key: &str) -> Option<Self> {
-        [ToolbarStyle::IconsAndText, ToolbarStyle::IconsOnly]
-            .into_iter()
-            .find(|style| style.key() == key)
-    }
-
-    pub(crate) fn label(self) -> &'static str {
-        match self {
-            ToolbarStyle::IconsAndText => "Iconos con texto",
-            ToolbarStyle::IconsOnly => "Solo iconos",
-        }
-    }
 }
 
 /// La unidad con la que arranca cada caja vacía, por magnitud. Es el símbolo de
@@ -222,7 +201,6 @@ pub(crate) struct Settings {
     pub theme: egui::ThemePreference,
     pub typeface: Typeface,
     pub text_size: TextSize,
-    pub toolbar: ToolbarStyle,
     pub units: UnitPrefs,
 }
 
@@ -290,9 +268,6 @@ impl Settings {
         if let Some(size) = field(&object, "text_size", TextSize::from_key, &mut warnings) {
             settings.text_size = size;
         }
-        if let Some(style) = field(&object, "toolbar", ToolbarStyle::from_key, &mut warnings) {
-            settings.toolbar = style;
-        }
         match object.get("units") {
             None => {}
             Some(Value::Object(units)) => {
@@ -322,7 +297,6 @@ impl Settings {
             "theme": theme_key(self.theme),
             "typeface": self.typeface.key(),
             "text_size": self.text_size.key(),
-            "toolbar": self.toolbar.key(),
             "units": UNIT_KEYS.map(|(key, magnitude)| (key, self.units.get(magnitude)))
                 .into_iter()
                 .map(|(key, symbol)| (key.to_string(), Value::from(symbol)))
@@ -332,7 +306,7 @@ impl Settings {
     }
 
     /// Aplica las variables de entorno (`HMF_THEME`, `HMF_FONT`, `HMF_TEXT`,
-    /// `HMF_ICONS`, para capturas). Un valor desconocido avisa por `stderr` y
+    /// para capturas). Un valor desconocido avisa por `stderr` y
     /// deja el que había.
     pub(crate) fn with_env(mut self, env: &dyn Fn(&str) -> Option<String>) -> Self {
         if let Some(value) = env("HMF_THEME") {
@@ -359,15 +333,6 @@ impl Settings {
                 None => eprintln!(
                     "HMF_TEXT: no entiendo `{value}`; uso {}",
                     self.text_size.label()
-                ),
-            }
-        }
-        if let Some(value) = env("HMF_ICONS") {
-            match ToolbarStyle::from_key(&value) {
-                Some(style) => self.toolbar = style,
-                None => eprintln!(
-                    "HMF_ICONS: no entiendo `{value}`; uso {}",
-                    self.toolbar.label()
                 ),
             }
         }
@@ -490,15 +455,6 @@ mod tests {
         assert_eq!(TextSize::Large.body(), 15.5);
     }
 
-    #[test]
-    fn env_picks_the_toolbar_style() {
-        let only =
-            Settings::default().with_env(&|k| (k == "HMF_ICONS").then(|| "icons_only".into()));
-        assert_eq!(only.toolbar, ToolbarStyle::IconsOnly);
-        let unknown = Settings::default().with_env(&|k| (k == "HMF_ICONS").then(|| "big".into()));
-        assert_eq!(unknown.toolbar, ToolbarStyle::IconsAndText);
-    }
-
     use egui::ThemePreference as Theme;
     use egui::os::OperatingSystem as Os;
 
@@ -523,13 +479,8 @@ mod tests {
     fn factory_settings() {
         let s = Settings::default();
         assert_eq!(
-            (s.theme, s.typeface, s.text_size, s.toolbar),
-            (
-                Theme::System,
-                Typeface::Plex,
-                TextSize::Normal,
-                ToolbarStyle::IconsAndText
-            )
+            (s.theme, s.typeface, s.text_size),
+            (Theme::System, Typeface::Plex, TextSize::Normal)
         );
     }
 
@@ -538,16 +489,13 @@ mod tests {
         for theme in [Theme::System, Theme::Light, Theme::Dark] {
             for typeface in Typeface::ALL {
                 for text_size in TextSize::ALL {
-                    for toolbar in [ToolbarStyle::IconsAndText, ToolbarStyle::IconsOnly] {
-                        let s = Settings {
-                            theme,
-                            typeface,
-                            text_size,
-                            toolbar,
-                            units: UnitPrefs::default(),
-                        };
-                        assert_eq!(Settings::from_json(&s.to_json()), (s, vec![]));
-                    }
+                    let s = Settings {
+                        theme,
+                        typeface,
+                        text_size,
+                        units: UnitPrefs::default(),
+                    };
+                    assert_eq!(Settings::from_json(&s.to_json()), (s, vec![]));
                 }
             }
         }
@@ -634,7 +582,6 @@ mod tests {
             theme: Theme::Dark,
             typeface: Typeface::Inter,
             text_size: TextSize::Large,
-            toolbar: ToolbarStyle::IconsOnly,
             units: non_factory_units(),
         };
         save(&path, &s).unwrap();
@@ -692,6 +639,14 @@ mod tests {
     }
 
     #[test]
+    fn an_old_toolbar_key_is_ignored() {
+        let (s, warnings) =
+            Settings::from_json(r#"{"version":1,"theme":"dark","toolbar":"icons_only"}"#);
+        assert_eq!(s.theme, Theme::Dark);
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
+
+    #[test]
     fn env_overrides_the_stored_values() {
         let dir = scratch("env");
         let path = dir.join("c.json");
@@ -702,7 +657,6 @@ mod tests {
             ("HMF_THEME", "light"),
             ("HMF_FONT", "source"),
             ("HMF_TEXT", "large"),
-            ("HMF_ICONS", "icons_only"),
         ]);
         let (s, _) = startup(Os::Nix, &env);
         assert_eq!(
@@ -711,7 +665,6 @@ mod tests {
                 theme: Theme::Light,
                 typeface: Typeface::SourceSans,
                 text_size: TextSize::Large,
-                toolbar: ToolbarStyle::IconsOnly,
                 ..Settings::default()
             }
         );

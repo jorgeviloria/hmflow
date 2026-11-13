@@ -86,18 +86,6 @@ pub(crate) fn settings_modal(
                 row(ui, "Tipografía", &mut settings.typeface, &faces);
                 let sizes = TextSize::ALL.map(|s| (s, s.label()));
                 row(ui, "Tamaño de letra", &mut settings.text_size, &sizes);
-                row(
-                    ui,
-                    "Barras de herramientas",
-                    &mut settings.toolbar,
-                    &[
-                        (
-                            ToolbarStyle::IconsAndText,
-                            ToolbarStyle::IconsAndText.label(),
-                        ),
-                        (ToolbarStyle::IconsOnly, ToolbarStyle::IconsOnly.label()),
-                    ],
-                );
             });
         ui.add_space(12.0);
         ui.label(

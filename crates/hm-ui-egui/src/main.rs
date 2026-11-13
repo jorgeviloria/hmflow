@@ -504,7 +504,7 @@ impl eframe::App for App {
                     doc.as_ref(),
                     reason,
                     &mut self.report,
-                    self.settings.toolbar,
+                    settings::ToolbarStyle::IconsAndText,
                 ) {
                     self.report_modal = Some(modal);
                 }

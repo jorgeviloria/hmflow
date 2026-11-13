@@ -32,6 +32,7 @@ mod model;
 mod plan;
 mod report_doc;
 mod report_html;
+mod report_modals;
 mod report_preview;
 mod session;
 mod settings;
@@ -130,6 +131,9 @@ struct App {
     workspace: workspace::Workspace,
     /// La hoja del paso 8: secciones elegidas y página abierta (`HMF_PAGE`).
     report: report_preview::State,
+    /// El modal del reporte abierto (`HMF_MODAL=sections|export` lo abre al
+    /// arrancar, solo para capturas).
+    report_modal: Option<report_modals::Modal>,
 }
 
 /// `HMF_SCREENSHOT=ruta.ppm` guarda la ventana en PPM tras unos fotogramas y
@@ -214,6 +218,9 @@ impl App {
                 std::env::var("HMF_CHART").ok().as_deref(),
             )),
             report: report_preview::State::from_env(std::env::var("HMF_PAGE").ok().as_deref()),
+            report_modal: report_modals::Modal::from_env(
+                std::env::var("HMF_MODAL").ok().as_deref(),
+            ),
         };
         // Solo para las capturas: `HMF_MERIDIAN="hub_diameter=0 mm;edge_hub=0.4"`.
         if let Ok(text) = std::env::var("HMF_MERIDIAN") {
@@ -361,6 +368,37 @@ impl App {
         self.workspace.edited(&|step| health[step.number() - 1]);
     }
 
+    /// Un fotograma del modal «Secciones» o «Exportar» del paso 8.
+    fn report_modal_frame(&mut self, ctx: &egui::Context, modal: report_modals::Modal) {
+        match modal {
+            report_modals::Modal::Sections => {
+                if report_modals::sections_modal(ctx, &mut self.report.selection) {
+                    self.report_modal = None;
+                }
+            }
+            report_modals::Modal::Export => {
+                let availability =
+                    report_modals::Availability::of(self.outcome.is_some(), &self.report.selection);
+                let project = self.session.project_name();
+                let (close, asked) = report_modals::export_modal(ctx, availability, &project);
+                if let Some(format) = asked {
+                    let prefs = settings::UnitPrefs::current(ctx);
+                    let doc = report_preview::build_doc(
+                        self.outcome.as_ref(),
+                        &self.report.selection,
+                        &project,
+                        &self.registry,
+                        &prefs,
+                    );
+                    report_modals::choose_and_export(&mut self.session, doc.as_ref(), format);
+                    self.report_modal = None;
+                } else if close {
+                    self.report_modal = None;
+                }
+            }
+        }
+    }
+
     /// Los resultados mostrados no corresponden a las entradas actuales.
     fn stale(&self) -> bool {
         self.outcome
@@ -445,7 +483,15 @@ impl eframe::App for App {
                     self.outcome.is_some(),
                     self.report.selection.is_empty(),
                 );
-                report_preview::show(ui, doc.as_ref(), reason, &mut self.report);
+                if let Some(modal) = report_preview::show(
+                    ui,
+                    doc.as_ref(),
+                    reason,
+                    &mut self.report,
+                    self.settings.toolbar,
+                ) {
+                    self.report_modal = Some(modal);
+                }
                 return;
             }
             let Some(outcome) = &self.outcome else {
@@ -564,6 +610,9 @@ impl eframe::App for App {
             } else {
                 state
             };
+        }
+        if let Some(modal) = self.report_modal {
+            self.report_modal_frame(ui.ctx(), modal);
         }
         if self.settings_open {
             let ctx = ui.ctx().clone();

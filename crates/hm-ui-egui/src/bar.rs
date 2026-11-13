@@ -98,9 +98,7 @@ pub(super) fn top_bar(ui: &mut egui::Ui, app: &mut App) {
     } else if save_file {
         save(app);
     }
-    if export_file {
-        choose_and_export(app);
-    }
+    crate::report_modals::request_export(export_file, &mut app.report_modal);
     if export_geometry {
         choose_and_export_geometry(app);
     }
@@ -372,24 +370,6 @@ fn can_save(app: &mut App) -> bool {
             false
         }
     }
-}
-
-/// Con errores de caja o de etapa no abre el diálogo ni escribe. El JSON no
-/// toca el `.hmf`, el proyecto ni el `●`.
-fn choose_and_export(app: &mut App) {
-    let Ok(json) = app.session.export_json() else {
-        return;
-    };
-    let Some(path) = rfd::FileDialog::new()
-        .set_title("Exportar informe")
-        .add_filter("Informe JSON", &["json"])
-        .set_file_name(app.session.project_name())
-        .save_file()
-    else {
-        return;
-    };
-    // Si falla, el error ya está en `notice`.
-    let _ = app.session.export_to(&path, &json, "json");
 }
 
 /// El corte meridional en CSV, el mismo que dibuja la pestaña.

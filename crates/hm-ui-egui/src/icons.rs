@@ -9,6 +9,7 @@ pub(crate) const NEW: &str = regular::FILE_PLUS;
 pub(crate) const OPEN: &str = regular::FOLDER_OPEN;
 pub(crate) const SAVE: &str = regular::FLOPPY_DISK;
 pub(crate) const EXPORT: &str = regular::EXPORT;
+pub(crate) const SECTIONS: &str = regular::LIST_CHECKS;
 pub(crate) const SETTINGS: &str = regular::GEAR;
 pub(crate) const CLOSE: &str = regular::X;
 pub(crate) const WARNINGS: &str = regular::WARNING;

@@ -11,9 +11,11 @@ use hm_formula::Registry;
 use crate::chart_geom::{self, Frame};
 use crate::fonts::{self, Weight};
 use crate::formulas;
+use crate::icons;
 use crate::model::Outcome;
 use crate::report_doc::{self, Block, ChartSpec, Doc, NoteRow, Row, Selection, pair_rows};
-use crate::settings::UnitPrefs;
+use crate::report_modals::Modal;
+use crate::settings::{ToolbarStyle, UnitPrefs};
 use crate::theme::{self, Palette};
 
 /// Ancho máximo y mínimo de la hoja, en puntos.
@@ -607,17 +609,60 @@ impl State {
     }
 }
 
-/// La vista del paso 8: miniaturas a la izquierda, la página abierta a la
-/// derecha, o el motivo por el que no hay hoja.
-pub(crate) fn show(ui: &mut egui::Ui, doc: Option<&Doc>, empty_reason: &str, state: &mut State) {
-    let Some(doc) = doc else {
-        ui.label(empty_reason);
-        return;
-    };
+/// Alto de la barra de botones sobre la hoja.
+const TOOLBAR_HEIGHT: f32 = 34.0;
+
+/// Los botones «Secciones…» y «Exportar…»; devuelve el modal pedido.
+fn toolbar(ui: &mut egui::Ui, style: ToolbarStyle) -> Option<Modal> {
+    let mut asked = None;
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.add_space(MARGIN);
+        let export = icons::icon_button(ui, icons::EXPORT, "Exportar…", style);
+        if ui.add(export).on_hover_text("Exportar…").clicked() {
+            asked = Some(Modal::Export);
+        }
+        let sections = icons::icon_button(ui, icons::SECTIONS, "Secciones…", style);
+        if ui
+            .add(sections)
+            .on_hover_text("Secciones del reporte")
+            .clicked()
+        {
+            asked = Some(Modal::Sections);
+        }
+    });
+    asked
+}
+
+/// La vista del paso 8: la barra de botones, las miniaturas a la izquierda y
+/// la página abierta a la derecha, o el motivo por el que no hay hoja.
+/// Devuelve el modal que pidió el usuario.
+pub(crate) fn show(
+    ui: &mut egui::Ui,
+    doc: Option<&Doc>,
+    empty_reason: &str,
+    state: &mut State,
+    style: ToolbarStyle,
+) -> Option<Modal> {
     let full = ui.available_rect_before_wrap();
-    let thumbs_rect = egui::Rect::from_min_size(full.min, vec2(THUMB_COLUMN, full.height()));
+    let bar_rect = egui::Rect::from_min_size(full.min, vec2(full.width(), TOOLBAR_HEIGHT));
+    let body = egui::Rect::from_min_max(pos2(full.min.x, full.min.y + TOOLBAR_HEIGHT), full.max);
+    let mut asked = None;
+    ui.scope_builder(egui::UiBuilder::new().max_rect(bar_rect), |ui| {
+        asked = toolbar(ui, style);
+    });
+    let Some(doc) = doc else {
+        ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
+            ui.add_space(MARGIN);
+            ui.horizontal(|ui| {
+                ui.add_space(MARGIN);
+                ui.label(empty_reason);
+            });
+        });
+        return asked;
+    };
+    let thumbs_rect = egui::Rect::from_min_size(body.min, vec2(THUMB_COLUMN, body.height()));
     let sheet_rect =
-        egui::Rect::from_min_max(pos2(full.min.x + THUMB_COLUMN, full.min.y), full.max);
+        egui::Rect::from_min_max(pos2(body.min.x + THUMB_COLUMN, body.min.y), body.max);
     let width = sheet_scale(sheet_rect.width() - 2.0 * MARGIN);
     let paged = paginate_doc(ui.painter(), doc, width);
     state.clamp(paged.ranges.len());
@@ -656,6 +701,7 @@ pub(crate) fn show(ui: &mut egui::Ui, doc: Option<&Doc>, empty_reason: &str, sta
                 ui.add_space(MARGIN);
             });
     });
+    asked
 }
 
 #[cfg(test)]
@@ -713,7 +759,13 @@ mod tests {
     fn show_without_a_doc_says_why_and_does_not_panic() {
         let ctx = context();
         run(&ctx, vec2(1000.0, 800.0), |ui| {
-            show(ui, None, empty_text(false, false), &mut State::default());
+            let _ = show(
+                ui,
+                None,
+                empty_text(false, false),
+                &mut State::default(),
+                ToolbarStyle::IconsAndText,
+            );
         });
     }
 
@@ -723,7 +775,13 @@ mod tests {
         let doc = doc();
         for size in [vec2(1000.0, 800.0), vec2(900.0, 600.0)] {
             run(&ctx, size, |ui| {
-                show(ui, Some(&doc), "", &mut State::default());
+                let _ = show(
+                    ui,
+                    Some(&doc),
+                    "",
+                    &mut State::default(),
+                    ToolbarStyle::IconsAndText,
+                );
             });
         }
     }
@@ -859,7 +917,7 @@ mod tests {
                 ..State::default()
             };
             run(&ctx, vec2(900.0, 600.0), |ui| {
-                show(ui, Some(&doc), "", &mut state);
+                let _ = show(ui, Some(&doc), "", &mut state, ToolbarStyle::IconsAndText);
             });
         }
     }

@@ -327,6 +327,10 @@ pub(crate) fn plot(
         .allow_double_click_reset(false)
         .show_axes(style.show_axes())
         .show_grid(style.show_grid());
+    // Sacando una imagen no hay cursor ni lectura bajo el puntero.
+    if crate::chart_export::capturing() {
+        plot = plot.show_x(false).show_y(false);
+    }
     if let Some(side) = style.square {
         plot = plot.width(side).height(side);
     }

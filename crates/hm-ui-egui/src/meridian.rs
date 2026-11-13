@@ -9,6 +9,7 @@ use egui::{Color32, RichText};
 use egui_plot::{Plot, PlotPoint, Points};
 
 use crate::chart::{self, AxisTitle, Series};
+use crate::chart_export::{self, Exportable};
 use crate::curves::line;
 use crate::icons::{self, COLUMN_MARGIN, COLUMN_PAD, TOOL_GAP, TOOL_SIZE, blocked_by_column};
 use crate::settings::ToolbarStyle;
@@ -1867,6 +1868,16 @@ fn draw_channel_graph(
         .response
         .hover_pos()
         .map(|pos| shown.transform.value_from_position(pos).x);
+    // Solo la grande: la miniatura abre la grande con un clic.
+    if large {
+        chart_export::context_menu(&shown.response, || Exportable {
+            title: format!("Canal · {}", graph.title()),
+            x,
+            ys: vec![y; series.len()],
+            series: series.clone(),
+            x_label_drawn: true,
+        });
+    }
     (shown.response, hover_x)
 }
 

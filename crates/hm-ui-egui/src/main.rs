@@ -10,6 +10,7 @@ mod blade_edges;
 mod blade_inlet;
 mod blade_thickness;
 mod chart;
+mod chart_export;
 mod curves;
 mod diagnostics;
 mod dialogs;
@@ -520,6 +521,8 @@ impl eframe::App for App {
                 self.settings_open = false;
             }
         }
+        // Al final: lleva un paso la imagen de una gráfica, si se pidió.
+        chart_export::advance(ui.ctx());
     }
 }
 

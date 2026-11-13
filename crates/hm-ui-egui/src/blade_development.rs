@@ -17,6 +17,7 @@ use crate::blade_edges::{
 };
 use crate::blade_thickness::ThicknessGraph;
 use crate::chart;
+use crate::chart_export;
 use crate::curves::line;
 use crate::model::{Inputs, Outcome};
 use crate::steps::Pane;
@@ -771,6 +772,7 @@ pub(super) fn profile_view(
     let (on_nose, on_tail): (bool, bool) = ctx
         .data(|data| data.get_temp(target_id))
         .unwrap_or((false, false));
+    let plot_rect = plot.response.rect;
     plot.response.context_menu(|ui| {
         if !on_nose && !on_tail {
             ui.label(
@@ -778,6 +780,8 @@ pub(super) fn profile_view(
                     .small()
                     .weak(),
             );
+            ui.separator();
+            chart_export::image_entry(ui, plot_rect, "Perfil del álabe");
             return;
         }
         if on_nose {
@@ -855,6 +859,8 @@ pub(super) fn profile_view(
                 }
             }
         }
+        ui.separator();
+        chart_export::image_entry(ui, plot_rect, "Perfil del álabe");
     });
     if let Err(error) = solid {
         ui.label(

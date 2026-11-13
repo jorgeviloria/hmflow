@@ -19,6 +19,7 @@ use hm_design::mechanics::CAST_MIN_THICKNESS;
 
 use crate::blade_beta::{BetaHistory, BetaSnapshot, GRAB_PIXELS};
 use crate::chart::{self, AxisTitle, Series, Style};
+use crate::chart_export::{self, Exportable};
 use crate::model::{Inputs, Outcome};
 
 /// Lo que dibuja la gráfica: las curvas que se ven y el estado guardado.
@@ -261,16 +262,7 @@ fn thickness_plot(
         .iter()
         .map(|(_, _, point)| point[1])
         .fold(CAST_MIN_THICKNESS * 1000.0, f64::max);
-    let style = Style::new(
-        AxisTitle {
-            symbol: "x",
-            unit: "fracción de la longitud meridional",
-        },
-        AxisTitle {
-            symbol: "e",
-            unit: "mm",
-        },
-    );
+    let style = Style::new(THICKNESS_X, THICKNESS_Y);
     let plot = chart::plot("blade_thickness", &style, palette)
         .height(190.0)
         .include_y(0.0)
@@ -358,52 +350,68 @@ fn thickness_plot(
         .ctx()
         .data(|data| data.get_temp::<Target>(target_id))
         .unwrap_or(Target::Nothing);
-    plot.response.context_menu(|ui| match target {
-        Target::Node(wall, index) => {
-            let can = can_remove(graph, wall, index);
-            let remove = ui.add_enabled(can.is_ok(), egui::Button::new("Quitar nodo"));
-            if let Err(reason) = can {
-                ui.label(egui::RichText::new(reason).small().weak());
-            }
-            if remove.clicked() {
-                let refusal = graph
-                    .setup
-                    .with_node_removed(&graph.curves, wall, index)
-                    .and_then(|candidate| graph.accepts_thickness(outcome, &candidate).err());
-                if let Some(reason) = refusal {
-                    refuse(ui.ctx(), status_id, &reason);
-                } else {
-                    written |= remove_node(inputs, history, graph, wall, index, time);
+    let plot_rect = plot.response.rect;
+    plot.response.context_menu(|ui| {
+        match target {
+            Target::Node(wall, index) => {
+                let can = can_remove(graph, wall, index);
+                let remove = ui.add_enabled(can.is_ok(), egui::Button::new("Quitar nodo"));
+                if let Err(reason) = can {
+                    ui.label(egui::RichText::new(reason).small().weak());
                 }
-                ui.close();
-            }
-        }
-        Target::Curve(wall, x) => {
-            let can = can_add(graph, wall, x);
-            let add = ui.add_enabled(can.is_ok(), egui::Button::new("Añadir nodo aquí"));
-            if let Err(reason) = can {
-                ui.label(egui::RichText::new(reason).small().weak());
-            }
-            if add.clicked() {
-                let refusal = graph
-                    .setup
-                    .with_node_added(&graph.curves, wall, x)
-                    .and_then(|candidate| graph.accepts_thickness(outcome, &candidate).err());
-                if let Some(reason) = refusal {
-                    refuse(ui.ctx(), status_id, &reason);
-                } else {
-                    written |= add_node(inputs, history, graph, wall, x, time);
+                if remove.clicked() {
+                    let refusal = graph
+                        .setup
+                        .with_node_removed(&graph.curves, wall, index)
+                        .and_then(|candidate| graph.accepts_thickness(outcome, &candidate).err());
+                    if let Some(reason) = refusal {
+                        refuse(ui.ctx(), status_id, &reason);
+                    } else {
+                        written |= remove_node(inputs, history, graph, wall, index, time);
+                    }
+                    ui.close();
                 }
-                ui.close();
+            }
+            Target::Curve(wall, x) => {
+                let can = can_add(graph, wall, x);
+                let add = ui.add_enabled(can.is_ok(), egui::Button::new("Añadir nodo aquí"));
+                if let Err(reason) = can {
+                    ui.label(egui::RichText::new(reason).small().weak());
+                }
+                if add.clicked() {
+                    let refusal = graph
+                        .setup
+                        .with_node_added(&graph.curves, wall, x)
+                        .and_then(|candidate| graph.accepts_thickness(outcome, &candidate).err());
+                    if let Some(reason) = refusal {
+                        refuse(ui.ctx(), status_id, &reason);
+                    } else {
+                        written |= add_node(inputs, history, graph, wall, x, time);
+                    }
+                    ui.close();
+                }
+            }
+            Target::Nothing => {
+                ui.label(
+                    egui::RichText::new("Clic derecho sobre un nodo o sobre la curva.")
+                        .small()
+                        .weak(),
+                );
             }
         }
-        Target::Nothing => {
-            ui.label(
-                egui::RichText::new("Clic derecho sobre un nodo o sobre la curva.")
-                    .small()
-                    .weak(),
-            );
-        }
+        ui.separator();
+        let series = thickness_series(graph, palette);
+        chart_export::menu_entries(
+            ui,
+            plot_rect,
+            &Exportable {
+                title: "e(x)".into(),
+                x: THICKNESS_X,
+                ys: vec![THICKNESS_Y; series.len()],
+                series,
+                x_label_drawn: true,
+            },
+        );
     });
     // Doble clic en la cota: una caja de texto. Intro la aplica, Esc la cierra.
     if let Some(mut editing) = ui.ctx().data(|data| data.get_temp::<Editing>(editing_id)) {
@@ -834,6 +842,15 @@ fn remove_node(
     history.record(&BetaSnapshot::of(inputs), time);
     true
 }
+
+const THICKNESS_X: AxisTitle = AxisTitle {
+    symbol: "x",
+    unit: "fracción de la longitud meridional",
+};
+const THICKNESS_Y: AxisTitle = AxisTitle {
+    symbol: "e",
+    unit: "mm",
+};
 
 /// Las curvas de e(x): el mínimo de fundición (con su cartel propio en el
 /// dibujo, sin rótulo de serie) y una por pared. Los nodos son marcas.

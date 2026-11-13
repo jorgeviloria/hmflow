@@ -7,6 +7,7 @@ use egui_plot::{Line, PlotPoint, PlotPoints, Polygon, Text, VLine};
 use hm_engine::PREFERRED_OPERATING_REGION;
 
 use crate::chart::{self, AxisTitle, Series, Style};
+use crate::chart_export::{self, Exportable};
 use crate::model::Outcome;
 use crate::theme::{self, Palette};
 
@@ -292,6 +293,13 @@ pub(super) fn curves(ui: &mut egui::Ui, outcome: &Outcome) {
                 if let Some(pos) = shown.response.hover_pos() {
                     hover_now = Some(shown.transform.value_from_position(pos).x);
                 }
+                chart_export::context_menu(&shown.response, || Exportable {
+                    title: format!("Prestaciones · {}", y_title.symbol),
+                    x: Q_AXIS,
+                    ys: vec![y_title; series.len()],
+                    series: series.to_vec(),
+                    x_label_drawn: last,
+                });
             }
         });
     ui.data_mut(|d| d.insert_temp(cursor_id, hover_now));

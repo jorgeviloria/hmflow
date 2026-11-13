@@ -8,6 +8,7 @@ use hm_design::geometry::{BLADE_BETA_MIN_DEG, beta_profile};
 use hm_design::{BETA_BOW_RANGE_DEG, INCIDENCE_RANGE_DEG};
 
 use crate::chart::{self, AxisTitle, Series, Style};
+use crate::chart_export::{self, Exportable};
 use crate::curves::line;
 use crate::model::{Inputs, Outcome};
 
@@ -656,6 +657,14 @@ fn bow_fields(ui: &mut egui::Ui, inputs: &mut Inputs, history: &mut BetaHistory)
     changed
 }
 
+const BETA_2D_X: AxisTitle = AxisTitle {
+    symbol: "r",
+    unit: "mm",
+};
+const BETA_3D_X: AxisTitle = AxisTitle {
+    symbol: "x",
+    unit: "fracción de la longitud meridional",
+};
 const BETA_AXIS: AxisTitle = AxisTitle {
     symbol: "β",
     unit: "°",
@@ -717,14 +726,8 @@ fn beta_3d_plot(
     let status_id = egui::Id::unique("blade_beta_status_3d");
     let palette = crate::theme::palette(ui.ctx());
     let mut edited = false;
-    let style = Style::new(
-        AxisTitle {
-            symbol: "x",
-            unit: "fracción de la longitud meridional",
-        },
-        BETA_AXIS,
-    );
-    chart::plot("blade_beta_3d", &style, palette)
+    let style = Style::new(BETA_3D_X, BETA_AXIS);
+    let shown = chart::plot("blade_beta_3d", &style, palette)
         .height(190.0)
         .show(ui, |plot_ui| {
             chart::draw_series(plot_ui, &beta_3d_series(&graph, palette));
@@ -759,6 +762,16 @@ fn beta_3d_plot(
                 edited |= drag.written;
             }
         });
+    chart_export::context_menu(&shown.response, || {
+        let series = beta_3d_series(&graph, palette);
+        Exportable {
+            title: "β(x)".into(),
+            x: BETA_3D_X,
+            ys: vec![BETA_AXIS; series.len()],
+            series,
+            x_label_drawn: true,
+        }
+    });
     if edited {
         history.record(&BetaSnapshot::of(inputs), ui.input(|input| input.time));
     }
@@ -806,14 +819,8 @@ fn beta_2d_plot(
     let status_id = egui::Id::unique("blade_beta_status");
     let mut dragged = false;
     let palette = crate::theme::palette(ui.ctx());
-    let style = Style::new(
-        AxisTitle {
-            symbol: "r",
-            unit: "mm",
-        },
-        BETA_AXIS,
-    );
-    chart::plot("blade_beta", &style, palette)
+    let style = Style::new(BETA_2D_X, BETA_AXIS);
+    let shown = chart::plot("blade_beta", &style, palette)
         .height(190.0)
         .show(ui, |plot_ui| {
             chart::draw_series(plot_ui, &beta_series(&graph, palette));
@@ -845,6 +852,16 @@ fn beta_2d_plot(
                 }
             }
         });
+    chart_export::context_menu(&shown.response, || {
+        let series = beta_series(&graph, palette);
+        Exportable {
+            title: "β(r)".into(),
+            x: BETA_2D_X,
+            ys: vec![BETA_AXIS; series.len()],
+            series,
+            x_label_drawn: true,
+        }
+    });
     if dragged {
         history.record(&BetaSnapshot::of(inputs), ui.input(|input| input.time));
     }

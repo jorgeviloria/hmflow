@@ -9,6 +9,7 @@ use hm_design::plan::PlanModel;
 
 use crate::blade_inlet::camber_of;
 use crate::chart::{self, AxisTitle, Series, Style};
+use crate::chart_export::{self, Exportable};
 use crate::model::Outcome;
 use crate::theme::{self, Palette};
 
@@ -127,12 +128,20 @@ pub(super) fn plan_view(ui: &mut egui::Ui, outcome: &Outcome) {
     let palette = theme::palette(ui.ctx());
     let series = plan_series(&model, palette);
     let style = Style::new(PLAN_AXES.0, PLAN_AXES.1);
-    chart::plot("plan", &style, palette)
+    let shown = chart::plot("plan", &style, palette)
         .data_aspect(1.0)
         .allow_zoom(true)
         .allow_drag(true)
         .allow_double_click_reset(true)
         .show(ui, |plot_ui| chart::draw_series(plot_ui, &series));
+    // Sin títulos de columna por curva: el CSV usa el nombre de cada una.
+    chart_export::context_menu(&shown.response, || Exportable {
+        title: "Planta".into(),
+        x: PLAN_AXES.0,
+        ys: Vec::new(),
+        series: series.clone(),
+        x_label_drawn: true,
+    });
 }
 
 /// Los ejes de la planta: escala 1:1, en milímetros.

@@ -22,6 +22,7 @@ pub(crate) const REDO: &str = regular::ARROW_U_UP_RIGHT;
 pub(crate) const FIT: &str = regular::CORNERS_OUT;
 pub(crate) const STREAMLINES: &str = regular::WAVES;
 pub(crate) const EDIT_COTAS: &str = regular::SLIDERS_HORIZONTAL;
+pub(crate) const GRAPHS: &str = regular::CHART_LINE;
 pub(crate) const RESET_ALL: &str = regular::ERASER;
 pub(crate) const CUT: &str = regular::SCISSORS;
 pub(crate) const MEASURE: &str = regular::RULER;
@@ -111,6 +112,7 @@ mod tests {
             FIT,
             STREAMLINES,
             EDIT_COTAS,
+            GRAPHS,
             RESET_ALL,
         ];
         for (index, icon) in all.iter().enumerate() {

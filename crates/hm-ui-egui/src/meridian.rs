@@ -12,7 +12,7 @@ use crate::chart::{self, AxisTitle, Series};
 use crate::chart_export::{self, Exportable};
 use crate::curves::line;
 use crate::icons::{self, COLUMN_MARGIN, COLUMN_PAD, TOOL_GAP, TOOL_SIZE, blocked_by_column};
-use crate::settings::ToolbarStyle;
+use crate::settings::{ToolbarStyle, UnitPrefs};
 use hm_design::meridian::{
     AUTO_END_ANGLE, AUTO_START_ANGLE, CUT_NAME, ChannelStation, ControlPoint, EdgeMode, HubCutEdit,
     MeridianEdits, MeridionalModel, Moved, Wall, meridional_model, meridional_model_with,
@@ -308,6 +308,7 @@ enum Tool {
     Fit,
     Streamlines,
     EditCotas,
+    Graphs,
     ResetAll,
 }
 
@@ -319,6 +320,7 @@ impl Tool {
             Tool::Fit => icons::FIT,
             Tool::Streamlines => icons::STREAMLINES,
             Tool::EditCotas => icons::EDIT_COTAS,
+            Tool::Graphs => icons::GRAPHS,
             Tool::ResetAll => icons::RESET_ALL,
         }
     }
@@ -330,6 +332,7 @@ impl Tool {
             Tool::Fit => "Encuadrar",
             Tool::Streamlines => "Líneas de corriente",
             Tool::EditCotas => "Editar cotas",
+            Tool::Graphs => "Gráficas del canal",
             Tool::ResetAll => "Todo del motor",
         }
     }
@@ -344,19 +347,23 @@ impl Tool {
                  corte con el borde de ataque. Pasa el ratón por un corte para leer su β1B."
             }
             Tool::EditCotas => "Editar cotas: las cotas del meridiano por tramo, en una ventana",
+            Tool::Graphs => {
+                "Gráficas del canal: área, velocidad meridional y curvatura de las tapas, en una ventana"
+            }
             Tool::ResetAll => "Todo del motor: vacía todas las cotas (se deshace con Ctrl+Z)",
         }
     }
 }
 
 /// Cada herramienta con si está habilitada y si está activa (encendida).
-fn tools(history: &History, boxes: &Meridian, streamlines_on: bool) -> [(Tool, bool, bool); 6] {
+fn tools(history: &History, boxes: &Meridian, streamlines_on: bool) -> [(Tool, bool, bool); 7] {
     [
         (Tool::Undo, history.can_undo(), false),
         (Tool::Redo, history.can_redo(), false),
         (Tool::Fit, true, false),
         (Tool::Streamlines, true, streamlines_on),
         (Tool::EditCotas, true, false),
+        (Tool::Graphs, true, false),
         (Tool::ResetAll, !boxes.is_empty(), false),
     ]
 }
@@ -367,7 +374,7 @@ const AXIS_LABELS: f32 = 48.0;
 /// Dónde cae la columna de iconos dentro del área del lienzo: arriba a la
 /// izquierda, con un margen.
 fn column_rect(area: egui::Rect) -> egui::Rect {
-    let count = 6.0;
+    let count = 7.0;
     let size = egui::vec2(
         TOOL_SIZE + 2.0 * COLUMN_PAD,
         count * TOOL_SIZE + (count - 1.0) * TOOL_GAP + 2.0 * COLUMN_PAD,
@@ -498,6 +505,9 @@ pub(super) fn meridian_view(
             ui.data_mut(|data| data.insert_temp(streamlines_layer_id(), !streamlines_on));
         }
         Some(Tool::EditCotas) => *cotas = Some(Draft::open(boxes, Group::Entry)),
+        Some(Tool::Graphs) => ui.data_mut(|data| {
+            data.insert_temp(open_graph_id(), 0u8);
+        }),
         Some(Tool::ResetAll) => {
             *boxes = Meridian::default();
             history.record(boxes, ui.input(|input| input.time));
@@ -520,6 +530,10 @@ pub(super) fn meridian_view(
                 }
             }
         }
+    }
+    // El modal de las gráficas del canal, si se abrió con su herramienta.
+    if let Ok(model) = model_of(outcome, boxes) {
+        channel_graph_modal(ui.ctx(), &model, outcome.result.qth.si);
     }
     result
 }
@@ -757,20 +771,6 @@ fn model_of(outcome: &Outcome, boxes: &Meridian) -> Result<MeridionalModel, Stri
     model_or_uncut(&outcome.result, &hm_engine::meridian_edits_of(boxes))
         .map(|(model, _)| model)
         .map_err(|error| format!("Sin meridiano: {error}."))
-}
-
-/// Pestaña «Gráficas del canal»: las curvas del canal a todo el alto.
-pub(super) fn graphs_view(ui: &mut egui::Ui, outcome: &Outcome, boxes: &Meridian) {
-    match model_of(outcome, boxes) {
-        Ok(model) => {
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                channel_graphs(ui, &model, outcome.result.qth.si);
-            });
-        }
-        Err(text) => {
-            ui.label(RichText::new(text).color(ui.visuals().error_fg_color));
-        }
-    }
 }
 
 /// Pestaña «Lecturas»: los números del corte, el criterio S, lo editado y los
@@ -1715,7 +1715,8 @@ fn edited_note(edits: &MeridianEdits) -> String {
     }
 }
 
-/// Las gráficas de la pestaña «Gráficas del canal».
+/// Las gráficas del canal, que se ven en el modal que abre la herramienta
+/// «Gráficas» de la columna del meridiano.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ChannelGraph {
     Area,
@@ -1734,6 +1735,15 @@ impl ChannelGraph {
         }
     }
 
+    /// Lo que dice la pestaña del modal.
+    fn chip(self) -> &'static str {
+        match self {
+            Self::Area => "Área",
+            Self::Velocity => "Velocidad",
+            Self::Curvature => "Curvatura",
+        }
+    }
+
     fn caption(self) -> &'static str {
         match self {
             Self::Area => {
@@ -1741,7 +1751,7 @@ impl ChannelGraph {
                  con la recta de la entrada a la salida como referencia."
             }
             Self::Velocity => {
-                "cm = Qth/A con m en mm desde el borde de ataque. Sin bloqueo de álabes: es \
+                "cm = Qth/A con m desde el borde de ataque. Sin bloqueo de álabes: es \
                  geometría del corte, no una predicción de rendimiento."
             }
             Self::Curvature => {
@@ -1751,13 +1761,30 @@ impl ChannelGraph {
         }
     }
 
-    /// Títulos de los ejes X e Y: «símbolo, unidad».
-    fn axes(self) -> (AxisTitle, AxisTitle) {
+    /// Títulos de los ejes X e Y: «símbolo, unidad», con las unidades que
+    /// prefiere Configuración donde hay una (área y longitud).
+    fn axes(self, units: &ChannelUnits) -> (AxisTitle, AxisTitle) {
         let title = |symbol, unit| AxisTitle { symbol, unit };
         match self {
-            Self::Area => (title("M/Mmax", ""), title("A", "cm²")),
-            Self::Velocity => (title("m", "mm"), title("cm", "m/s")),
+            Self::Area => (title("M/Mmax", ""), title("A", units.area.label)),
+            Self::Velocity => (title("m", units.length.label), title("cm", "m/s")),
             Self::Curvature => (title("M/Mmax", ""), title("κ", "1/mm")),
+        }
+    }
+}
+
+/// Las unidades de pantalla de las gráficas del canal: el área y la longitud
+/// siguen a Configuración; la velocidad (m/s) y la curvatura (1/mm), no.
+struct ChannelUnits {
+    area: chart::Conv,
+    length: chart::Conv,
+}
+
+impl ChannelUnits {
+    fn of(prefs: &UnitPrefs) -> Self {
+        Self {
+            area: chart::Conv::of(Magnitude::Area, prefs),
+            length: chart::Conv::of(Magnitude::Length, prefs),
         }
     }
 }
@@ -1788,20 +1815,35 @@ fn graph_data(model: &MeridionalModel, qth: f64) -> GraphData<'_> {
     }
 }
 
-/// Las curvas de una gráfica. Las marcas (el rombo de la curvatura máxima) no
-/// son series: no llevan rótulo ni entran en una exportación.
-fn channel_series(graph: ChannelGraph, data: &GraphData<'_>, pal: &Palette) -> Vec<Series> {
+/// Las curvas de una gráfica, en las unidades de pantalla. Las marcas (el
+/// rombo de la curvatura máxima) no son series: no llevan rótulo ni entran en
+/// una exportación.
+fn channel_series(
+    graph: ChannelGraph,
+    data: &GraphData<'_>,
+    pal: &Palette,
+    units: &ChannelUnits,
+) -> Vec<Series> {
+    // Los datos vienen en cm² y en mm.
+    let area = |points: &[[f64; 2]]| -> Vec<[f64; 2]> {
+        points
+            .iter()
+            .map(|p| [p[0], units.area.show(p[1] * 1e-4)])
+            .collect()
+    };
     match graph {
         ChannelGraph::Area => vec![
-            Series::new("A", data.area.clone(), pal.head),
-            Series::new(
-                "Recta entrada–salida",
-                data.reference.clone(),
-                pal.reference,
-            )
-            .dashed(),
+            Series::new("A", area(&data.area), pal.head),
+            Series::new("Recta entrada–salida", area(&data.reference), pal.reference).dashed(),
         ],
-        ChannelGraph::Velocity => vec![Series::new("cm", data.velocity.clone(), pal.power)],
+        ChannelGraph::Velocity => vec![Series::new(
+            "cm",
+            data.velocity
+                .iter()
+                .map(|p| [units.length.show(p[0] * 1e-3), p[1]])
+                .collect(),
+            pal.power,
+        )],
         ChannelGraph::Curvature => Wall::ALL
             .into_iter()
             .filter_map(|wall| {
@@ -1826,109 +1868,81 @@ fn reading_id() -> egui::Id {
     egui::Id::NULL.with("channel_graph_reading")
 }
 
-/// Dibuja una gráfica. Sin zoom, sin arrastre y sin desplazamiento: se lee
-/// tal cual. `large` añade ejes y rejilla (el modal); la miniatura va sin
-/// ellos. Sin leyenda: cada curva lleva su rótulo. Devuelve la respuesta y la
-/// X bajo el puntero, si lo hay.
+/// Dibuja una gráfica con sus ejes y su rejilla. Sin zoom, sin arrastre y sin
+/// desplazamiento: se lee tal cual. Sin leyenda: cada curva lleva su rótulo.
+/// Devuelve la X bajo el puntero, si lo hay.
 fn draw_channel_graph(
     ui: &mut egui::Ui,
     graph: ChannelGraph,
     data: &GraphData<'_>,
     side: f32,
-    large: bool,
-) -> (egui::Response, Option<f64>) {
+    units: &ChannelUnits,
+) -> Option<f64> {
     let pal = theme::palette(ui.ctx());
-    let (x, y) = graph.axes();
-    let mut style = chart::Style::new(x, y).square(side);
-    if !large {
-        style = style.compact();
-    }
-    let series = channel_series(graph, data, pal);
-    let shown =
-        chart::plot(("channel_graph", graph as u8, large), &style, pal).show(ui, |plot_ui| {
-            chart::draw_series(plot_ui, &series);
-            if graph == ChannelGraph::Curvature {
-                for s in &series {
-                    let peak = s
-                        .finite()
-                        .into_iter()
-                        .max_by(|a, b| a[1].abs().total_cmp(&b[1].abs()));
-                    if let Some(peak) = peak {
-                        plot_ui.points(
-                            Points::new("", vec![peak])
-                                .shape(egui_plot::MarkerShape::Diamond)
-                                .radius(5.0)
-                                .color(pal.marker),
-                        );
-                    }
+    let (x, y) = graph.axes(units);
+    let style = chart::Style::new(x, y).square(side);
+    let series = channel_series(graph, data, pal, units);
+    let shown = chart::plot(("channel_graph", graph as u8), &style, pal).show(ui, |plot_ui| {
+        chart::draw_series(plot_ui, &series);
+        if graph == ChannelGraph::Curvature {
+            for s in &series {
+                let peak = s
+                    .finite()
+                    .into_iter()
+                    .max_by(|a, b| a[1].abs().total_cmp(&b[1].abs()));
+                if let Some(peak) = peak {
+                    plot_ui.points(
+                        Points::new("", vec![peak])
+                            .shape(egui_plot::MarkerShape::Diamond)
+                            .radius(5.0)
+                            .color(pal.marker),
+                    );
                 }
             }
-        });
+        }
+    });
     let hover_x = shown
         .response
         .hover_pos()
         .map(|pos| shown.transform.value_from_position(pos).x);
-    // Solo la grande: la miniatura abre la grande con un clic.
-    if large {
-        chart_export::context_menu(&shown.response, || Exportable {
-            title: format!("Canal · {}", graph.title()),
-            x,
-            ys: vec![y; series.len()],
-            series: series.clone(),
-            x_label_drawn: true,
-        });
-    }
-    (shown.response, hover_x)
+    chart_export::context_menu(&shown.response, || Exportable {
+        title: format!("Canal · {}", graph.title()),
+        x,
+        ys: vec![y; series.len()],
+        series: series.clone(),
+        x_label_drawn: true,
+    });
+    hover_x
 }
 
-/// Pestaña «Gráficas del canal»: una tarjeta cuadrada por gráfica; pulsarla
-/// abre esa gráfica grande en un modal, sin zoom.
-fn channel_graphs(ui: &mut egui::Ui, model: &MeridionalModel, qth: f64) {
-    let data = graph_data(model, qth);
-    ui.label(
-        RichText::new(
-            "Sobre la línea media del canal. Pulsa una gráfica para verla grande, con sus \
-             ejes y su rejilla.",
-        )
-        .small()
-        .weak(),
-    );
-    let gap = 16.0;
-    let side = square_side(ui.available_width(), gap);
-    ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
+/// El modal de las gráficas del canal, si está abierto: una pestaña por
+/// gráfica y la gráfica grande, cuadrada, sin pasar de lo que cabe en pantalla.
+fn channel_graph_modal(ctx: &egui::Context, model: &MeridionalModel, qth: f64) {
     let open_id = open_graph_id();
-    ui.horizontal_wrapped(|ui| {
-        for graph in ChannelGraph::ALL {
-            ui.vertical(|ui| {
-                ui.label(RichText::new(graph.title()).strong());
-                let (response, _) = draw_channel_graph(ui, graph, &data, side, false);
-                let click = ui.interact(
-                    response.rect,
-                    ui.scope_id().with(("channel_graph_card", graph as u8)),
-                    egui::Sense::click(),
-                );
-                if click
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .on_hover_text("Ver grande")
-                    .clicked()
-                {
-                    ui.data_mut(|d| d.insert_temp(open_id, graph as u8));
-                }
-            });
-        }
-    });
-    let open: Option<u8> = ui.data(|d| d.get_temp(open_id));
+    let open: Option<u8> = ctx.data(|d| d.get_temp(open_id));
     let Some(graph) = open.and_then(|index| ChannelGraph::ALL.get(index as usize).copied()) else {
         return;
     };
-    let screen = ui.ctx().content_rect();
-    // Cuadrada y sin pasar de lo que cabe en pantalla con su título y su botón.
-    let big = (screen.height() - 300.0)
+    let units = ChannelUnits::of(&UnitPrefs::current(ctx));
+    let data = graph_data(model, qth);
+    let screen = ctx.content_rect();
+    let big = (screen.height() - 330.0)
         .clamp(240.0, 640.0)
         .min(screen.width() - 160.0);
-    let modal = egui::Modal::new(egui::Id::unique("channel_graph_modal")).show(ui.ctx(), |ui| {
+    let mut picked = None;
+    let modal = egui::Modal::new(egui::Id::unique("channel_graph_modal")).show(ctx, |ui| {
         ui.set_max_width(big + 60.0);
-        ui.heading(graph.title());
+        ui.heading("Gráficas del canal");
+        ui.horizontal(|ui| {
+            for candidate in ChannelGraph::ALL {
+                if ui
+                    .selectable_label(candidate == graph, candidate.chip())
+                    .clicked()
+                {
+                    picked = Some(candidate);
+                }
+            }
+        });
         ui.label(RichText::new(graph.caption()).weak());
         ui.add_space(6.0);
         // Una línea fija con el valor bajo el puntero (del fotograma anterior:
@@ -1942,10 +1956,10 @@ fn channel_graphs(ui: &mut egui::Ui, model: &MeridionalModel, qth: f64) {
             })
             .small(),
         );
-        let (_, hover_x) = draw_channel_graph(ui, graph, &data, big, true);
-        let (x_title, _) = graph.axes();
+        let hover_x = draw_channel_graph(ui, graph, &data, big, &units);
+        let (x_title, _) = graph.axes(&units);
         let text = hover_x.map_or(String::new(), |x| {
-            let series = channel_series(graph, &data, theme::palette(ui.ctx()));
+            let series = channel_series(graph, &data, theme::palette(ui.ctx()), &units);
             let values: Vec<String> = chart::reading_at(&series, x)
                 .into_iter()
                 .filter_map(|(name, value)| {
@@ -1966,25 +1980,12 @@ fn channel_graphs(ui: &mut egui::Ui, model: &MeridionalModel, qth: f64) {
         })
         .inner
     });
-    if modal.inner || modal.should_close() {
-        ui.data_mut(|d| d.remove_temp::<u8>(open_id));
+    if let Some(next) = picked {
+        ctx.data_mut(|d| d.insert_temp(open_id, next as u8));
     }
-}
-
-/// Lado de cada gráfica cuadrada: cabe una al lado de otra tres si el ancho lo
-/// permite; con menos ancho, dos por fila, y nunca menos de 240 puntos ni más
-/// de 520 (a partir de ahí no se ve mejor).
-fn square_side(available: f32, gap: f32) -> f32 {
-    const MIN: f32 = 240.0;
-    const MAX: f32 = 520.0;
-    let width = if available.is_finite() {
-        available
-    } else {
-        MIN
-    };
-    // Cada gráfica ocupa, además de su lado, el eje y el rótulo de la izquierda.
-    const AXIS_ALLOWANCE: f32 = 56.0;
-    ((width - 2.0 * gap) / 3.0 - AXIS_ALLOWANCE).clamp(MIN, MAX)
+    if modal.inner || modal.should_close() {
+        ctx.data_mut(|d| d.remove_temp::<u8>(open_id));
+    }
 }
 
 /// Puntos de A(m) en cm² y de cm(m) en m/s.
@@ -2124,15 +2125,6 @@ fn area_against_length(channel: &[ChannelStation]) -> (Vec<[f64; 2]>, Vec<[f64; 
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn the_channel_graphs_are_square_and_sized_by_the_width() {
-        assert_eq!(super::square_side(1500.0, 12.0), 436.0);
-        assert_eq!(super::square_side(2400.0, 12.0), 520.0);
-        // Con poco ancho no baja de 240: las gráficas pasan a otra fila.
-        assert_eq!(super::square_side(500.0, 12.0), 240.0);
-        assert_eq!(super::square_side(f32::NAN, 12.0), 240.0);
-    }
-
     use super::*;
     use crate::theme::{DARK, LIGHT, contrast_ratio};
     use hm_design::meridian::EdgeEdit;
@@ -2941,7 +2933,6 @@ mod tests {
         for boxes in [Meridian::default(), bad] {
             let ctx = egui::Context::default();
             let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
-                graphs_view(ui, &outcome, &boxes);
                 readings_view(ui, &outcome, &boxes);
             });
         }
@@ -2962,6 +2953,7 @@ mod tests {
                 (Tool::Fit, true),
                 (Tool::Streamlines, true),
                 (Tool::EditCotas, true),
+                (Tool::Graphs, true),
                 (Tool::ResetAll, false),
             ]
         );
@@ -2969,7 +2961,7 @@ mod tests {
         history.record(&boxes, 1.0);
         let state = tools(&history, &boxes, true);
         assert!(state[0].1, "deshacer habilitado");
-        assert!(state[5].1, "todo del motor habilitado");
+        assert!(state[6].1, "todo del motor habilitado");
     }
 
     #[test]
@@ -2978,16 +2970,16 @@ mod tests {
         for on in [true, false] {
             let state = tools(&history, &boxes, on);
             let selected: Vec<bool> = state.iter().map(|&(_, _, s)| s).collect();
-            assert_eq!(selected, [false, false, false, on, false, false]);
+            assert_eq!(selected, [false, false, false, on, false, false, false]);
         }
     }
 
     #[test]
-    fn the_column_holds_six_tools_inside_the_area() {
+    fn the_column_holds_seven_tools_inside_the_area() {
         let area = egui::Rect::from_min_size(egui::pos2(300.0, 100.0), egui::vec2(800.0, 500.0));
         let column = column_rect(area);
         assert!(area.contains_rect(column));
-        assert!(column.height() >= 6.0 * TOOL_SIZE);
+        assert!(column.height() >= 7.0 * TOOL_SIZE);
         assert!(column.min.x > area.min.x && column.min.y > area.min.y);
     }
 
@@ -3268,18 +3260,42 @@ mod tests {
         let model = default_model();
         let data = graph_data(&model, 0.01);
         let pal = &LIGHT;
-        let area = channel_series(ChannelGraph::Area, &data, pal);
+        let units = ChannelUnits::of(&UnitPrefs::default());
+        let area = channel_series(ChannelGraph::Area, &data, pal, &units);
         let names: Vec<&str> = area.iter().map(|s| s.name.as_str()).collect();
         assert_eq!(names, ["A", "Recta entrada–salida"]);
         assert!(area.iter().all(|s| s.label));
-        let curvature = channel_series(ChannelGraph::Curvature, &data, pal);
+        let curvature = channel_series(ChannelGraph::Curvature, &data, pal, &units);
         assert_eq!(curvature.len(), Wall::ALL.len());
         // El rombo de la curvatura máxima es una marca, no una serie.
         assert!(curvature.iter().all(|s| s.name != "Curvatura máxima"));
-        let velocity = channel_series(ChannelGraph::Velocity, &data, pal);
+        let velocity = channel_series(ChannelGraph::Velocity, &data, pal, &units);
         assert_eq!(velocity.len(), 1);
         for graph in ChannelGraph::ALL {
-            assert!(!graph.axes().1.symbol.is_empty());
+            assert!(!graph.axes(&units).1.symbol.is_empty());
         }
+    }
+
+    #[test]
+    fn the_channel_graphs_follow_the_preferred_area_and_length() {
+        let model = default_model();
+        let data = graph_data(&model, 0.01);
+        let prefs = UnitPrefs {
+            area: "m2",
+            length: "in",
+            ..UnitPrefs::default()
+        };
+        let units = ChannelUnits::of(&prefs);
+        // Los datos de fábrica están en cm² y en mm.
+        let area = channel_series(ChannelGraph::Area, &data, &LIGHT, &units);
+        assert!((area[0].points[0][1] - data.area[0][1] * 1e-4).abs() < 1e-9);
+        assert_eq!(ChannelGraph::Area.axes(&units).1.text(), "A, m²");
+        let velocity = channel_series(ChannelGraph::Velocity, &data, &LIGHT, &units);
+        let mm = data.velocity[1][0];
+        assert!((velocity[0].points[1][0] - mm / 25.4).abs() < 1e-9);
+        assert_eq!(ChannelGraph::Velocity.axes(&units).0.text(), "m, in");
+        // La de fábrica del área es mm² (la primera de su lista).
+        let defaults = ChannelUnits::of(&UnitPrefs::default());
+        assert_eq!(ChannelGraph::Area.axes(&defaults).1.text(), "A, mm²");
     }
 }

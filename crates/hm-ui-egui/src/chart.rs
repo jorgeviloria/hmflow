@@ -9,7 +9,11 @@ use std::hash::Hash;
 use eframe::egui::{self, Color32, RichText};
 use egui_plot::{GridMark, Line, LineStyle, Plot, PlotPoint, PlotPoints, PlotUi, Points, Text};
 
+use hm_units::{Unit, parse_unit};
+
+use crate::settings::UnitPrefs;
 use crate::theme::Palette;
+use crate::unit_field::Magnitude;
 
 /// Una curva de una gráfica.
 #[derive(Debug, Clone, PartialEq)]
@@ -229,6 +233,34 @@ pub(crate) fn format_value(value: f64, decimals: usize) -> String {
 const GRID_MARKS: usize = 6;
 /// Separación mínima entre rótulos sobre las curvas, en píxeles.
 const LABEL_GAP_PX: f32 = 14.0;
+
+/// Una unidad de pantalla: la que Configuración prefiere para una magnitud.
+/// Pasa de SI a esa unidad y da el nombre que va en el título del eje.
+pub(crate) struct Conv {
+    pub label: &'static str,
+    unit: Option<Unit>,
+}
+
+impl Conv {
+    /// La unidad preferida de `magnitude`, o la de fábrica si las preferencias
+    /// no la conocen.
+    pub(crate) fn of(magnitude: Magnitude, prefs: &UnitPrefs) -> Self {
+        let choices = magnitude.units();
+        let choice = prefs
+            .get(magnitude)
+            .and_then(|symbol| choices.iter().find(|c| c.symbol == symbol))
+            .or_else(|| choices.first());
+        Self {
+            label: choice.map_or("", |c| c.label),
+            unit: choice.and_then(|c| parse_unit(c.symbol).ok()),
+        }
+    }
+
+    /// El valor SI pasado a la unidad de pantalla (sin cambio si no hay unidad).
+    pub(crate) fn show(&self, si: f64) -> f64 {
+        self.unit.as_ref().map_or(si, |unit| unit.from_si(si))
+    }
+}
 
 /// Cómo se dibuja una gráfica.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -765,6 +797,29 @@ mod tests {
             assert_eq!(label_color(p.paper, p), p.text_weak);
             assert!(contrast_ratio(p.text_weak, p.paper) >= 4.5);
         }
+    }
+
+    #[test]
+    fn display_units_follow_the_preferences() {
+        let defaults = UnitPrefs::default();
+        let flow = Conv::of(Magnitude::Flow, &defaults);
+        assert_eq!(flow.label, "m³/h");
+        // 1 m³/s son 3600 m³/h.
+        assert!((flow.show(1.0) - 3600.0).abs() < 1e-6);
+        let prefs = UnitPrefs {
+            flow: "gpm",
+            head: "ft",
+            ..UnitPrefs::default()
+        };
+        let gpm = Conv::of(Magnitude::Flow, &prefs);
+        assert_eq!(gpm.label, "gpm");
+        assert!((gpm.show(1.0 / 3600.0) - 4.402_867).abs() < 1e-3);
+        let feet = Conv::of(Magnitude::Head, &prefs);
+        assert_eq!(feet.label, "ft");
+        assert!((feet.show(1.0) - 3.280_84).abs() < 1e-4);
+        // Una magnitud sin selector no convierte ni rotula.
+        let none = Conv::of(Magnitude::Fraction, &prefs);
+        assert_eq!((none.label, none.show(5.0)), ("", 5.0));
     }
 
     #[test]

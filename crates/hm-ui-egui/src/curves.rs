@@ -6,10 +6,12 @@ use egui::Color32;
 use egui_plot::{Line, PlotPoint, PlotPoints, Polygon, Text, VLine};
 use hm_engine::PREFERRED_OPERATING_REGION;
 
-use crate::chart::{self, AxisTitle, Series, Style};
+use crate::chart::{self, AxisTitle, Conv, Series, Style};
 use crate::chart_export::{self, Exportable};
 use crate::model::Outcome;
+use crate::settings::UnitPrefs;
 use crate::theme::{self, Palette};
+use crate::unit_field::Magnitude;
 
 pub(super) fn line(name: &str, points: Vec<[f64; 2]>, color: Color32) -> Line<'static> {
     Line::new(name.to_string(), PlotPoints::from(points))
@@ -17,29 +19,27 @@ pub(super) fn line(name: &str, points: Vec<[f64; 2]>, color: Color32) -> Line<'s
         .width(2.0)
 }
 
-const Q_AXIS: AxisTitle = AxisTitle {
-    symbol: "Q",
-    unit: "m³/h",
-};
 const NO_AXIS: AxisTitle = AxisTitle {
     symbol: "",
     unit: "",
 };
-/// Alto mínimo de cada gráfica apilada: con menos sitio, la pestaña se
-/// desplaza en vez de aplastarlas.
-/// Ancho mínimo del eje Y de las gráficas apiladas.
+/// Ancho mínimo del eje Y de las gráficas apiladas: el mismo en las cuatro, o
+/// el eje Q enlazado no cae en el mismo sitio y el cursor compartido miente.
 const Y_AXIS_WIDTH: f32 = 64.0;
-const MIN_HEIGHTS: [f32; 4] = [170.0, 130.0, 130.0, 170.0];
 
-/// Las curvas de prestaciones, ya en las unidades de la gráfica (Q en m³/h,
-/// η en %, P en kW), una lista de series por gráfica.
+/// Las curvas de prestaciones, ya en las unidades de la gráfica (las
+/// preferidas de Configuración para Q, H y NPSH; η en % y P en kW), una lista
+/// de series por gráfica.
 pub(super) struct Performance {
     pub head: Vec<Series>,
     pub npsh: Vec<Series>,
     pub eta: Vec<Series>,
     pub power: Vec<Series>,
-    /// Punto de diseño: Qd en m³/h y Hd en m.
+    /// Punto de diseño: Qd y Hd, en las unidades de los ejes.
     pub design: [f64; 2],
+    pub q_title: AxisTitle,
+    pub h_title: AxisTitle,
+    pub npsh_title: AxisTitle,
 }
 
 /// Una línea horizontal que cubre el eje Q de la curva (vacía si no hay curva).
@@ -50,14 +50,27 @@ fn flat(name: &str, q: Option<(f64, f64)>, value: f64, color: Color32) -> Series
     series
 }
 
-pub(super) fn performance_series(outcome: &Outcome, palette: &Palette) -> Performance {
+pub(super) fn performance_series(
+    outcome: &Outcome,
+    palette: &Palette,
+    prefs: &UnitPrefs,
+) -> Performance {
+    let (flow, head, column_unit) = (
+        Conv::of(Magnitude::Flow, prefs),
+        Conv::of(Magnitude::Head, prefs),
+        Conv::of(Magnitude::Column, prefs),
+    );
     let curve = &outcome.curve;
-    let q = |index: usize| curve[index].q.si * 3600.0;
+    let q = |index: usize| flow.show(curve[index].q.si);
     let column = |value: &dyn Fn(usize) -> f64| -> Vec<[f64; 2]> {
         (0..curve.len()).map(|i| [q(i), value(i)]).collect()
     };
     let q_range = (!curve.is_empty()).then(|| (q(0), q(curve.len() - 1)));
-    let npsha = outcome.input.npsha.as_ref().map(|npsha| npsha.si);
+    let npsha = outcome
+        .input
+        .npsha
+        .as_ref()
+        .map(|npsha| column_unit.show(npsha.si));
     let motor = outcome
         .mechanics
         .as_ref()
@@ -67,7 +80,7 @@ pub(super) fn performance_series(outcome: &Outcome, palette: &Palette) -> Perfor
 
     let mut npsh = vec![Series::new(
         "NPSHr",
-        column(&|i| curve[i].npshr.si),
+        column(&|i| column_unit.show(curve[i].npshr.si)),
         palette.npsh_r,
     )];
     if let Some(value) = npsha {
@@ -82,7 +95,11 @@ pub(super) fn performance_series(outcome: &Outcome, palette: &Palette) -> Perfor
         power.push(flat("Motor IEC", q_range, value, palette.motor_limit));
     }
     Performance {
-        head: vec![Series::new("H", column(&|i| curve[i].h.si), palette.head)],
+        head: vec![Series::new(
+            "H",
+            column(&|i| head.show(curve[i].h.si)),
+            palette.head,
+        )],
         npsh,
         eta: vec![Series::new(
             "η",
@@ -90,7 +107,19 @@ pub(super) fn performance_series(outcome: &Outcome, palette: &Palette) -> Perfor
             palette.efficiency,
         )],
         power,
-        design: [outcome.input.q.si * 3600.0, outcome.input.h.si],
+        design: [flow.show(outcome.input.q.si), head.show(outcome.input.h.si)],
+        q_title: AxisTitle {
+            symbol: "Q",
+            unit: flow.label,
+        },
+        h_title: AxisTitle {
+            symbol: "H",
+            unit: head.label,
+        },
+        npsh_title: AxisTitle {
+            symbol: "NPSH",
+            unit: column_unit.label,
+        },
     }
 }
 
@@ -99,10 +128,14 @@ pub(super) fn performance_series(outcome: &Outcome, palette: &Palette) -> Perfor
 /// punto de diseño.
 pub(super) fn strip_text(perf: &Performance, cursor: Option<f64>) -> String {
     let x = cursor.unwrap_or(perf.design[0]);
-    let mut parts = vec![format!("Q = {} m³/h", chart::format_value(x, 1))];
+    let mut parts = vec![format!(
+        "Q = {} {}",
+        chart::format_value(x, 1),
+        perf.q_title.unit
+    )];
     for (index, (group, unit)) in [
-        (&perf.head, "m"),
-        (&perf.npsh, "m"),
+        (&perf.head, perf.h_title.unit),
+        (&perf.npsh, perf.npsh_title.unit),
         (&perf.eta, "%"),
         (&perf.power, "kW"),
     ]
@@ -135,7 +168,8 @@ pub(super) fn strip_text(perf: &Performance, cursor: Option<f64>) -> String {
 
 pub(super) fn curves(ui: &mut egui::Ui, outcome: &Outcome) {
     let palette = theme::palette(ui.ctx());
-    let perf = performance_series(outcome, palette);
+    let prefs = UnitPrefs::current(ui.ctx());
+    let perf = performance_series(outcome, palette, &prefs);
     let (por_low, por_high) = PREFERRED_OPERATING_REGION;
     let q_design = perf.design[0];
     let q_range = perf.head[0]
@@ -218,91 +252,72 @@ pub(super) fn curves(ui: &mut egui::Ui, outcome: &Outcome) {
     let group = ui.scope_id().with("q-axis");
     let total = ui.available_height();
     let mut hover_now: Option<f64> = None;
-    egui::ScrollArea::vertical()
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            let gap = ui.spacing().item_spacing.y;
-            // Los números del eje Q y su título no entran en la altura de la gráfica.
-            let share = ((total - 3.0 * gap - 96.0) / 4.0).max(0.0);
-            let stack: [(&str, AxisTitle, &[Series]); 4] = [
-                (
-                    "head",
-                    AxisTitle {
-                        symbol: "H",
-                        unit: "m",
-                    },
-                    &perf.head,
-                ),
-                (
-                    "npsh",
-                    AxisTitle {
-                        symbol: "NPSH",
-                        unit: "m",
-                    },
-                    &perf.npsh,
-                ),
-                (
-                    "efficiency",
-                    AxisTitle {
-                        symbol: "η",
-                        unit: "%",
-                    },
-                    &perf.eta,
-                ),
-                (
-                    "power",
-                    AxisTitle {
-                        symbol: "P",
-                        unit: "kW",
-                    },
-                    &perf.power,
-                ),
-            ];
-            for (index, (id, y_title, series)) in stack.into_iter().enumerate() {
-                let last = index == 3;
-                let style = Style::new(if last { Q_AXIS } else { NO_AXIS }, y_title);
-                let shown = chart::plot(id, &style, palette)
-                    .height(share.max(MIN_HEIGHTS[index]))
-                    // El mismo ancho de eje Y en las cuatro: si no, el eje Q linkeado
-                    // no cae en el mismo sitio y el cursor compartido miente.
-                    .y_axis_min_width(Y_AXIS_WIDTH)
-                    .allow_zoom(true)
-                    .allow_drag(true)
-                    .allow_double_click_reset(true)
-                    .link_axis(group, [true, false])
-                    .link_cursor(group, [true, false])
-                    .include_y(0.0)
-                    .show(ui, |plot_ui| {
-                        marks(plot_ui, tops[index], index == 0);
-                        chart::draw_series(plot_ui, series);
-                        if index == 0 {
-                            chart::design_point(
-                                plot_ui,
-                                perf.design,
-                                &format!(
-                                    "Qd = {} m³/h · H = {} m",
-                                    chart::format_value(perf.design[0], 1),
-                                    chart::format_value(perf.design[1], 1)
-                                ),
-                                palette.head,
-                            );
-                        }
-                        if let Some(x) = forced {
-                            plot_ui.vline(VLine::new("", x).color(qd_color).width(1.0));
-                        }
-                    });
-                if let Some(pos) = shown.response.hover_pos() {
-                    hover_now = Some(shown.transform.value_from_position(pos).x);
+    // Cuatro gráficas que llenan la pestaña, sin desplazamiento ni zoom. El
+    // alto de una `Plot` incluye los números de su eje X; la última, además, el
+    // título del eje Q: se le suma esa fila para que los cuatro trazados
+    // salgan del mismo alto.
+    let gap = ui.spacing().item_spacing.y;
+    let title_row = ui.text_style_height(&egui::TextStyle::Body) + gap;
+    let share = ((total - 3.0 * gap - title_row - 4.0) / 4.0).max(40.0);
+    let y_titles = [
+        perf.h_title,
+        perf.npsh_title,
+        AxisTitle {
+            symbol: "η",
+            unit: "%",
+        },
+        AxisTitle {
+            symbol: "P",
+            unit: "kW",
+        },
+    ];
+    let stack: [(&str, &[Series]); 4] = [
+        ("head", &perf.head),
+        ("npsh", &perf.npsh),
+        ("efficiency", &perf.eta),
+        ("power", &perf.power),
+    ];
+    for (index, ((id, series), y_title)) in stack.into_iter().zip(y_titles).enumerate() {
+        let last = index == 3;
+        let style = Style::new(if last { perf.q_title } else { NO_AXIS }, y_title);
+        let shown = chart::plot(id, &style, palette)
+            .height(if last { share + title_row } else { share })
+            .y_axis_min_width(Y_AXIS_WIDTH)
+            .link_axis(group, [true, false])
+            .link_cursor(group, [true, false])
+            .include_y(0.0)
+            .show(ui, |plot_ui| {
+                marks(plot_ui, tops[index], index == 0);
+                chart::draw_series(plot_ui, series);
+                if index == 0 {
+                    chart::design_point(
+                        plot_ui,
+                        perf.design,
+                        &format!(
+                            "Qd = {} {} · H = {} {}",
+                            chart::format_value(perf.design[0], 1),
+                            perf.q_title.unit,
+                            chart::format_value(perf.design[1], 1),
+                            perf.h_title.unit
+                        ),
+                        palette.head,
+                    );
                 }
-                chart_export::context_menu(&shown.response, || Exportable {
-                    title: format!("Prestaciones · {}", y_title.symbol),
-                    x: Q_AXIS,
-                    ys: vec![y_title; series.len()],
-                    series: series.to_vec(),
-                    x_label_drawn: last,
-                });
-            }
+                if let Some(x) = forced {
+                    plot_ui.vline(VLine::new("", x).color(qd_color).width(1.0));
+                }
+            });
+        if let Some(pos) = shown.response.hover_pos() {
+            hover_now = Some(shown.transform.value_from_position(pos).x);
+        }
+        chart_export::context_menu(&shown.response, || Exportable {
+            title: format!("Prestaciones · {}", y_title.symbol),
+            x: perf.q_title,
+            ys: vec![y_title; series.len()],
+            series: series.to_vec(),
+            x_label_drawn: last,
         });
+    }
     ui.data_mut(|d| d.insert_temp(cursor_id, hover_now));
 }
 
@@ -310,6 +325,7 @@ pub(super) fn curves(ui: &mut egui::Ui, outcome: &Outcome) {
 mod tests {
     use super::*;
     use crate::model::{Basis, Inputs, compute};
+    use crate::settings::UnitPrefs;
     use crate::theme::LIGHT;
 
     fn outcome(npsha: &str) -> Outcome {
@@ -327,16 +343,18 @@ mod tests {
     #[test]
     fn performance_series_converts_units() {
         let outcome = outcome("15 m");
-        let perf = performance_series(&outcome, &LIGHT);
+        let perf = performance_series(&outcome, &LIGHT, &UnitPrefs::default());
         let first = &outcome.curve[0];
-        assert_eq!(perf.head[0].points[0], [first.q.si * 3600.0, first.h.si]);
+        let [q, h] = perf.head[0].points[0];
+        assert!((q - first.q.si * 3600.0).abs() < 1e-6 && (h - first.h.si).abs() < 1e-9);
         assert_eq!(perf.eta[0].points[0][1], first.eta * 100.0);
         assert_eq!(perf.power[0].points[0][1], first.p_shaft.si / 1000.0);
+        assert_eq!(perf.q_title.text(), "Q, m³/h");
     }
 
     #[test]
     fn npsh_is_not_on_the_head_series() {
-        let perf = performance_series(&outcome("15 m"), &LIGHT);
+        let perf = performance_series(&outcome("15 m"), &LIGHT, &UnitPrefs::default());
         assert_eq!(names(&perf.head), ["H"]);
         assert_eq!(names(&perf.npsh), ["NPSHr", "NPSHa"]);
         // La línea de NPSHa es horizontal y cubre todo el eje Q.
@@ -347,7 +365,7 @@ mod tests {
 
     #[test]
     fn without_npsha_there_is_no_horizontal_line() {
-        let perf = performance_series(&outcome(""), &LIGHT);
+        let perf = performance_series(&outcome(""), &LIGHT, &UnitPrefs::default());
         assert_eq!(names(&perf.npsh), ["NPSHr"]);
     }
 
@@ -355,7 +373,7 @@ mod tests {
     fn an_empty_curve_gives_empty_series_not_a_panic() {
         let mut empty = outcome("15 m");
         empty.curve.clear();
-        let perf = performance_series(&empty, &LIGHT);
+        let perf = performance_series(&empty, &LIGHT, &UnitPrefs::default());
         assert!(perf.head[0].points.is_empty());
         assert!(perf.npsh.iter().all(|s| s.points.is_empty()));
         // La franja tampoco falla: dice el punto de diseño sin curvas.
@@ -365,7 +383,7 @@ mod tests {
     #[test]
     fn design_point_is_qd_and_hd() {
         let outcome = outcome("15 m");
-        let perf = performance_series(&outcome, &LIGHT);
+        let perf = performance_series(&outcome, &LIGHT, &UnitPrefs::default());
         assert_eq!(
             perf.design,
             [outcome.input.q.si * 3600.0, outcome.input.h.si]
@@ -374,7 +392,7 @@ mod tests {
 
     #[test]
     fn the_reading_strip_without_a_cursor_shows_the_design_point() {
-        let perf = performance_series(&outcome("15 m"), &LIGHT);
+        let perf = performance_series(&outcome("15 m"), &LIGHT, &UnitPrefs::default());
         let text = strip_text(&perf, None);
         assert!(text.starts_with("Punto de diseño"), "{text}");
         assert!(
@@ -390,7 +408,7 @@ mod tests {
     #[test]
     fn the_reading_at_a_cursor_interpolates_every_series() {
         let outcome = outcome("15 m");
-        let perf = performance_series(&outcome, &LIGHT);
+        let perf = performance_series(&outcome, &LIGHT, &UnitPrefs::default());
         let (a, b) = (&perf.head[0].points[0], &perf.head[0].points[1]);
         let x = (a[0] + b[0]) / 2.0;
         let text = strip_text(&perf, Some(x));
@@ -402,6 +420,34 @@ mod tests {
         }
         // Fuera del rango de las curvas, solo se dice la Q.
         assert!(!strip_text(&perf, Some(-5.0)).contains("H ="));
+    }
+
+    #[test]
+    fn the_curves_follow_the_preferred_units() {
+        let outcome = outcome("15 m");
+        let prefs = UnitPrefs {
+            flow: "gpm",
+            head: "ft",
+            column: "ft",
+            ..UnitPrefs::default()
+        };
+        let perf = performance_series(&outcome, &LIGHT, &prefs);
+        // El proyecto de prueba pide 1060 gpm y 83 m.
+        assert!((perf.design[0] - 1060.0).abs() < 1.0, "{:?}", perf.design);
+        assert!(
+            (perf.design[1] - 83.0 * 3.280_84).abs() < 0.5,
+            "{:?}",
+            perf.design
+        );
+        assert_eq!(perf.q_title.text(), "Q, gpm");
+        assert_eq!(perf.h_title.text(), "H, ft");
+        assert_eq!(perf.npsh_title.text(), "NPSH, ft");
+        // NPSHa (15 m) en pies.
+        let npsha = perf.npsh[1].points[0][1];
+        assert!((npsha - 15.0 * 3.280_84).abs() < 0.01, "{npsha}");
+        // La franja usa las mismas unidades.
+        let text = strip_text(&perf, None);
+        assert!(text.contains("gpm") && text.contains(" ft"), "{text}");
     }
 
     #[test]

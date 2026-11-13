@@ -8,6 +8,7 @@ mod blade_beta;
 mod blade_development;
 mod blade_edges;
 mod blade_inlet;
+mod blade_modals;
 mod blade_thickness;
 mod blade_tools;
 mod chart;
@@ -99,6 +100,9 @@ struct App {
     meridian_history: meridian::History,
     /// El modal «Editar cotas» del meridiano, mientras está abierto.
     cotas_modal: Option<meridian_cotas_modal::Draft>,
+    /// El modal abierto de los pasos del álabe (`HMF_MODAL=shape` lo abre al
+    /// arrancar, para capturas).
+    blade_modal: Option<blade_modals::BladeModal>,
     beta_history: blade_beta::BetaHistory,
     /// Visor 3D de la pestaña «Modelo 3D».
     view3d: view3d::View3d,
@@ -123,7 +127,7 @@ struct App {
 /// cierra la aplicación. Qué se ve lo eligen `HMF_STEP=1..8` y
 /// `HMF_VIEW=data|values|meridian|beta|planform|thickness|model3d|curves|preview`
 /// (`HMF_TAB` sigue valiendo con los nombres de las pestañas antiguas) y
-/// `HMF_MODAL=settings|warnings|formulas` abre un modal.
+/// `HMF_MODAL=settings|warnings|formulas|shape` abre un modal.
 struct Capture {
     path: std::path::PathBuf,
     frames: u32,
@@ -175,6 +179,9 @@ impl App {
             reselect_requested: false,
             meridian_history: meridian::History::default(),
             cotas_modal: None,
+            blade_modal: blade_modals::BladeModal::from_env(
+                std::env::var("HMF_MODAL").ok().as_deref(),
+            ),
             beta_history: blade_beta::BetaHistory::default(),
             view3d: view3d::View3d::new(cc.wgpu_render_state.as_ref()),
             settings,
@@ -467,6 +474,7 @@ impl eframe::App for App {
                             &mut self.session.inputs,
                             &mut self.beta_history,
                             blade_development::BladeChart::offered(pane),
+                            &mut self.blade_modal,
                         ) {
                             meridian_edited = true;
                         }

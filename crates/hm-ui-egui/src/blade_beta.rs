@@ -466,6 +466,7 @@ pub(super) fn blade_beta_view(
     inputs: &mut Inputs,
     history: &mut BetaHistory,
     charts: &[crate::blade_development::BladeChart],
+    modal: &mut Option<crate::blade_modals::BladeModal>,
 ) -> bool {
     use egui::{Key, KeyboardShortcut, Modifiers};
     history.follow(&BetaSnapshot::of(inputs));
@@ -481,10 +482,6 @@ pub(super) fn blade_beta_view(
         (redo, undo)
     });
     let mut edited = false;
-    if crate::blade_inlet::blade_setup_controls(ui, &mut inputs.blade) {
-        history.record(&BetaSnapshot::of(inputs), ui.input(|input| input.time));
-        edited = true;
-    }
     let camber = crate::blade_inlet::camber_of(outcome);
     let three_d = inputs.blade.shape.family() == BladeFamily::ThreeD;
     let is_beta = charts.contains(&crate::blade_development::BladeChart::Beta);
@@ -566,11 +563,8 @@ pub(super) fn blade_beta_view(
                     );
                 }
             }
-            // Las desviaciones se escriben junto a β; las lecturas del espesor y
-            // la tabla por línea están en la pestaña Lecturas.
-            if chart == crate::blade_development::BladeChart::Beta {
-                edited |= bow_fields(ui, inputs, history);
-            }
+            // Las desviaciones y la forma, en el modal de la herramienta «Forma»; las
+            // lecturas del espesor y la tabla por línea, en la pestaña Lecturas.
         }
         Err(message) => {
             ui.label(format!("Sin línea media 3D: {message}."));
@@ -578,7 +572,6 @@ pub(super) fn blade_beta_view(
                 let origin = ui.cursor().min;
                 let size = egui::vec2(ui.available_width(), crate::blade_tools::BELOW_BETA);
                 pressed = crate::blade_tools::paint_column(ui, origin, size, &tools).or(pressed);
-                edited |= bow_fields(ui, inputs, history);
             }
         }
         Ok(None) => {
@@ -604,7 +597,15 @@ pub(super) fn blade_beta_view(
         Some(BladeTool::Undo) => undo_req = true,
         Some(BladeTool::Redo) => redo_req = true,
         Some(BladeTool::Straighten) => flat_req = true,
-        Some(BladeTool::Shape | BladeTool::Help) | None => {}
+        Some(BladeTool::Shape) => *modal = Some(crate::blade_modals::BladeModal::Shape),
+        Some(BladeTool::Help) | None => {}
+    }
+    if is_beta && *modal == Some(crate::blade_modals::BladeModal::Shape) {
+        let (outcome, wrote) = crate::blade_modals::shape_modal(ui.ctx(), inputs, history);
+        if outcome == crate::blade_modals::ModalOutcome::Close {
+            *modal = None;
+        }
+        edited |= wrote;
     }
     if undo_req {
         let current = BetaSnapshot::of(inputs);
@@ -678,7 +679,11 @@ fn edge_readings(ui: &mut egui::Ui, outcome: &Outcome) {
 
 /// Las cuatro manijas 3D como números, en grados: se pueden corregir también
 /// cuando la línea media falla y no hay gráfica.
-fn bow_fields(ui: &mut egui::Ui, inputs: &mut Inputs, history: &mut BetaHistory) -> bool {
+pub(super) fn bow_fields(
+    ui: &mut egui::Ui,
+    inputs: &mut Inputs,
+    history: &mut BetaHistory,
+) -> bool {
     let mut changed = false;
     ui.horizontal(|ui| {
         let bows = &mut inputs.blade.bows;
@@ -1786,6 +1791,7 @@ mod tests {
                         &mut inputs,
                         &mut history,
                         BladeChart::offered(pane),
+                        &mut None,
                     );
                     assert!(!edited, "{shape:?} {pane:?}");
                 });

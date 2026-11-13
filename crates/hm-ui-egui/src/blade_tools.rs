@@ -58,7 +58,8 @@ impl BladeTool {
                 "Volver a recta: pone a cero las desviaciones; los extremos no se tocan."
             }
             BladeTool::Shape => {
-                "Forma y líneas de corriente: llega en el siguiente paso de esta etapa"
+                "Forma y líneas de corriente: la forma del álabe, cuántas líneas y las \
+                 desviaciones, en una ventana"
             }
             BladeTool::Help => "Ayuda de la gráfica: llega en un paso posterior de esta etapa",
         }
@@ -75,8 +76,8 @@ pub(crate) fn beta_tools(
         (BladeTool::Undo, can_undo),
         (BladeTool::Redo, can_redo),
         (BladeTool::Straighten, has_bow),
-        // Se encienden en las tareas que les dan su modal y su texto.
-        (BladeTool::Shape, false),
+        (BladeTool::Shape, true),
+        // Se enciende en la tarea que le da su texto.
         (BladeTool::Help, false),
     ]
     .into_iter()
@@ -165,6 +166,15 @@ mod tests {
                 (BladeTool::Straighten, false)
             ]
         );
+    }
+
+    #[test]
+    fn the_shape_tool_is_always_enabled() {
+        for (can_undo, has_bow) in [(false, false), (true, true)] {
+            let tools = beta_tools(can_undo, can_undo, has_bow);
+            let shape = tools.iter().find(|(tool, _)| *tool == BladeTool::Shape);
+            assert!(shape.is_some_and(|(_, spec)| spec.enabled));
+        }
     }
 
     #[test]

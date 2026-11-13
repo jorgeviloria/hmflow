@@ -31,6 +31,7 @@ mod meridian_segments;
 mod model;
 mod plan;
 mod report_doc;
+mod report_html;
 mod report_preview;
 mod session;
 mod settings;

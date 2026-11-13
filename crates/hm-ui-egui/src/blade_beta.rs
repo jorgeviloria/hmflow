@@ -550,22 +550,7 @@ pub(super) fn blade_beta_view(
             // Una vez por fotograma: la vista «Perfil» y el panel comparten el
             // álabe con espesor.
             let solid = crate::blade_inlet::solid_of(outcome);
-            let mut chart = crate::blade_development::BladeChart::resolve(
-                crate::blade_development::BladeChart::stored(ui.ctx()),
-                charts,
-            );
-            // Con una sola gráfica no hay selector, y no se guarda nada: la
-            // elección de otro paso se queda como estaba.
-            if charts.len() > 1 {
-                ui.horizontal(|ui| {
-                    for (value, label) in crate::blade_development::BladeChart::ALL {
-                        if charts.contains(&value) {
-                            ui.selectable_value(&mut chart, value, label);
-                        }
-                    }
-                });
-                chart.store(ui.ctx());
-            }
+            let chart = charts.first().copied().unwrap_or_default();
             match chart {
                 crate::blade_development::BladeChart::Beta => {
                     edited |= beta_3d_plot(ui, outcome, inputs, history, camber, &mut column);
@@ -605,17 +590,11 @@ pub(super) fn blade_beta_view(
             }
         }
         Ok(None) => {
-            if !is_beta {
-                // El espesor y el perfil de las formas 2D llegan en la etapa 3.
-                ui.label(
-                    egui::RichText::new(
-                        "El espesor y el perfil de las formas 2D llegan en la etapa 3.",
-                    )
-                    .weak(),
-                );
-                return edited;
+            if is_beta {
+                edited |= beta_2d_plot(ui, outcome, inputs, history, &mut column);
+            } else {
+                crate::blade_tools::stage3_notice(ui);
             }
-            edited |= beta_2d_plot(ui, outcome, inputs, history, &mut column);
         }
     }
     use crate::blade_tools::BladeTool;

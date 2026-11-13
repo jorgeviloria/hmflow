@@ -15,8 +15,12 @@ pub(crate) const AXIS_LABELS: f32 = 48.0;
 /// mientras esas líneas no pasan al lienzo.
 pub(crate) const BELOW_PLOT: f32 = 100.0;
 
-/// El alto mínimo de un trazado.
-const MIN_PLOT_HEIGHT: f32 = 160.0;
+/// El alto mínimo de un trazado: cabe la columna de cinco iconos con sus
+/// márgenes.
+const MIN_PLOT_HEIGHT: f32 = 5.0 * icons::TOOL_SIZE
+    + 4.0 * icons::TOOL_GAP
+    + 2.0 * icons::COLUMN_PAD
+    + 2.0 * icons::COLUMN_MARGIN;
 
 /// La parte del ancho de la gráfica que se deja libre por la izquierda para
 /// que la columna no tape la primera manija.
@@ -134,6 +138,20 @@ pub(crate) fn edge_tools(
 /// mínimo.
 pub(crate) fn plot_height(available: f32, reserved: f32) -> f32 {
     (available - reserved).max(MIN_PLOT_HEIGHT)
+}
+
+/// El aviso de las formas 2D en el espesor y el perfil, centrado en el lienzo.
+pub(crate) fn stage3_notice(ui: &mut egui::Ui) {
+    let area = ui.available_rect_before_wrap();
+    let palette = crate::theme::palette(ui.ctx());
+    let font = egui::TextStyle::Heading.resolve(ui.style());
+    ui.painter().text(
+        area.center(),
+        egui::Align2::CENTER_CENTER,
+        "El espesor y el perfil de las formas 2D llegan en la etapa 3",
+        font,
+        palette.text_weak,
+    );
 }
 
 /// Dónde guarda egui, por fotograma, el rectángulo de la columna, para que un
@@ -423,6 +441,39 @@ mod tests {
                 assert_ne!(spec.label, other.label);
             }
         }
+    }
+
+    #[test]
+    fn the_minimum_plot_height_holds_the_five_icon_column() {
+        let column = icons::column_height(5) + 2.0 * icons::COLUMN_MARGIN;
+        assert!(MIN_PLOT_HEIGHT >= column, "{MIN_PLOT_HEIGHT} < {column}");
+    }
+
+    #[test]
+    fn the_column_and_help_draw_in_a_narrow_canvas() {
+        let tools = beta_tools(true, true, true);
+        for width in [320.0_f32, 650.0, 1500.0] {
+            egui::__run_test_ui(|ui| {
+                let mut pressed = None;
+                let mut column = Column::new(&tools, &mut pressed)
+                    .with_help(Some(help_text(BladeChart::Beta, BladeShape::Free3D)));
+                column.paint(
+                    ui,
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, MIN_PLOT_HEIGHT + 100.0),
+                );
+                reading_overlay(
+                    ui,
+                    egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 300.0)),
+                    &[("lectura".to_string(), crate::theme::palette(ui.ctx()).text)],
+                );
+            });
+        }
+    }
+
+    #[test]
+    fn the_stage_3_notice_draws() {
+        egui::__run_test_ui(stage3_notice);
     }
 
     #[test]

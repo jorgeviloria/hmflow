@@ -22,8 +22,7 @@ use crate::curves::line;
 use crate::model::{Inputs, Outcome};
 use crate::steps::Pane;
 
-/// Qué gráfica enseña el paso con forma 3D. Se guarda en los datos temporales
-/// de egui.
+/// La gráfica de cada pestaña del álabe.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum BladeChart {
     #[default]
@@ -33,15 +32,8 @@ pub(super) enum BladeChart {
 }
 
 impl BladeChart {
-    /// Las gráficas con su rótulo, en el orden del selector.
-    pub(super) const ALL: [(Self, &'static str); 3] = [
-        (Self::Beta, "β"),
-        (Self::Thickness, "Espesor"),
-        (Self::Profile, "Perfil"),
-    ];
-
     /// La gráfica de cada pestaña del carril: β(r), β; «Espesor y bordes»,
-    /// Espesor; «Perfil», Perfil. Con una sola no hay selector.
+    /// Espesor; «Perfil», Perfil.
     pub(super) fn offered(pane: Pane) -> &'static [Self] {
         match pane {
             Pane::Beta => &[Self::Beta],
@@ -49,42 +41,6 @@ impl BladeChart {
             Pane::Profile => &[Self::Profile],
             _ => &[],
         }
-    }
-
-    /// La guardada si está entre las ofrecidas; si no, la primera.
-    pub(super) fn resolve(stored: Self, offered: &[Self]) -> Self {
-        if offered.contains(&stored) {
-            stored
-        } else {
-            offered.first().copied().unwrap_or(stored)
-        }
-    }
-
-    /// Solo para las capturas: `HMF_CHART=beta|thickness|profile`.
-    pub(super) fn from_env(text: Option<&str>) -> Option<Self> {
-        match text {
-            Some("thickness") => Some(Self::Thickness),
-            Some("profile") => Some(Self::Profile),
-            Some("beta") => Some(Self::Beta),
-            Some(other) => {
-                eprintln!("HMF_CHART: se espera beta, thickness o profile; llegó {other:?}");
-                None
-            }
-            None => None,
-        }
-    }
-
-    fn id() -> egui::Id {
-        egui::Id::unique("blade_chart")
-    }
-
-    pub(super) fn stored(ctx: &egui::Context) -> Self {
-        ctx.data(|data| data.get_temp::<Self>(Self::id()))
-            .unwrap_or_default()
-    }
-
-    pub(super) fn store(self, ctx: &egui::Context) {
-        ctx.data_mut(|data| data.insert_temp(Self::id(), self));
     }
 }
 
@@ -910,20 +866,6 @@ mod tests {
     use hm_design::blade_setup::BladeShape;
     use hm_design::blade_solid::BladeSolidError;
 
-    #[test]
-    fn the_capture_variable_picks_the_chart() {
-        assert_eq!(
-            BladeChart::from_env(Some("thickness")),
-            Some(BladeChart::Thickness)
-        );
-        assert_eq!(
-            BladeChart::from_env(Some("profile")),
-            Some(BladeChart::Profile)
-        );
-        assert_eq!(BladeChart::from_env(Some("nada")), None);
-        assert_eq!(BladeChart::from_env(None), None);
-    }
-
     fn b1_camber() -> BladeCamber {
         let mut inputs = Inputs::default();
         inputs.blade.shape = BladeShape::Free3D;
@@ -992,10 +934,6 @@ mod tests {
     #[test]
     fn the_chart_defaults_to_beta() {
         assert_eq!(BladeChart::default(), BladeChart::Beta);
-        assert_eq!(
-            BladeChart::stored(&egui::Context::default()),
-            BladeChart::Beta
-        );
     }
 
     /// B1 con forma libre 3D y cinco líneas de corriente: la línea media y el
@@ -1115,35 +1053,6 @@ mod tests {
     fn other_panes_offer_nothing() {
         assert!(BladeChart::offered(Pane::Planform).is_empty());
         assert!(BladeChart::offered(Pane::Model3d).is_empty());
-    }
-
-    #[test]
-    fn a_stored_chart_outside_the_offer_falls_back_to_the_first() {
-        assert_eq!(
-            BladeChart::resolve(BladeChart::Profile, &[BladeChart::Beta]),
-            BladeChart::Beta
-        );
-        assert_eq!(
-            BladeChart::resolve(
-                BladeChart::Profile,
-                &[BladeChart::Thickness, BladeChart::Profile]
-            ),
-            BladeChart::Profile
-        );
-        assert_eq!(
-            BladeChart::resolve(
-                BladeChart::Beta,
-                &[BladeChart::Thickness, BladeChart::Profile]
-            ),
-            BladeChart::Thickness
-        );
-    }
-
-    #[test]
-    fn the_selector_says_profile() {
-        let labels: Vec<&str> = BladeChart::ALL.iter().map(|(_, label)| *label).collect();
-        assert_eq!(labels, ["β", "Espesor", "Perfil"]);
-        assert_eq!(BladeChart::ALL[2].0, BladeChart::Profile);
     }
 
     #[test]

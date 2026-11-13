@@ -298,12 +298,6 @@ impl App {
             app.view3d.look(name.as_str());
         }
         blade_beta::seed_from_env(&mut app.session.inputs);
-        // Solo para las capturas: `HMF_CHART=beta|thickness|profile`.
-        if let Some(chart) =
-            blade_development::BladeChart::from_env(std::env::var("HMF_CHART").ok().as_deref())
-        {
-            chart.store(&cc.egui_ctx);
-        }
         app.recompute();
         // Solo para las capturas: `HMF_LEADING=blunt|ellipse|wedge`. Necesita el
         // espesor del diseño, así que va después del primer cálculo.

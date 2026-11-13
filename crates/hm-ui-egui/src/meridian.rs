@@ -2539,6 +2539,82 @@ mod tests {
         .unwrap()
     }
 
+    /// Pinta `wall_boxes` una vez, sin interacción, y devuelve si dijo que
+    /// cambió algo. Fija lo que E4 mueve al modal «Editar cotas».
+    fn paint_wall_boxes(boxes: &mut Meridian) -> bool {
+        let ctx = egui::Context::default();
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1400.0, 800.0),
+            )),
+            ..Default::default()
+        };
+        let mut changed = false;
+        let _ = ctx.run_ui(raw, |ui| {
+            changed = wall_boxes(ui, boxes, None, None);
+        });
+        changed
+    }
+
+    #[test]
+    fn the_boxes_cover_four_groups_of_fields() {
+        let mut boxes = Meridian {
+            hub_diameter: "20 mm".to_string(),
+            edge_shroud: "0.1".to_string(),
+            ..Meridian::default()
+        };
+        boxes.edge.p2_along = "0.4".to_string();
+        boxes.hub.p2_z = "30 mm".to_string();
+        boxes.hub.p2_r = "40 mm".to_string();
+        boxes.shroud.end_angle_deg = "15".to_string();
+        let before = boxes.clone();
+        // Pintar sin tocar nada no escribe ni un carácter.
+        assert!(!paint_wall_boxes(&mut boxes));
+        assert_eq!(boxes, before);
+        let edits = hm_engine::meridian_edits_of(&boxes);
+        assert_eq!(edits.hub_diameter, Some(20.0));
+        assert_eq!(edits.edge_shroud, Some(0.1));
+        assert_eq!(edits.edge.p2_along, Some(0.4));
+        assert_eq!(edits.hub.p2, Some([30.0, 40.0]));
+        assert_eq!(edits.shroud.end_angle, Some(15.0));
+    }
+
+    #[test]
+    fn unreadable_text_stays_untouched_and_counts_as_unread() {
+        let mut boxes = Meridian {
+            hub_diameter: "abc".to_string(),
+            ..Meridian::default()
+        };
+        boxes.shroud.start_angle_deg = "2 ft".to_string();
+        assert!(!paint_wall_boxes(&mut boxes));
+        assert_eq!(boxes.hub_diameter, "abc");
+        assert_eq!(boxes.shroud.start_angle_deg, "2 ft");
+        let edits = hm_engine::meridian_edits_of(&boxes);
+        assert!(edits.hub_diameter.is_none());
+        assert!(edits.shroud.start_angle.is_none());
+    }
+
+    #[test]
+    fn summary_and_note_keep_their_text() {
+        let outcome = crate::model::compute(
+            &crate::model::Inputs::default(),
+            &crate::model::Basis::default(),
+        )
+        .unwrap();
+        let model = meridional_model(&outcome.result).unwrap();
+        let plain = summary(&model, &MeridianEdits::default());
+        assert!(plain.starts_with("zE "), "{plain}");
+        assert!(plain.contains("dH del 1D"), "{plain}");
+        let edits = MeridianEdits {
+            hub_diameter: Some(20.0),
+            ..MeridianEdits::default()
+        };
+        assert_eq!(edited_note(&edits), " Editado: dH.");
+        assert!(summary(&model, &edits).ends_with(" Editado: dH."));
+        assert!(edge_reading(&model, &MeridianEdits::default()).contains("forma canal"));
+    }
+
     fn fixed_edge_boxes() -> Meridian {
         let mut boxes = Meridian {
             edge_shroud: "0.1".to_string(),

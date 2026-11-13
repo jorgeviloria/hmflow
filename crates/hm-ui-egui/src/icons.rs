@@ -17,6 +17,12 @@ pub(crate) const FORMULAS: &str = regular::BOOK_OPEN_TEXT;
 pub(crate) const STEP_DONE: &str = regular::CHECK_CIRCLE;
 pub(crate) const STEP_REVIEW: &str = regular::ARROWS_CLOCKWISE;
 pub(crate) const STEP_PENDING: &str = regular::CIRCLE_DASHED;
+pub(crate) const UNDO: &str = regular::ARROW_U_UP_LEFT;
+pub(crate) const REDO: &str = regular::ARROW_U_UP_RIGHT;
+pub(crate) const FIT: &str = regular::CORNERS_OUT;
+pub(crate) const STREAMLINES: &str = regular::WAVES;
+pub(crate) const EDIT_COTAS: &str = regular::SLIDERS_HORIZONTAL;
+pub(crate) const RESET_ALL: &str = regular::ERASER;
 
 /// Por debajo de este ancho de barra, los botones pasan solos a solo icono.
 pub(crate) const BAR_TEXT_MIN_WIDTH: f32 = 1100.0;
@@ -74,6 +80,12 @@ mod tests {
             STEP_DONE,
             STEP_REVIEW,
             STEP_PENDING,
+            UNDO,
+            REDO,
+            FIT,
+            STREAMLINES,
+            EDIT_COTAS,
+            RESET_ALL,
         ];
         for (index, icon) in all.iter().enumerate() {
             assert!(!icon.is_empty());

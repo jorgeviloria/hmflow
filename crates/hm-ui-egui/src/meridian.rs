@@ -8,6 +8,8 @@ use egui::{Color32, RichText};
 use egui_plot::{Legend, Plot, PlotPoint, Points};
 
 use crate::curves::line;
+use crate::icons;
+use crate::settings::ToolbarStyle;
 use hm_design::meridian::{
     AUTO_END_ANGLE, AUTO_START_ANGLE, CUT_NAME, ChannelStation, ControlPoint, EdgeMode, HubCutEdit,
     MeridianEdits, MeridionalModel, Moved, Wall, meridional_model, meridional_model_with,
@@ -15,7 +17,7 @@ use hm_design::meridian::{
 use hm_design::{DesignError, DesignResult};
 use hm_project::{Meridian, MeridianWall};
 
-use crate::meridian_cotas::{Group, cotas};
+use crate::meridian_cotas::Group;
 use crate::meridian_cotas_modal::{Draft, Outcome as CotasOutcome, cotas_modal};
 use crate::meridian_segments::{Dimension, NodeDimensions};
 use crate::model::Outcome;
@@ -286,15 +288,184 @@ impl History {
     }
 }
 
-/// La pestaña con deshacer y rehacer (botones y Cmd/Ctrl+Z, Mayús+Cmd+Z o
-/// Cmd+Y; los atajos no actúan mientras se escribe en una caja, que tiene el suyo).
+/// Lo que devuelve la pestaña del meridiano.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(super) struct ViewOutcome {
+    /// Se cambió algo escrito en `[meridian]`.
+    pub(super) edited: bool,
+    /// Se pidió abrir la pestaña «Lecturas» (clic en la franja de avisos).
+    pub(super) goto_readings: bool,
+}
+
+/// Las herramientas de la columna de iconos, de arriba abajo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tool {
+    Undo,
+    Redo,
+    Fit,
+    Streamlines,
+    EditCotas,
+    ResetAll,
+}
+
+impl Tool {
+    fn icon(self) -> &'static str {
+        match self {
+            Tool::Undo => icons::UNDO,
+            Tool::Redo => icons::REDO,
+            Tool::Fit => icons::FIT,
+            Tool::Streamlines => icons::STREAMLINES,
+            Tool::EditCotas => icons::EDIT_COTAS,
+            Tool::ResetAll => icons::RESET_ALL,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Tool::Undo => "Deshacer",
+            Tool::Redo => "Rehacer",
+            Tool::Fit => "Encuadrar",
+            Tool::Streamlines => "Líneas de corriente",
+            Tool::EditCotas => "Editar cotas",
+            Tool::ResetAll => "Todo del motor",
+        }
+    }
+
+    fn help(self) -> &'static str {
+        match self {
+            Tool::Undo => "Deshacer (Ctrl+Z)",
+            Tool::Redo => "Rehacer (Mayús+Ctrl+Z)",
+            Tool::Fit => "Encuadrar el corte en el lienzo",
+            Tool::Streamlines => {
+                "Líneas de corriente: las líneas de igual caudal entre el cubo y la tapa y su \
+                 corte con el borde de ataque. Pasa el ratón por un corte para leer su β1B."
+            }
+            Tool::EditCotas => "Editar cotas: las cotas del meridiano por tramo, en una ventana",
+            Tool::ResetAll => "Todo del motor: vacía todas las cotas (se deshace con Ctrl+Z)",
+        }
+    }
+}
+
+/// Cada herramienta con si está habilitada y si está activa (encendida).
+fn tools(history: &History, boxes: &Meridian, streamlines_on: bool) -> [(Tool, bool, bool); 6] {
+    [
+        (Tool::Undo, history.can_undo(), false),
+        (Tool::Redo, history.can_redo(), false),
+        (Tool::Fit, true, false),
+        (Tool::Streamlines, true, streamlines_on),
+        (Tool::EditCotas, true, false),
+        (Tool::ResetAll, !boxes.is_empty(), false),
+    ]
+}
+
+const TOOL_SIZE: f32 = 32.0;
+const TOOL_GAP: f32 = 4.0;
+const COLUMN_PAD: f32 = 6.0;
+const COLUMN_MARGIN: f32 = 8.0;
+/// Lo que ocupan las etiquetas del eje vertical, a la izquierda del lienzo.
+const AXIS_LABELS: f32 = 48.0;
+
+/// Dónde cae la columna de iconos dentro del área del lienzo: arriba a la
+/// izquierda, con un margen.
+fn column_rect(area: egui::Rect) -> egui::Rect {
+    let count = 6.0;
+    let size = egui::vec2(
+        TOOL_SIZE + 2.0 * COLUMN_PAD,
+        count * TOOL_SIZE + (count - 1.0) * TOOL_GAP + 2.0 * COLUMN_PAD,
+    );
+    egui::Rect::from_min_size(
+        area.min + egui::vec2(AXIS_LABELS + COLUMN_MARGIN, COLUMN_MARGIN),
+        size,
+    )
+}
+
+/// Dónde guarda egui, por fotograma, el rectángulo de la columna de iconos,
+/// para que arrastrar bajo ella no agarre un nodo.
+fn column_id() -> egui::Id {
+    egui::Id::unique("meridian_icon_column")
+}
+
+/// Si un clic o un arrastre en `pointer` (en pantalla) cae en la columna y no
+/// debe agarrar un punto del dibujo.
+fn blocked_by_column(pointer: egui::Pos2, column: Option<egui::Rect>) -> bool {
+    column.is_some_and(|rect| rect.contains(pointer))
+}
+
+/// Pinta la columna de iconos y devuelve la herramienta pulsada, si hay.
+fn icon_column(
+    ui: &mut egui::Ui,
+    column: egui::Rect,
+    tools: &[(Tool, bool, bool)],
+) -> Option<Tool> {
+    let mut pressed = None;
+    ui.scope_builder(egui::UiBuilder::new().max_rect(column), |ui| {
+        egui::Frame::NONE
+            .fill(ui.visuals().window_fill)
+            .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
+            .corner_radius(6.0)
+            .inner_margin(COLUMN_PAD)
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = TOOL_GAP;
+                for &(tool, enabled, selected) in tools {
+                    let button =
+                        icons::icon_button(ui, tool.icon(), tool.label(), ToolbarStyle::IconsOnly)
+                            .min_size(egui::vec2(TOOL_SIZE, TOOL_SIZE))
+                            .selected(selected);
+                    let response = ui.add_enabled(enabled, button);
+                    if response.on_hover_text(tool.help()).clicked() {
+                        pressed = Some(tool);
+                    }
+                }
+            });
+    });
+    pressed
+}
+
+/// El texto de la franja de avisos, o `None` si no hay ninguno.
+fn strip_text(count: usize) -> Option<String> {
+    match count {
+        0 => None,
+        1 => Some("1 aviso del meridiano — ver Lecturas".to_string()),
+        n => Some(format!("{n} avisos del meridiano — ver Lecturas")),
+    }
+}
+
+/// Alto de la franja de avisos cuando se pinta.
+const STRIP_HEIGHT: f32 = 26.0;
+
+/// Pinta la franja y devuelve si se pulsó.
+fn warnings_strip(ui: &mut egui::Ui, text: &str) -> bool {
+    let warn = ui.visuals().warn_fg_color;
+    ui.add_sized(
+        [ui.available_width(), STRIP_HEIGHT],
+        egui::Button::new(RichText::new(text).color(warn)).frame(false),
+    )
+    .on_hover_text("Abrir la pestaña Lecturas")
+    .clicked()
+}
+
+/// Deja sitio a la columna de iconos por la izquierda de los límites de
+/// encuadre: `left_px` píxeles de un lienzo de `plot_width` píxeles.
+fn with_left_room(
+    (min, max): ([f64; 2], [f64; 2]),
+    plot_width: f32,
+    left_px: f32,
+) -> ([f64; 2], [f64; 2]) {
+    let share = f64::from(left_px / plot_width.max(left_px + 1.0));
+    let extra = (max[0] - min[0]) * share / (1.0 - share);
+    ([min[0] - extra, min[1]], max)
+}
+
+/// La pestaña del meridiano: el dibujo a todo el área con la columna de
+/// iconos encima. Atajos Cmd/Ctrl+Z, Mayús+Cmd+Z y Cmd+Y (no actúan mientras
+/// se escribe en una caja, que tiene el suyo).
 pub(super) fn meridian_view(
     ui: &mut egui::Ui,
     outcome: &Outcome,
     boxes: &mut Meridian,
     history: &mut History,
     cotas: &mut Option<Draft>,
-) -> bool {
+) -> ViewOutcome {
     use egui::{Key, KeyboardShortcut, Modifiers};
     history.follow(boxes);
     let typing = ui.memory(|memory| memory.focused().is_some());
@@ -308,38 +479,38 @@ pub(super) fn meridian_view(
             !typing && input.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::Z));
         (redo, undo)
     });
-    let mut changed = false;
-    ui.horizontal(|ui| {
-        let undo = ui.add_enabled(history.can_undo(), egui::Button::new("Deshacer"));
-        let redo = ui.add_enabled(history.can_redo(), egui::Button::new("Rehacer"));
-        if (undo.clicked() || undo_key) && history.undo(boxes) {
-            changed = true;
-        }
-        if (redo.clicked() || redo_keys) && history.redo(boxes) {
-            changed = true;
-        }
-        if ui
-            .button("Editar cotas…")
-            .on_hover_text("Las cotas del meridiano por tramo, en una ventana.")
-            .clicked()
-        {
-            *cotas = Some(Draft::open(boxes, Group::Entry));
-        }
-        let mut layer = streamlines_layer_on(ui.ctx());
-        if ui
-            .checkbox(&mut layer, "Líneas de corriente")
-            .on_hover_text(
-                "Las líneas de igual caudal entre el cubo y la tapa y su corte con el borde \
-                 de ataque. Pasa el ratón por un corte para leer su β1B.",
-            )
-            .changed()
-        {
-            ui.data_mut(|data| data.insert_temp(streamlines_layer_id(), layer));
-        }
-    });
-    if meridian_edit(ui, outcome, boxes) {
+    let mut result = ViewOutcome::default();
+    if undo_key && history.undo(boxes) {
+        result.edited = true;
+    }
+    if redo_keys && history.redo(boxes) {
+        result.edited = true;
+    }
+    let column = column_rect(ui.available_rect_before_wrap());
+    ui.data_mut(|data| data.insert_temp(column_id(), column));
+    let (changed, goto_readings) =
+        meridian_edit(ui, outcome, boxes, column.width() + COLUMN_MARGIN);
+    if changed {
         history.record(boxes, ui.input(|input| input.time));
-        changed = true;
+        result.edited = true;
+    }
+    result.goto_readings = goto_readings;
+    let streamlines_on = streamlines_layer_on(ui.ctx());
+    let state = tools(history, boxes, streamlines_on);
+    match icon_column(ui, column, &state) {
+        Some(Tool::Undo) => result.edited |= history.undo(boxes),
+        Some(Tool::Redo) => result.edited |= history.redo(boxes),
+        Some(Tool::Fit) => ui.data_mut(|data| data.remove::<bool>(fit_id())),
+        Some(Tool::Streamlines) => {
+            ui.data_mut(|data| data.insert_temp(streamlines_layer_id(), !streamlines_on));
+        }
+        Some(Tool::EditCotas) => *cotas = Some(Draft::open(boxes, Group::Entry)),
+        Some(Tool::ResetAll) => {
+            *boxes = Meridian::default();
+            history.record(boxes, ui.input(|input| input.time));
+            result.edited = true;
+        }
+        None => {}
     }
     if let Some(draft) = cotas.as_mut() {
         let auto = meridional_model(&outcome.result).ok();
@@ -351,12 +522,18 @@ pub(super) fn meridian_view(
             CotasOutcome::Cancel => *cotas = None,
             CotasOutcome::Apply => {
                 if let Some(draft) = cotas.take() {
-                    changed |= apply_draft(boxes, history, draft, ui.input(|input| input.time));
+                    result.edited |=
+                        apply_draft(boxes, history, draft, ui.input(|input| input.time));
                 }
             }
         }
     }
-    changed
+    result
+}
+
+/// Dónde guarda egui si el corte ya se encuadró.
+fn fit_id() -> egui::Id {
+    egui::Id::unique("meridian_fitted")
 }
 
 /// Escribe el borrador en el diseño como **un** paso de deshacer. Devuelve si
@@ -491,52 +668,32 @@ pub(super) fn model_or_uncut(
     }
 }
 
-/// Edita `[meridian]` en `boxes` con texto o arrastrando los puntos de
-/// control. Devuelve si cambió algo.
-fn meridian_edit(ui: &mut egui::Ui, outcome: &Outcome, boxes: &mut Meridian) -> bool {
+/// Dibuja el corte a todo el área y deja agarrar y arrastrar los puntos.
+/// Devuelve si cambió algo y si se pidió ir a «Lecturas». `left_px` es lo que
+/// ocupa la columna de iconos por la izquierda.
+fn meridian_edit(
+    ui: &mut egui::Ui,
+    outcome: &Outcome,
+    boxes: &mut Meridian,
+    left_px: f32,
+) -> (bool, bool) {
     let pal = theme::palette(ui.ctx());
     let auto = meridional_model(&outcome.result);
-    // El modelo con lo escrito ahora, para que elegir la Bézier parta de él.
-    let current = model_or_uncut(&outcome.result, &hm_engine::meridian_edits_of(boxes))
-        .ok()
-        .map(|(model, _)| model);
-    let mut changed = wall_boxes(ui, boxes, auto.as_ref().ok(), current.as_ref());
     let edits = hm_engine::meridian_edits_of(boxes);
     // El visor no calcula: dibuja el mismo modelo que se exporta.
     let model = match model_or_uncut(&outcome.result, &edits) {
         Ok((model, _)) => model,
         Err(error) => {
-            ui.label(
-                RichText::new(format!("Sin meridiano: {error}."))
-                    .color(ui.visuals().error_fg_color),
-            );
-            return changed;
+            ui.centered_and_justified(|ui| {
+                ui.label(
+                    RichText::new(format!("Sin meridiano: {error}."))
+                        .color(ui.visuals().error_fg_color),
+                );
+            });
+            return (false, false);
         }
     };
-    let fit_id = egui::Id::unique("meridian_fitted");
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(summary(&model, &edits)).small());
-        if ui.small_button("Encuadrar").clicked() {
-            ui.data_mut(|data| data.remove::<bool>(fit_id));
-        }
-    });
-    ui.label(RichText::new(edge_reading(&model, &edits)).small());
-    for diagnostic in model.diagnostics() {
-        let hint = diagnostic.hint.as_deref().unwrap_or_default();
-        ui.label(
-            RichText::new(format!(
-                "{}: {} {hint}",
-                diagnostic.code, diagnostic.message
-            ))
-            .small()
-            .color(ui.visuals().warn_fg_color),
-        );
-    }
-    egui::CollapsingHeader::new(RichText::new("Datos del corte").small())
-        .default_open(false)
-        .show(ui, |ui| {
-            ui.label(RichText::new(header(&model, &edits)).small().weak());
-        });
+    let strip = strip_text(model.diagnostics().len());
     // El espesor de pared de las tapas del rodete cerrado (Gülich T14.3.4), en
     // mm, para proponer el contorno del cubo. Sin mecánica no hay propuesta.
     let wall_thickness = outcome
@@ -547,18 +704,6 @@ fn meridian_edit(ui: &mut egui::Ui, outcome: &Outcome, boxes: &mut Meridian) -> 
     let engine = (edits != MeridianEdits::default())
         .then_some(auto.ok())
         .flatten();
-    // Las gráficas del canal se pliegan para darle todo el alto al perfil.
-    let graphs_id = ui.make_persistent_id("meridian_channel_graphs");
-    let graphs = egui::collapsing_header::CollapsingState::load_with_default_open(
-        ui.ctx(),
-        graphs_id,
-        false,
-    );
-    let graphs_height = if graphs.is_open() {
-        (ui.available_height() * 0.35).max(140.0)
-    } else {
-        32.0
-    };
     // La capa va sobre el modelo que se dibuja, para que siga a un arrastre.
     let streamlines = streamlines_layer_on(ui.ctx())
         .then(|| crate::blade_inlet::streamline_layer(outcome, &model))
@@ -566,25 +711,29 @@ fn meridian_edit(ui: &mut egui::Ui, outcome: &Outcome, boxes: &mut Meridian) -> 
     // El borde de la reglada se enseña siempre que la forma sea esa: es parte
     // del resultado, no una capa opcional.
     let ruled_edge = crate::blade_inlet::ruled_edge_layer(outcome, &model);
+    let strip_height = if strip.is_some() { STRIP_HEIGHT } else { 0.0 };
+    let mut changed = false;
     ui.scope(|ui| {
         ui.visuals_mut().extreme_bg_color = pal.paper;
         let mut labels = Vec::new();
         let mut hovered_cut = None;
+        let plot_width = ui.available_width();
         let plot = Plot::new("meridian")
             .data_aspect(1.0)
             .grid_color(pal.grid)
             .allow_drag(false)
-            .height(ui.available_height() - graphs_height)
+            .height(ui.available_height() - strip_height)
             .show(ui, |plot_ui| {
                 // Al abrir (o con «Encuadrar») el corte llena el lienzo.
-                let fitted = plot_ui.ctx().data(|data| data.get_temp::<bool>(fit_id));
+                let fitted = plot_ui.ctx().data(|data| data.get_temp::<bool>(fit_id()));
                 if fitted != Some(true)
-                    && let Some((min, max)) = section_bounds(&model, boxes)
+                    && let Some(bounds) = section_bounds(&model, boxes)
                 {
+                    let (min, max) = with_left_room(bounds, plot_width, left_px);
                     plot_ui.set_plot_bounds(egui_plot::PlotBounds::from_min_max(min, max));
                     plot_ui
                         .ctx()
-                        .data_mut(|data| data.insert_temp(fit_id, true));
+                        .data_mut(|data| data.insert_temp(fit_id(), true));
                 }
                 changed |= draw_section(
                     plot_ui,
@@ -606,12 +755,8 @@ fn meridian_edit(ui: &mut egui::Ui, outcome: &Outcome, boxes: &mut Meridian) -> 
             plot.response.on_hover_text_at_pointer(text);
         }
     });
-    graphs
-        .show_header(ui, |ui| {
-            ui.label(RichText::new("Gráficas del canal: A frente a M/Mmax y cm").small());
-        })
-        .body(|ui| channel_graphs(ui, &model, outcome.result.qth.si));
-    changed
+    let goto = strip.is_some_and(|text| warnings_strip(ui, &text));
+    (changed, goto)
 }
 
 /// El meridiano de lo escrito en `boxes`, o por qué no lo hay.
@@ -742,22 +887,6 @@ fn section_bounds(model: &MeridionalModel, boxes: &Meridian) -> Option<([f64; 2]
 
 /// Puntos por tapa de la gráfica de curvatura.
 const CURVATURE_SAMPLES: usize = 200;
-
-/// Una línea de una sola frase con lo esencial del corte.
-fn summary(model: &MeridionalModel, edits: &MeridianEdits) -> String {
-    let p = &model.params;
-    format!(
-        "zE {:.1} · dH {:.1} (dH del 1D: {:.2} mm) · radio mínimo tapa {:.1}, cubo {:.1} · borde {:.1}° · superficie del borde {:.0} mm².{}",
-        p.z_e,
-        p.d1i,
-        p.auto_d1i,
-        p.shroud.min_radius,
-        p.hub.min_radius,
-        p.edge_angle,
-        p.edge_area,
-        edited_note(edits)
-    )
-}
 
 /// Dibuja el corte con el aspecto de CFturbo y deja agarrar y arrastrar los
 /// puntos. Devuelve si cambió algo.
@@ -1114,118 +1243,6 @@ fn header(model: &MeridionalModel, edits: &MeridianEdits) -> String {
     )
 }
 
-/// Las cajas de las dos tapas, con lo del motor como pista. Vacía es el
-/// motor.
-fn wall_boxes(
-    ui: &mut egui::Ui,
-    boxes: &mut Meridian,
-    auto: Option<&MeridionalModel>,
-    current: Option<&MeridionalModel>,
-) -> bool {
-    let mut changed = false;
-    let parsed = hm_engine::meridian_edits_of(boxes);
-    ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new("Entrada").strong());
-        let autos = entry_autos(auto);
-        for cota in cotas(boxes, &parsed, Group::Entry) {
-            changed |= meridian_box(
-                ui,
-                cota.id,
-                cota.label,
-                cota.magnitude,
-                cota.text,
-                autos[cota.auto_index].clone(),
-                (cota.unread, cota.help),
-            );
-        }
-    });
-    // El borde de ataque como Bézier de 5 puntos, en el marco de su cuerda.
-    let edge_autos = auto.map(edge_auto_texts);
-    ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new("Borde de ataque").strong());
-        let shape = edge_shape_of(boxes);
-        ui.label(RichText::new("Forma").small());
-        egui::ComboBox::from_id_salt("edge_shape")
-            .selected_text(shape.name())
-            .show_ui(ui, |ui| {
-                for choice in EdgeChoice::ALL {
-                    if ui
-                        .selectable_label(shape == choice, choice.name())
-                        .on_hover_text(choice.help())
-                        .clicked()
-                    {
-                        changed |= set_edge_shape(boxes, choice, current);
-                    }
-                }
-            })
-            .response
-            .on_hover_text("La forma del borde de ataque entre sus dos extremos.");
-        let automatic = edge_is_automatic(boxes);
-        if ui
-            .add_enabled(
-                !automatic,
-                egui::Button::new("Borde automático (criterio S)"),
-            )
-            .on_hover_text(
-                "Coloca el borde para igualar el momento estático S = ∫ r ds del cubo y de la \
-                 tapa, y le devuelve la forma de canal.",
-            )
-            .clicked()
-        {
-            changed |= reset_edge(boxes);
-        }
-        // Las cajas de la Bézier solo se escriben en modo Bézier: en los otros
-        // la forma sale de la posición de los extremos.
-        let bezier = edge_shape_of(boxes) == EdgeChoice::Bezier;
-        ui.add_enabled_ui(bezier, |ui| {
-            for cota in cotas(boxes, &parsed, Group::Edge) {
-                changed |= meridian_box(
-                    ui,
-                    cota.id,
-                    cota.label,
-                    cota.magnitude,
-                    cota.text,
-                    edge_autos
-                        .as_ref()
-                        .map(|autos| autos[cota.auto_index].clone()),
-                    (cota.unread, cota.help),
-                );
-            }
-        });
-    });
-    for wall in Wall::ALL {
-        let shape = auto.map(|model| model.params.wall(wall).clone());
-        let group = match wall {
-            Wall::Hub => Group::Hub,
-            Wall::Shroud => Group::Shroud,
-        };
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(wall.name()).strong());
-            let autos = shape.as_ref().map(wall_auto_texts);
-            for cota in cotas(boxes, &parsed, group) {
-                changed |= meridian_box(
-                    ui,
-                    cota.id,
-                    cota.label,
-                    cota.magnitude,
-                    cota.text,
-                    autos.as_ref().map(|autos| autos[cota.auto_index].clone()),
-                    (cota.unread, cota.help),
-                );
-            }
-        });
-    }
-    let any = !boxes.is_empty();
-    if ui
-        .add_enabled(any, egui::Button::new("Todo del motor"))
-        .clicked()
-    {
-        *boxes = Meridian::default();
-        changed = true;
-    }
-    changed
-}
-
 /// Agarra el punto de control más cercano al empezar a arrastrar y, mientras
 /// dura, escribe en sus cajas lo que da el puntero.
 fn drag_handles(
@@ -1239,7 +1256,15 @@ fn drag_handles(
     let Some(pointer) = plot_ui.pointer_coordinate() else {
         return false;
     };
-    if response.drag_started() || response.clicked() {
+    let column: Option<egui::Rect> = plot_ui.ctx().data(|data| data.get_temp(column_id()));
+    let under_column = blocked_by_column(
+        {
+            let screen = plot_ui.screen_from_plot(pointer);
+            egui::pos2(screen.x, screen.y)
+        },
+        column,
+    );
+    if (response.drag_started() || response.clicked()) && !under_column {
         let screen = plot_ui.screen_from_plot(pointer);
         let handles: Vec<(ControlPoint, [f32; 2])> = model
             .handles()
@@ -1939,16 +1964,16 @@ mod tests {
     /// La cifra del resumen es la superficie que genera el borde, no la
     /// sección de paso con la que se calcula c1m: el rótulo lo dice.
     #[test]
-    fn the_summary_names_the_edge_surface() {
+    fn the_readings_name_the_edge_surface() {
         let outcome = crate::model::compute(
             &crate::model::Inputs::default(),
             &crate::model::Basis::default(),
         )
         .unwrap();
         let model = meridional_model(&outcome.result).unwrap();
-        let text = summary(&model, &MeridianEdits::default());
-        assert!(text.contains("superficie del borde"), "{text}");
-        assert!(!text.contains("área de entrada"), "{text}");
+        let rows = readings(&model, &MeridianEdits::default());
+        assert!(rows.iter().any(|(name, _)| name == "Superficie del borde"));
+        assert!(!rows.iter().any(|(name, _)| name.contains("rea de entrada")));
     }
 
     /// La capa de líneas de corriente está encendida mientras no se apague,
@@ -2303,8 +2328,9 @@ mod tests {
         // Sin dH escrito, el cubo arranca en el del 1D.
         let used = format!("dH = {:.1}", model.params.auto_d1i);
         assert!(text.contains(&used), "{text}");
-        let line = summary(&model, &MeridianEdits::default());
-        assert!(line.contains(&reference), "{line}");
+        let rows = readings(&model, &MeridianEdits::default());
+        let one_d = rows.iter().find(|(name, _)| name == "dH del 1D").unwrap();
+        assert_eq!(one_d.1, format!("{:.2} mm", model.params.auto_d1i));
     }
 
     #[test]
@@ -2602,79 +2628,19 @@ mod tests {
         .unwrap()
     }
 
-    /// Pinta `wall_boxes` una vez, sin interacción, y devuelve si dijo que
-    /// cambió algo. Fija lo que E4 mueve al modal «Editar cotas».
-    fn paint_wall_boxes(boxes: &mut Meridian) -> bool {
-        let ctx = egui::Context::default();
-        let raw = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(1400.0, 800.0),
-            )),
-            ..Default::default()
-        };
-        let mut changed = false;
-        let _ = ctx.run_ui(raw, |ui| {
-            changed = wall_boxes(ui, boxes, None, None);
-        });
-        changed
-    }
-
     #[test]
-    fn the_boxes_cover_four_groups_of_fields() {
-        let mut boxes = Meridian {
-            hub_diameter: "20 mm".to_string(),
-            edge_shroud: "0.1".to_string(),
-            ..Meridian::default()
-        };
-        boxes.edge.p2_along = "0.4".to_string();
-        boxes.hub.p2_z = "30 mm".to_string();
-        boxes.hub.p2_r = "40 mm".to_string();
-        boxes.shroud.end_angle_deg = "15".to_string();
-        let before = boxes.clone();
-        // Pintar sin tocar nada no escribe ni un carácter.
-        assert!(!paint_wall_boxes(&mut boxes));
-        assert_eq!(boxes, before);
-        let edits = hm_engine::meridian_edits_of(&boxes);
-        assert_eq!(edits.hub_diameter, Some(20.0));
-        assert_eq!(edits.edge_shroud, Some(0.1));
-        assert_eq!(edits.edge.p2_along, Some(0.4));
-        assert_eq!(edits.hub.p2, Some([30.0, 40.0]));
-        assert_eq!(edits.shroud.end_angle, Some(15.0));
-    }
-
-    #[test]
-    fn unreadable_text_stays_untouched_and_counts_as_unread() {
-        let mut boxes = Meridian {
-            hub_diameter: "abc".to_string(),
-            ..Meridian::default()
-        };
-        boxes.shroud.start_angle_deg = "2 ft".to_string();
-        assert!(!paint_wall_boxes(&mut boxes));
-        assert_eq!(boxes.hub_diameter, "abc");
-        assert_eq!(boxes.shroud.start_angle_deg, "2 ft");
-        let edits = hm_engine::meridian_edits_of(&boxes);
-        assert!(edits.hub_diameter.is_none());
-        assert!(edits.shroud.start_angle.is_none());
-    }
-
-    #[test]
-    fn summary_and_note_keep_their_text() {
+    fn note_and_edge_reading_keep_their_text() {
         let outcome = crate::model::compute(
             &crate::model::Inputs::default(),
             &crate::model::Basis::default(),
         )
         .unwrap();
         let model = meridional_model(&outcome.result).unwrap();
-        let plain = summary(&model, &MeridianEdits::default());
-        assert!(plain.starts_with("zE "), "{plain}");
-        assert!(plain.contains("dH del 1D"), "{plain}");
         let edits = MeridianEdits {
             hub_diameter: Some(20.0),
             ..MeridianEdits::default()
         };
         assert_eq!(edited_note(&edits), " Editado: dH.");
-        assert!(summary(&model, &edits).ends_with(" Editado: dH."));
         assert!(edge_reading(&model, &MeridianEdits::default()).contains("forma canal"));
     }
 
@@ -2730,22 +2696,19 @@ mod tests {
     }
 
     #[test]
-    fn readings_keep_the_numbers_of_the_summary() {
+    fn readings_give_the_numbers_of_the_model() {
         let model = default_model();
+        let rows = readings(&model, &MeridianEdits::default());
+        let p = &model.params;
+        assert_eq!(rows[0], ("zE".to_string(), format!("{:.1} mm", p.z_e)));
+        assert_eq!(rows[1].1, format!("{:.1} mm", p.d1i));
+        assert_eq!(rows[5].1, format!("{:.1}°", p.edge_angle));
+        assert_eq!(rows[6].1, format!("{:.0} mm²", p.edge_area));
         let edits = MeridianEdits {
             hub_diameter: Some(20.0),
             ..MeridianEdits::default()
         };
-        let text = summary(&model, &edits);
-        let rows = readings(&model, &edits);
-        for (name, value) in rows.iter().take(7) {
-            let number = value.split([' ', '°']).next().unwrap();
-            assert!(
-                text.contains(number),
-                "{name}: {number} no está en «{text}»"
-            );
-        }
-        assert_eq!(rows[8].1, "dH.");
+        assert_eq!(readings(&model, &edits)[8].1, "dH.");
     }
 
     #[test]
@@ -2770,6 +2733,84 @@ mod tests {
                 readings_view(ui, &outcome, &boxes);
             });
         }
+    }
+
+    #[test]
+    fn tools_enable_follows_the_history_and_the_boxes() {
+        let mut history = History::default();
+        let mut boxes = Meridian::default();
+        history.follow(&boxes);
+        let state = tools(&history, &boxes, true);
+        let enabled: Vec<(Tool, bool)> = state.iter().map(|&(t, e, _)| (t, e)).collect();
+        assert_eq!(
+            enabled,
+            [
+                (Tool::Undo, false),
+                (Tool::Redo, false),
+                (Tool::Fit, true),
+                (Tool::Streamlines, true),
+                (Tool::EditCotas, true),
+                (Tool::ResetAll, false),
+            ]
+        );
+        boxes.hub_diameter = "20 mm".to_string();
+        history.record(&boxes, 1.0);
+        let state = tools(&history, &boxes, true);
+        assert!(state[0].1, "deshacer habilitado");
+        assert!(state[5].1, "todo del motor habilitado");
+    }
+
+    #[test]
+    fn streamlines_tool_is_selected_when_the_layer_is_on() {
+        let (history, boxes) = (History::default(), Meridian::default());
+        for on in [true, false] {
+            let state = tools(&history, &boxes, on);
+            let selected: Vec<bool> = state.iter().map(|&(_, _, s)| s).collect();
+            assert_eq!(selected, [false, false, false, on, false, false]);
+        }
+    }
+
+    #[test]
+    fn the_column_holds_six_tools_inside_the_area() {
+        let area = egui::Rect::from_min_size(egui::pos2(300.0, 100.0), egui::vec2(800.0, 500.0));
+        let column = column_rect(area);
+        assert!(area.contains_rect(column));
+        assert!(column.height() >= 6.0 * TOOL_SIZE);
+        assert!(column.min.x > area.min.x && column.min.y > area.min.y);
+    }
+
+    #[test]
+    fn a_press_under_the_column_does_not_grab_a_node() {
+        let column = column_rect(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(800.0, 500.0),
+        ));
+        assert!(blocked_by_column(column.center(), Some(column)));
+        assert!(!blocked_by_column(egui::pos2(700.0, 400.0), Some(column)));
+        assert!(!blocked_by_column(column.center(), None));
+    }
+
+    #[test]
+    fn fit_bounds_leave_room_for_the_column() {
+        let bounds = ([0.0, 0.0], [100.0, 50.0]);
+        let (min, max) = with_left_room(bounds, 1000.0, 100.0);
+        assert!(min[0] < 0.0);
+        assert_eq!((min[1], max), (0.0, [100.0, 50.0]));
+        // La columna ocupa el 10 % del lienzo: el dibujo ocupa el 90 %.
+        assert!(((100.0 - 0.0) / (max[0] - min[0]) - 0.9).abs() < 1e-6);
+    }
+
+    #[test]
+    fn strip_appears_only_with_diagnostics() {
+        assert_eq!(strip_text(0), None);
+        assert_eq!(
+            strip_text(1).as_deref(),
+            Some("1 aviso del meridiano — ver Lecturas")
+        );
+        assert_eq!(
+            strip_text(2).as_deref(),
+            Some("2 avisos del meridiano — ver Lecturas")
+        );
     }
 
     fn fixed_edge_boxes() -> Meridian {

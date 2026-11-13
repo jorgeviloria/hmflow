@@ -307,6 +307,7 @@ impl eframe::App for App {
             self.workspace.select_step(step);
         }
         let mut meridian_edited = false;
+        let mut goto_readings = false;
         egui::CentralPanel::default().show(ui, |ui| {
             let step = self.workspace.step();
             let side = step.side_3d().then_some(&mut self.view3d.panel_open);
@@ -369,15 +370,15 @@ impl eframe::App for App {
                     }
                     Pane::Planform => plan_view(ui, outcome),
                     Pane::Meridian => {
-                        if meridian_view(
+                        let view = meridian_view(
                             ui,
                             outcome,
                             &mut self.session.inputs.meridian,
                             &mut self.meridian_history,
                             &mut self.cotas_modal,
-                        ) {
-                            meridian_edited = true;
-                        }
+                        );
+                        meridian_edited |= view.edited;
+                        goto_readings |= view.goto_readings;
                     }
                     Pane::ChannelGraphs => {
                         meridian::graphs_view(ui, outcome, &self.session.inputs.meridian)
@@ -394,6 +395,9 @@ impl eframe::App for App {
         if meridian_edited {
             self.note_edit();
             self.recompute();
+        }
+        if goto_readings {
+            self.workspace.select_pane(Pane::Readings);
         }
         if self.warnings_open && dialogs::warnings_modal(ui.ctx(), self) {
             self.warnings_open = false;

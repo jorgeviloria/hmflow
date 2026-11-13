@@ -128,17 +128,20 @@ const LIST_WIDTH: f32 = 210.0;
 const LIST_MAX_HEIGHT: f32 = 230.0;
 const MARGIN: f32 = icons::COLUMN_MARGIN;
 
-/// Dónde caen la barra de iconos, el cubo de vistas y la lista de piezas
-/// dentro del visor.
+/// Dónde caen la barra de iconos, el gizmo de vistas, el botón de piezas y
+/// la lista de piezas dentro del visor.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Layout {
     pub column: egui::Rect,
     pub cube: egui::Rect,
+    /// El botón de piezas, en el extremo derecho de la barra.
+    pub slot: egui::Rect,
+    /// El panel desplegado: justo encima de la barra, alineado a su derecha.
     pub list: egui::Rect,
 }
 
-/// El cubo va arriba a la derecha, con la lista de piezas justo debajo (con
-/// su tamaño desplegado); la barra de iconos, abajo y centrada.
+/// El gizmo va solo arriba a la derecha; la barra, abajo y centrada, con el
+/// botón de piezas al final, y el panel de piezas se abre encima de ella.
 pub(crate) fn layout(area: egui::Rect) -> Layout {
     let width = LIST_WIDTH.min((area.width() - 2.0 * MARGIN).max(0.0));
     let cube_size = super::cube::CUBE_SIZE_PX;
@@ -146,13 +149,18 @@ pub(crate) fn layout(area: egui::Rect) -> Layout {
         egui::pos2(area.max.x - MARGIN - cube_size, area.min.y + MARGIN),
         egui::vec2(cube_size, cube_size),
     );
+    let column = super::tools::column_rect(area);
     let list = egui::Rect::from_min_size(
-        egui::pos2(area.max.x - MARGIN - width, cube.max.y + MARGIN),
+        egui::pos2(
+            column.max.x - width,
+            column.min.y - MARGIN - LIST_MAX_HEIGHT,
+        ),
         egui::vec2(width, LIST_MAX_HEIGHT),
     );
     Layout {
-        column: super::tools::column_rect(area),
+        column,
         cube,
+        slot: super::tools::pieces_slot(column),
         list,
     }
 }
@@ -162,10 +170,18 @@ pub(crate) fn list_id() -> egui::Id {
     egui::Id::unique("view3d_piece_list")
 }
 
-/// Pinta la lista y devuelve el rectángulo que ocupa de verdad.
+/// Dónde guarda egui el alto que tuvo el panel la última vez.
+fn height_id() -> egui::Id {
+    egui::Id::unique("view3d_piece_list_height")
+}
+
+/// Pinta el botón de piezas en `slot` y, si está abierto, el panel encima de
+/// la barra. Devuelve el rectángulo que ocupa el panel de verdad (vacío si
+/// está plegado) para que los gestos no empiecen bajo él.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn piece_list(
     ui: &mut egui::Ui,
+    slot: egui::Rect,
     area: egui::Rect,
     open: &mut bool,
     visibility: &mut Visibility,
@@ -178,43 +194,34 @@ pub(crate) fn piece_list(
         .iter()
         .filter(|group| visibility.shown(**group))
         .count();
-    // Plegada es un botón con icono, como los de la columna; desplegada, el
-    // panel entero con el mismo botón de cabecera.
-    let side = icons::TOOL_SIZE + 2.0 * icons::COLUMN_PAD;
-    let area = if *open {
-        area
-    } else {
-        egui::Rect::from_min_size(
-            egui::pos2(area.max.x - side, area.min.y),
-            egui::vec2(side, side),
-        )
-    };
-    let mut drawn = area;
-    ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
+    let tip = format!("Piezas visibles: {shown} de {}", groups.len());
+    if super::tools::tile(ui, slot, icons::PIECES, *open, true)
+        .on_hover_text(tip)
+        .clicked()
+    {
+        *open = !*open;
+    }
+    if !*open {
+        return egui::Rect::NOTHING;
+    }
+    // El panel crece hacia arriba desde la barra: se ancla por abajo con el
+    // alto del fotograma anterior.
+    let id = height_id();
+    let known: Option<f32> = ui.data(|data| data.get_temp(id));
+    let height = known.unwrap_or(LIST_MAX_HEIGHT).min(area.height());
+    let anchored = egui::Rect::from_min_max(egui::pos2(area.min.x, area.max.y - height), area.max);
+    let mut drawn = anchored;
+    ui.scope_builder(egui::UiBuilder::new().max_rect(anchored), |ui| {
         let response = egui::Frame::NONE
             .fill(ui.visuals().window_fill)
             .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
             .corner_radius(6.0)
             .inner_margin(icons::COLUMN_PAD)
             .show(ui, |ui| {
-                ui.set_width(area.width() - 2.0 * icons::COLUMN_PAD);
-                let title = format!("Piezas ({shown}/{})", groups.len());
-                ui.horizontal(|ui| {
-                    let button =
-                        icons::icon_button(ui, icons::PIECES, "Piezas", ToolbarStyle::IconsOnly)
-                            .min_size(egui::vec2(icons::TOOL_SIZE, icons::TOOL_SIZE))
-                            .selected(*open);
-                    let tip = format!("Piezas visibles: {shown} de {}", groups.len());
-                    if ui.add(button).on_hover_text(tip).clicked() {
-                        *open = !*open;
-                    }
-                    if *open {
-                        ui.label(title);
-                    }
-                });
-                if !*open {
-                    return;
-                }
+                ui.set_width(anchored.width() - 2.0 * icons::COLUMN_PAD);
+                ui.label(
+                    egui::RichText::new(format!("Piezas ({shown}/{})", groups.len())).strong(),
+                );
                 ui.separator();
                 for &group in groups {
                     ui.horizontal(|ui| {
@@ -253,6 +260,10 @@ pub(crate) fn piece_list(
             });
         drawn = response.response.rect;
     });
+    if known.is_none_or(|h| (h - drawn.height()).abs() > 0.5) {
+        ui.data_mut(|data| data.insert_temp(id, drawn.height()));
+        ui.ctx().request_repaint();
+    }
     drawn
 }
 
@@ -351,6 +362,8 @@ mod tests {
             assert!(!layout.column.intersects(layout.list), "{width}x{height}");
             assert!(!layout.column.intersects(layout.cube), "{width}x{height}");
             assert!(!layout.cube.intersects(layout.list), "{width}x{height}");
+            assert!(!layout.column.intersects(layout.cube), "{width}x{height}");
+            assert!(layout.column.contains_rect(layout.slot), "{width}x{height}");
             assert!(area.contains_rect(layout.list), "{width}x{height}");
             assert!(area.contains_rect(layout.cube), "{width}x{height}");
         }

@@ -5,7 +5,6 @@
 use eframe::egui;
 
 use crate::icons::{self, COLUMN_MARGIN, COLUMN_PAD, TOOL_GAP, TOOL_SIZE, column_height};
-use crate::settings::ToolbarStyle;
 
 /// Las herramientas de la barra, de izquierda a derecha (el orden del spec).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,11 +98,28 @@ pub(crate) fn tools(state: &ToolState) -> Vec<(Tool, bool, bool)> {
 
 /// Cuántas herramientas hay.
 const COUNT: usize = 6;
+/// Espacio del separador entre las herramientas y el botón de piezas.
+const SEPARATOR: f32 = 8.0;
+
+/// El hueco que la barra deja a la derecha para el botón de piezas.
+pub(crate) fn pieces_slot(column: egui::Rect) -> egui::Rect {
+    egui::Rect::from_min_size(
+        egui::pos2(
+            column.max.x - COLUMN_PAD - TOOL_SIZE,
+            column.min.y + COLUMN_PAD,
+        ),
+        egui::vec2(TOOL_SIZE, TOOL_SIZE),
+    )
+}
 
 /// Dónde cae la barra de iconos dentro del área del visor: flotante, abajo y
 /// centrada, en horizontal.
 pub(crate) fn column_rect(area: egui::Rect) -> egui::Rect {
-    let size = egui::vec2(column_height(COUNT), TOOL_SIZE + 2.0 * COLUMN_PAD);
+    // Seis herramientas, un separador y el hueco del botón de piezas.
+    let size = egui::vec2(
+        column_height(COUNT + 1) + SEPARATOR + TOOL_GAP,
+        TOOL_SIZE + 2.0 * COLUMN_PAD,
+    );
     egui::Rect::from_min_size(
         egui::pos2(
             area.center().x - 0.5 * size.x,
@@ -118,43 +134,88 @@ pub(crate) fn column_id() -> egui::Id {
     egui::Id::unique("view3d_icon_column")
 }
 
-/// Pinta la columna y devuelve la herramienta pulsada, si hay.
+/// Una baldosa de icono de lado [`TOOL_SIZE`] en `rect`, sin pasar por el
+/// layout de egui (medida exacta, para que la barra no se desajuste).
+pub(crate) fn tile(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    icon: &str,
+    selected: bool,
+    enabled: bool,
+) -> egui::Response {
+    let id = ui.scope_id().with(("view3d_tile", icon));
+    let sense = if enabled {
+        egui::Sense::click()
+    } else {
+        egui::Sense::hover()
+    };
+    let response = ui.interact(rect, id, sense);
+    let visuals = ui.visuals();
+    let fill = if selected {
+        visuals.widgets.active.bg_fill
+    } else if enabled && response.hovered() {
+        visuals.widgets.hovered.bg_fill
+    } else {
+        visuals.widgets.inactive.weak_bg_fill
+    };
+    let ink = if enabled {
+        visuals.text_color()
+    } else {
+        visuals.weak_text_color()
+    };
+    let font_size = egui::TextStyle::Body.resolve(ui.style()).size * 1.4;
+    ui.painter().rect_filled(rect, 4.0, fill);
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        icon,
+        egui::FontId::proportional(font_size),
+        ink,
+    );
+    response
+}
+
+/// Pinta la barra y devuelve la herramienta pulsada, si hay.
 pub(crate) fn icon_column(
     ui: &mut egui::Ui,
     column: egui::Rect,
     tools: &[(Tool, bool, bool)],
 ) -> Option<Tool> {
     let mut pressed = None;
-    ui.scope_builder(egui::UiBuilder::new().max_rect(column), |ui| {
-        egui::Frame::NONE
-            .fill(ui.visuals().window_fill)
-            .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
-            .corner_radius(6.0)
-            .inner_margin(COLUMN_PAD)
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.x = TOOL_GAP;
-                ui.horizontal(|ui| {
-                    for &(tool, enabled, selected) in tools {
-                        let button = icons::icon_button(
-                            ui,
-                            tool.icon(),
-                            tool.label(),
-                            ToolbarStyle::IconsOnly,
-                        )
-                        .min_size(egui::vec2(TOOL_SIZE, TOOL_SIZE))
-                        .selected(selected);
-                        let response = ui.add_enabled(enabled, button);
-                        if response
-                            .on_hover_text(tool.help())
-                            .on_disabled_hover_text(tool.help())
-                            .clicked()
-                        {
-                            pressed = Some(tool);
-                        }
-                    }
-                });
-            });
-    });
+    ui.painter().rect(
+        column,
+        6.0,
+        ui.visuals().window_fill,
+        ui.visuals().widgets.noninteractive.bg_stroke,
+        egui::StrokeKind::Inside,
+    );
+    for (index, &(tool, enabled, selected)) in tools.iter().enumerate() {
+        let min = egui::pos2(
+            column.min.x + COLUMN_PAD + index as f32 * (TOOL_SIZE + TOOL_GAP),
+            column.min.y + COLUMN_PAD,
+        );
+        let rect = egui::Rect::from_min_size(min, egui::vec2(TOOL_SIZE, TOOL_SIZE));
+        let response = tile(ui, rect, tool.icon(), selected, enabled);
+        let clicked = response
+            .on_hover_ui(|ui| {
+                ui.strong(tool.label());
+                ui.label(tool.help());
+            })
+            .clicked();
+        if clicked {
+            pressed = Some(tool);
+        }
+    }
+    // Línea fina entre las herramientas y el botón de piezas.
+    let slot = pieces_slot(column);
+    let x = slot.min.x - TOOL_GAP - 0.5 * SEPARATOR;
+    ui.painter().line_segment(
+        [
+            egui::pos2(x, column.min.y + COLUMN_PAD + 4.0),
+            egui::pos2(x, column.max.y - COLUMN_PAD - 4.0),
+        ],
+        ui.visuals().widgets.noninteractive.bg_stroke,
+    );
     pressed
 }
 

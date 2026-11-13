@@ -132,6 +132,25 @@ pub(crate) fn activated(cube: egui::Rect, press: Option<egui::Pos2>, release: eg
     press.is_some_and(|at| cube.contains(at)) && cube.contains(release)
 }
 
+/// La vista a la que lleva el clic de este fotograma sobre el lienzo, si
+/// cae en el gizmo. egui borra el origen del clic al soltar, así que se usa
+/// la posición del propio clic; que sea un clic (no un arrastre) lo decide
+/// `response.clicked()`.
+pub(crate) fn clicked_view(
+    response: &egui::Response,
+    cube: egui::Rect,
+    camera: &Camera,
+) -> Option<StandardView> {
+    if !response.clicked() {
+        return None;
+    }
+    let at = response.interact_pointer_pos()?;
+    if !activated(cube, Some(at), at) {
+        return None;
+    }
+    hit(camera, cube.center(), at).map(view_of)
+}
+
 /// Dónde guarda egui, por fotograma, el rectángulo del gizmo.
 pub(crate) fn cube_id() -> egui::Id {
     egui::Id::unique("view3d_cube")
@@ -332,6 +351,91 @@ mod tests {
         assert!(!activated(cube, None, centre()));
         assert!(!activated(cube, Some(centre()), outside));
         assert!(activated(cube, Some(centre()), centre()));
+    }
+
+    /// Un clic real de egui (mover, pulsar, soltar en fotogramas distintos)
+    /// sobre una bola y sobre la casa, con el mismo orden de widgets que usa
+    /// el visor: lienzo que siente clic y arrastre, y encima un widget de
+    /// solo hover cuando el puntero está sobre el gizmo.
+    fn click_at(
+        camera: &Camera,
+        at: egui::Pos2,
+        drag_to: Option<egui::Pos2>,
+    ) -> Option<StandardView> {
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(900.0, 600.0));
+        let cube = egui::Rect::from_center_size(
+            egui::pos2(780.0, 80.0),
+            egui::vec2(CUBE_SIZE_PX, CUBE_SIZE_PX),
+        );
+        let mut found = None;
+        let end = drag_to.unwrap_or(at);
+        let frames = [
+            (at, None),
+            (at, Some(true)),
+            (end, None),
+            (end, Some(false)),
+            (end, None),
+        ];
+        for (pos, button) in frames {
+            let mut input = egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            };
+            input.events.push(egui::Event::PointerMoved(pos));
+            if let Some(pressed) = button {
+                input.events.push(egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+            let _ = ctx.run_ui(input, |ui| {
+                let (_, response) =
+                    ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
+                let pointer = ui.input(|input| input.pointer.hover_pos());
+                if pointer
+                    .and_then(|p| hit(camera, cube.center(), p))
+                    .is_some()
+                {
+                    ui.interact(cube, egui::Id::unique("hover"), egui::Sense::hover());
+                }
+                if let Some(view) = clicked_view(&response, cube, camera) {
+                    found = Some(view);
+                }
+            });
+        }
+        found
+    }
+
+    #[test]
+    fn a_real_click_on_a_ball_changes_the_view() {
+        let camera = Camera::looking(StandardView::Isometric);
+        let centre = egui::pos2(780.0, 80.0);
+        let top = balls(&camera)
+            .into_iter()
+            .find(|ball| ball.view == StandardView::Top)
+            .expect("hay bola de arriba");
+        let at = centre + egui::vec2(top.pos[0], top.pos[1]);
+        assert_eq!(click_at(&camera, at, None), Some(StandardView::Top));
+        let home = centre + home_offset();
+        assert_eq!(click_at(&camera, home, None), Some(StandardView::Isometric));
+    }
+
+    #[test]
+    fn a_drag_ending_on_a_ball_does_not_change_the_view() {
+        let camera = Camera::looking(StandardView::Isometric);
+        let centre = egui::pos2(780.0, 80.0);
+        let top = balls(&camera)
+            .into_iter()
+            .find(|ball| ball.view == StandardView::Top)
+            .expect("hay bola de arriba");
+        let on_ball = centre + egui::vec2(top.pos[0], top.pos[1]);
+        assert_eq!(
+            click_at(&camera, egui::pos2(300.0, 300.0), Some(on_ball)),
+            None
+        );
     }
 
     #[test]

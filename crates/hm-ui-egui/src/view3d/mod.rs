@@ -400,16 +400,11 @@ impl View3d {
             )
             .on_hover_text(cube::label_of(cube::view_of(hit)));
         }
-        if response.clicked() {
-            let (press, release) =
-                ui.input(|input| (input.pointer.press_origin(), input.pointer.interact_pos()));
-            if let Some(release) = release
-                && cube::activated(placed.cube, press, release)
-                && let Some(hit) = cube::hit(&self.camera, cube_centre, release)
-            {
-                self.camera.set_view(cube::view_of(hit));
-                ui.ctx().request_repaint();
-            }
+        // Un clic (no un arrastre) que empieza y acaba en el gizmo. egui borra
+        // el origen del clic al soltar, así que se usa la posición del clic.
+        if let Some(view) = cube::clicked_view(&response, placed.cube, &self.camera) {
+            self.camera.set_view(view);
+            ui.ctx().request_repaint();
         }
         let state = tools::ToolState {
             has_scene: self.scene.is_some(),
@@ -449,6 +444,7 @@ impl View3d {
         let before = (self.visibility, self.colours, self.white_background);
         let drawn = pieces::piece_list(
             ui,
+            placed.slot,
             placed.list,
             &mut self.pieces_open,
             &mut self.visibility,
@@ -472,9 +468,9 @@ impl View3d {
                 text,
                 egui::FontId::proportional(12.0),
                 colour,
-                (placed.cube.min.x - placed.column.max.x - 16.0).max(1.0),
+                (placed.cube.min.x - rect.min.x - 24.0).max(1.0),
             );
-            let at = egui::pos2(placed.cube.min.x - 8.0 - galley.size().x, placed.cube.min.y);
+            let at = rect.left_top() + egui::vec2(8.0, 8.0);
             ui.painter().galley(at, galley, colour);
         }
     }

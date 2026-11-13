@@ -631,6 +631,19 @@ mod tests {
         }
     }
 
+    /// Lo que pintan las fichas, el estado y la barra inferior sobre la barra.
+    #[test]
+    fn bar_texts_and_status_icons_reach_aa() {
+        for p in BOTH {
+            for text in [p.bar_text, p.bar_text_weak] {
+                assert!(contrast_ratio(text, p.bar) >= 4.5);
+            }
+            for status in [p.bar_ok, p.bar_warn, p.bar_error] {
+                assert!(contrast_ratio(status, p.bar) >= 3.0);
+            }
+        }
+    }
+
     #[test]
     fn primary_button_text_reaches_aa() {
         for p in BOTH {

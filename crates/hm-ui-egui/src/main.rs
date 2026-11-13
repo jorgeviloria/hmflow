@@ -233,6 +233,13 @@ impl App {
         if std::env::var("HMF_VISOR").as_deref() == Ok("pieces") {
             app.view3d.pieces_open = true;
         }
+        // Solo para las capturas: `HMF_VISOR=view:suction|hub|lateral|back|top|bottom`.
+        if let Some(name) = std::env::var("HMF_VISOR")
+            .ok()
+            .and_then(|value| value.strip_prefix("view:").map(str::to_owned))
+        {
+            app.view3d.look(name.as_str());
+        }
         blade_beta::seed_from_env(&mut app.session.inputs);
         // Solo para las capturas: `HMF_CHART=beta|thickness|profile`.
         if let Some(chart) =

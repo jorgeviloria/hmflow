@@ -11,7 +11,7 @@ pub(crate) enum Projection {
     Perspective,
 }
 
-/// Las vistas con nombre de la barra.
+/// Las vistas con nombre: las seis caras del cubo y la isométrica.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StandardView {
     /// Ojo en −z mirando a +z, y arriba: la vista en planta de siempre.
@@ -20,6 +20,12 @@ pub(crate) enum StandardView {
     FromHub,
     /// Mirando a +x, y arriba: el corte meridional con z a la derecha.
     Lateral,
+    /// Mirando a −x, y arriba: el lado opuesto al lateral, con z a la izquierda.
+    LateralBack,
+    /// Ojo en +y mirando a −y, con z a la derecha.
+    Top,
+    /// Ojo en −y mirando a +y, con z a la derecha.
+    Bottom,
     /// Mirando a (−1, −1, 1), con arriba lo más cerca posible de +y.
     Isometric,
 }
@@ -199,6 +205,9 @@ fn orientation_of(view: StandardView) -> Quat {
         StandardView::FromSuction => (Vec3::Z, Vec3::Y),
         StandardView::FromHub => (Vec3::NEG_Z, Vec3::Y),
         StandardView::Lateral => (Vec3::X, Vec3::Y),
+        StandardView::LateralBack => (Vec3::NEG_X, Vec3::Y),
+        StandardView::Top => (Vec3::NEG_Y, Vec3::X),
+        StandardView::Bottom => (Vec3::Y, Vec3::NEG_X),
         StandardView::Isometric => {
             let forward = Vec3::new(-1.0, -1.0, 1.0).normalize();
             (
@@ -242,6 +251,9 @@ mod tests {
             (StandardView::FromSuction, Vec3::Z, Vec3::Y, -Vec3::X),
             (StandardView::FromHub, -Vec3::Z, Vec3::Y, Vec3::X),
             (StandardView::Lateral, Vec3::X, Vec3::Y, Vec3::Z),
+            (StandardView::LateralBack, -Vec3::X, Vec3::Y, -Vec3::Z),
+            (StandardView::Top, -Vec3::Y, Vec3::X, Vec3::Z),
+            (StandardView::Bottom, Vec3::Y, -Vec3::X, Vec3::Z),
         ];
         for (view, forward, up, right) in cases {
             let camera = Camera::looking(view);
@@ -262,10 +274,17 @@ mod tests {
         let mut camera = Camera::looking(StandardView::Isometric);
         camera.pivot = Vec3::new(1.0, 2.0, 3.0);
         camera.half_height = 42.0;
-        camera.set_view(StandardView::Lateral);
-        assert_eq!(camera.pivot, Vec3::new(1.0, 2.0, 3.0));
-        assert_eq!(camera.half_height, 42.0);
-        close(camera.forward(), Vec3::X, "lateral");
+        for (view, forward) in [
+            (StandardView::Lateral, Vec3::X),
+            (StandardView::LateralBack, -Vec3::X),
+            (StandardView::Top, -Vec3::Y),
+            (StandardView::Bottom, Vec3::Y),
+        ] {
+            camera.set_view(view);
+            assert_eq!(camera.pivot, Vec3::new(1.0, 2.0, 3.0));
+            assert_eq!(camera.half_height, 42.0);
+            close(camera.forward(), forward, &format!("{view:?}"));
+        }
     }
 
     #[test]
@@ -343,6 +362,9 @@ mod tests {
             StandardView::FromSuction,
             StandardView::FromHub,
             StandardView::Lateral,
+            StandardView::LateralBack,
+            StandardView::Top,
+            StandardView::Bottom,
             StandardView::Isometric,
         ] {
             let mut camera = Camera::looking(view);

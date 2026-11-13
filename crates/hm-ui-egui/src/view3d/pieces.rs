@@ -128,23 +128,31 @@ const LIST_WIDTH: f32 = 210.0;
 const LIST_MAX_HEIGHT: f32 = 230.0;
 const MARGIN: f32 = icons::COLUMN_MARGIN;
 
-/// Dónde caen la columna de iconos y la lista de piezas dentro del visor.
+/// Dónde caen la columna de iconos, el cubo de vistas y la lista de piezas
+/// dentro del visor.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Layout {
     pub column: egui::Rect,
+    pub cube: egui::Rect,
     pub list: egui::Rect,
 }
 
-/// La lista va arriba a la derecha, con su tamaño desplegado; la columna,
-/// arriba a la izquierda.
+/// El cubo va arriba a la derecha, con la lista de piezas justo debajo (con
+/// su tamaño desplegado); la columna, arriba a la izquierda.
 pub(crate) fn layout(area: egui::Rect) -> Layout {
     let width = LIST_WIDTH.min((area.width() - 2.0 * MARGIN).max(0.0));
+    let cube_size = super::cube::CUBE_SIZE_PX;
+    let cube = egui::Rect::from_min_size(
+        egui::pos2(area.max.x - MARGIN - cube_size, area.min.y + MARGIN),
+        egui::vec2(cube_size, cube_size),
+    );
     let list = egui::Rect::from_min_size(
-        egui::pos2(area.max.x - MARGIN - width, area.min.y + MARGIN),
+        egui::pos2(area.max.x - MARGIN - width, cube.max.y + MARGIN),
         egui::vec2(width, LIST_MAX_HEIGHT),
     );
     Layout {
         column: super::tools::column_rect(area),
+        cube,
         list,
     }
 }
@@ -329,7 +337,10 @@ mod tests {
             let area = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(width, height));
             let layout = layout(area);
             assert!(!layout.column.intersects(layout.list), "{width}x{height}");
+            assert!(!layout.column.intersects(layout.cube), "{width}x{height}");
+            assert!(!layout.cube.intersects(layout.list), "{width}x{height}");
             assert!(area.contains_rect(layout.list), "{width}x{height}");
+            assert!(area.contains_rect(layout.cube), "{width}x{height}");
         }
     }
 }

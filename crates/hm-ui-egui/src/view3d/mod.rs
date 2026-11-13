@@ -2,6 +2,7 @@
 //! geometría: todo vértice sale de `hm_design::scene`.
 
 pub(crate) mod camera;
+pub(crate) mod cube;
 pub(crate) mod input;
 pub(crate) mod pieces;
 pub(crate) mod renderer;
@@ -122,16 +123,6 @@ pub(crate) const PANEL_DEFAULT_WIDTH: f32 = 420.0;
 
 /// Ancho de las curvas de borde, en puntos de egui.
 pub(crate) const CURVE_WIDTH_PX: f32 = 1.5;
-/// Lado del triedro, en puntos de egui.
-const TRIAD_SIZE_PX: f32 = 48.0;
-
-/// Ejes x, y, z proyectados a la pantalla (y hacia abajo), para el triedro.
-/// Un eje que apunta al ojo queda en (0, 0).
-pub(crate) fn triad_axes(camera: &Camera) -> [[f32; 2]; 3] {
-    let (right, up) = (camera.right(), camera.up());
-    [glam::Vec3::X, glam::Vec3::Y, glam::Vec3::Z].map(|axis| [axis.dot(right), -axis.dot(up)])
-}
-
 /// La caja de las piezas que se ven, en f32 para la cámara.
 fn visible_bounds(scene: &Scene, visibility: &Visibility) -> Option<([f32; 3], [f32; 3])> {
     let solid = has_solid(scene);
@@ -184,12 +175,6 @@ fn notice_strip(ui: &mut egui::Ui, lines: &[String]) -> Option<String> {
             }
         });
     Some(title)
-}
-
-/// Lo que se pide desde la barra y se aplica cuando ya se sabe el cuadro.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum BarAction {
-    View(StandardView),
 }
 
 /// El visor: estado de cámara, escena vigente y el dibujo.
@@ -302,6 +287,21 @@ impl View3d {
             .map(|error| format!("escena anterior: {error}"))
     }
 
+    /// Solo para las capturas: pone una de las vistas del cubo por su nombre
+    /// corto; un nombre desconocido no hace nada.
+    pub(crate) fn look(&mut self, name: &str) {
+        let view = match name {
+            "suction" => StandardView::FromSuction,
+            "hub" => StandardView::FromHub,
+            "lateral" => StandardView::Lateral,
+            "back" => StandardView::LateralBack,
+            "top" => StandardView::Top,
+            "bottom" => StandardView::Bottom,
+            _ => return,
+        };
+        self.camera.set_view(view);
+    }
+
     /// Dibuja la última escena de [`View3d::sync`].
     pub(crate) fn show(&mut self, ui: &mut egui::Ui) {
         let Some(renderer) = self.renderer.as_mut() else {
@@ -314,7 +314,6 @@ impl View3d {
         };
         let mut upload = std::mem::take(&mut self.upload);
 
-        let action = bar(ui);
         notice_strip(
             ui,
             &notice_lines(self.scene.as_ref(), self.scene_error.as_deref()),
@@ -357,15 +356,14 @@ impl View3d {
             self.camera.fit(bounds, viewport);
             self.fitted = true;
         }
-        match action {
-            Some(BarAction::View(view)) => self.camera.set_view(view),
-            None => {}
-        }
         // La columna de iconos se pinta al final (encima del dibujo); su
         // rectángulo se anota ya para que los gestos no empiecen bajo ella.
         let placed = pieces::layout(rect);
         let column = placed.column;
-        ui.data_mut(|data| data.insert_temp(tools::column_id(), column));
+        ui.data_mut(|data| {
+            data.insert_temp(tools::column_id(), column);
+            data.insert_temp(cube::cube_id(), placed.cube);
+        });
         apply_gesture(ui, &response, rect, &mut self.camera, bounds);
 
         let pixels_per_point = ui.ctx().pixels_per_point();
@@ -389,7 +387,30 @@ impl View3d {
                 egui::Color32::WHITE,
             );
         }
-        paint_triad(ui.painter(), rect, &self.camera, palette);
+        let cube_centre = placed.cube.center();
+        let hovered = ui
+            .input(|input| input.pointer.hover_pos())
+            .and_then(|pointer| cube::hit(&self.camera, cube_centre, pointer));
+        cube::paint_cube(ui.painter(), cube_centre, &self.camera, palette, hovered);
+        if let Some(hit) = hovered {
+            ui.interact(
+                placed.cube,
+                egui::Id::unique("view3d_cube_hover"),
+                egui::Sense::hover(),
+            )
+            .on_hover_text(cube::label_of(cube::view_of(hit)));
+        }
+        if response.clicked() {
+            let (press, release) =
+                ui.input(|input| (input.pointer.press_origin(), input.pointer.interact_pos()));
+            if let Some(release) = release
+                && cube::activated(placed.cube, press, release)
+                && let Some(hit) = cube::hit(&self.camera, cube_centre, release)
+            {
+                self.camera.set_view(cube::view_of(hit));
+                ui.ctx().request_repaint();
+            }
+        }
         let state = tools::ToolState {
             has_scene: self.scene.is_some(),
             perspective: self.camera.projection == Projection::Perspective,
@@ -451,56 +472,11 @@ impl View3d {
                 text,
                 egui::FontId::proportional(12.0),
                 colour,
-                (rect.width() - 16.0).max(1.0),
+                (placed.cube.min.x - placed.column.max.x - 16.0).max(1.0),
             );
-            let at = rect.right_top() + egui::vec2(-8.0 - galley.size().x, 8.0);
+            let at = egui::pos2(placed.cube.min.x - 8.0 - galley.size().x, placed.cube.min.y);
             ui.painter().galley(at, galley, colour);
         }
-    }
-}
-
-/// La barra encima de la vista. Las vistas y «Encuadrar» se devuelven para
-/// aplicarlas cuando ya se sabe el cuadro.
-fn bar(ui: &mut egui::Ui) -> Option<BarAction> {
-    let mut action = None;
-    ui.horizontal_wrapped(|ui| {
-        for (label, view) in [
-            ("Desde la aspiración", StandardView::FromSuction),
-            ("Desde el cubo", StandardView::FromHub),
-            ("Lateral", StandardView::Lateral),
-            ("Isométrica", StandardView::Isometric),
-        ] {
-            if ui.button(label).clicked() {
-                action = Some(BarAction::View(view));
-            }
-        }
-    });
-    action
-}
-
-/// El triedro abajo a la izquierda: x rojo, y verde, z azul, con su letra.
-fn paint_triad(
-    painter: &egui::Painter,
-    rect: egui::Rect,
-    camera: &Camera,
-    palette: &theme::Palette,
-) {
-    let half = 0.5 * TRIAD_SIZE_PX;
-    let centre = rect.left_bottom() + egui::vec2(8.0 + half, -8.0 - half);
-    let length = half - 8.0;
-    let colours = [palette.axis_x, palette.axis_y, palette.axis_z];
-    let letters = ["x", "y", "z"];
-    for ((axis, colour), letter) in triad_axes(camera).into_iter().zip(colours).zip(letters) {
-        let direction = egui::vec2(axis[0], axis[1]);
-        let tip = centre + direction * length;
-        painter.line_segment([centre, tip], egui::Stroke::new(2.0, colour));
-        painter.text(
-            centre + direction * (length + 6.0),
-            egui::Align2::CENTER_CENTER,
-            letter,
-            egui::FontId::proportional(11.0),
-            colour,
-        );
     }
 }
 
@@ -565,8 +541,11 @@ fn apply_gesture(
     let column: Option<egui::Rect> = ui.data(|data| data.get_temp(tools::column_id()));
     let origin = ui.input(|input| input.pointer.press_origin().or(input.pointer.hover_pos()));
     let list: Option<egui::Rect> = ui.data(|data| data.get_temp(pieces::list_id()));
+    let cube: Option<egui::Rect> = ui.data(|data| data.get_temp(cube::cube_id()));
     let under_column = origin.is_some_and(|at| {
-        crate::icons::blocked_by_column(at, column) || crate::icons::blocked_by_column(at, list)
+        [column, list, cube]
+            .into_iter()
+            .any(|rect| crate::icons::blocked_by_column(at, rect))
     });
     let hovered = response.contains_pointer() && !under_column;
     let mut state = PointerState {
@@ -684,17 +663,6 @@ mod tests {
         };
         assert!(!no_blades.shows(PieceId::BladeMean { index: 4 }, false));
         assert!(no_blades.shows(PieceId::Hub, false));
-    }
-
-    #[test]
-    fn the_triad_follows_the_camera() {
-        let camera = Camera::looking(StandardView::FromSuction);
-        let expected = [[-1.0, 0.0], [0.0, -1.0], [0.0, 0.0]];
-        for (axis, want) in triad_axes(&camera).iter().zip(expected) {
-            for (got, want) in axis.iter().zip(want) {
-                assert!((got - want).abs() < 1e-6, "{axis:?} ≠ {want:?}");
-            }
-        }
     }
 
     /// Una pieza con un solo triángulo entre dos esquinas.

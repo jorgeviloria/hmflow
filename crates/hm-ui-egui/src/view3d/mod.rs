@@ -626,12 +626,8 @@ impl View3d {
         // Corte encendido; «Encuadrar» no lo usa (el corte no mueve la cámara).
         let panel_rect = if self.cut_on && !hiding {
             let z_range = bounds.map(|(low, high)| (low[2], high[2]));
-            let (rect, changed) = clip::clip_panel(
-                ui,
-                egui::pos2(column.min.x, column.min.y - 8.0),
-                &mut self.clip,
-                z_range,
-            );
+            let anchor = clip::panel_anchor(column, drawn, rect.min.y);
+            let (rect, changed) = clip::clip_panel(ui, anchor, &mut self.clip, z_range);
             if changed {
                 ui.ctx().request_repaint();
             }

@@ -354,6 +354,36 @@ mod tests {
         }
     }
 
+    /// En el panel lateral (420 pt de ancho, unos 600 de alto) la barra, el
+    /// gizmo, el botón y el panel de piezas, y el panel del corte caben sin
+    /// salirse ni pisarse; no hace falta una variante compacta.
+    #[test]
+    fn the_layout_fits_in_the_side_panel() {
+        let area = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(420.0, 600.0));
+        let placed = layout(area);
+        for (name, rect) in [
+            ("barra", placed.column),
+            ("gizmo", placed.cube),
+            ("botón de piezas", placed.slot),
+            ("lista de piezas", placed.list),
+        ] {
+            assert!(area.contains_rect(rect), "{name} sale del panel: {rect:?}");
+        }
+        assert!(!placed.cube.intersects(placed.column));
+        assert!(!placed.cube.intersects(placed.list));
+        assert!(!placed.list.intersects(placed.column));
+        // El panel del corte, solo con la barra y con la lista de piezas abierta.
+        for pieces_panel in [egui::Rect::NOTHING, placed.list] {
+            let anchor = super::super::clip::panel_anchor(placed.column, pieces_panel, area.min.y);
+            let panel = egui::Rect::from_min_size(
+                anchor - egui::vec2(0.0, 220.0),
+                egui::vec2(super::super::clip::PANEL_WIDTH, 220.0),
+            );
+            assert!(area.contains_rect(panel), "{panel:?}");
+            assert!(!panel.intersects(placed.column), "{panel:?}");
+        }
+    }
+
     #[test]
     fn the_list_does_not_overlap_the_tool_column_at_900x600() {
         for (width, height) in [(900.0, 600.0), (420.0, 470.0)] {

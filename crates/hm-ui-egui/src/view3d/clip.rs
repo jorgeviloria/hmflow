@@ -63,13 +63,28 @@ impl Clip {
     }
 }
 
+/// Dónde queda la esquina inferior izquierda del panel del corte: encima de la
+/// barra o, si el panel de piezas está abierto, encima de él (los dos caen del
+/// mismo lado y no deben pisarse).
+pub(crate) fn panel_anchor(bar: egui::Rect, pieces_panel: egui::Rect, area_top: f32) -> egui::Pos2 {
+    const GAP: f32 = 8.0;
+    let bottom = if pieces_panel.is_positive() {
+        pieces_panel.min.y - GAP
+    } else {
+        bar.min.y - GAP
+    };
+    // Sin sitio por arriba, el panel se queda donde cabe.
+    egui::pos2(bar.min.x, bottom.max(area_top + PANEL_HEIGHT))
+}
+
 /// Dónde guarda egui, por fotograma, el rectángulo del panel del corte.
 pub(crate) fn panel_id() -> egui::Id {
     egui::Id::unique("view3d_clip_panel")
 }
 
-/// Ancho del panel del corte.
+/// Ancho y alto del panel del corte.
 pub(crate) const PANEL_WIDTH: f32 = 230.0;
+const PANEL_HEIGHT: f32 = 220.0;
 
 /// El panel del corte, con su esquina inferior izquierda en `bottom_left`:
 /// modo (dos botones), grados o cota z y «Invertir lado». `z_range` es el
@@ -89,8 +104,8 @@ pub(crate) fn clip_panel(
         clip.z_mm = clip.z_mm.clamp(low, high);
     }
     let area = egui::Rect::from_min_size(
-        bottom_left - egui::vec2(0.0, 220.0),
-        egui::vec2(PANEL_WIDTH, 220.0),
+        bottom_left - egui::vec2(0.0, PANEL_HEIGHT),
+        egui::vec2(PANEL_WIDTH, PANEL_HEIGHT),
     );
     let mut drawn = area;
     ui.scope_builder(
@@ -215,6 +230,19 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn the_clip_panel_stacks_above_the_pieces_panel() {
+        let bar = egui::Rect::from_min_size(egui::pos2(74.0, 548.0), egui::vec2(272.0, 44.0));
+        let alone = panel_anchor(bar, egui::Rect::NOTHING, 0.0);
+        assert_eq!(alone, egui::pos2(74.0, 540.0), "encima de la barra");
+        let list = egui::Rect::from_min_size(egui::pos2(136.0, 300.0), egui::vec2(210.0, 240.0));
+        let stacked = panel_anchor(bar, list, 0.0);
+        assert_eq!(stacked, egui::pos2(74.0, 292.0), "encima de la lista");
+        // Sin sitio por arriba no sale del área.
+        let cramped = panel_anchor(bar, list, 200.0);
+        assert!(cramped.y - PANEL_HEIGHT >= 200.0);
     }
 
     #[test]

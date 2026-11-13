@@ -22,8 +22,6 @@ const fn unit(symbol: &'static str, label: &'static str) -> UnitChoice {
 }
 
 /// Qué mide un campo. De ahí salen las unidades que ofrece.
-// Solo las usa el punto de diseño; el resto las construyen las Tareas 4 y 5.
-#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Magnitude {
     Flow,
@@ -911,5 +909,54 @@ mod interaction {
             drop(f);
             assert_eq!(t, expected, "{magnitude:?}");
         }
+    }
+
+    #[test]
+    fn meridian_boxes_behave_when_used() {
+        // dH vacío (auto): se elige cm y se teclea «1,5» → «1.5 cm».
+        let mut h = H::new();
+        let mut t = String::new();
+        let v = view(Magnitude::Length, Empty::Auto, Some("57.39 mm"));
+        let mut f = |ui: &mut egui::Ui| {
+            unit_field(ui, "dh", &v, &mut t);
+        };
+        h.frame(vec![], &mut f);
+        h.frame(vec![], &mut f);
+        let at = center(&h, "ComboBox", "");
+        h.click(at, &mut f);
+        let at = center(&h, "Button", "cm");
+        h.click(at, &mut f);
+        // En auto la caja enseña el calculado en la unidad elegida.
+        let shown = h
+            .nodes
+            .iter()
+            .find(|n| n.0 == "TextInput")
+            .map(|n| n.1.clone());
+        assert_eq!(shown.as_deref(), Some("|5.739"));
+        // Desmarcar fija ese valor en cm.
+        let at = center(&h, "CheckBox", "");
+        h.click(at, &mut f);
+        drop(f);
+        assert_eq!(t, "5.739 cm");
+        let mut f = |ui: &mut egui::Ui| {
+            unit_field(ui, "dh", &v, &mut t);
+        };
+        typed(&mut h, "1,5", &mut f);
+        drop(f);
+        assert_eq!(t, "1.5 cm");
+
+        // Ángulo de inicio (sin unidad escrita): desmarcar fija «12.0».
+        let mut h = H::new();
+        let mut t = String::new();
+        let v = view(Magnitude::AngleBare, Empty::Auto, Some("12.0"));
+        let mut f = |ui: &mut egui::Ui| {
+            unit_field(ui, "start", &v, &mut t);
+        };
+        h.frame(vec![], &mut f);
+        h.frame(vec![], &mut f);
+        let at = center(&h, "CheckBox", "");
+        h.click(at, &mut f);
+        drop(f);
+        assert_eq!(t, "12.0");
     }
 }

@@ -18,6 +18,7 @@ use hm_project::{Meridian, MeridianWall};
 use crate::meridian_segments::{Dimension, NodeDimensions};
 use crate::model::Outcome;
 use crate::theme::{self, Palette};
+use crate::unit_field::{Empty, FieldView, Magnitude, Spec, unit_field};
 
 /// Color de cada curva del corte, los de CFturbo: tapa delantera en verde,
 /// cubo en azul y los bordes en negro y gris oscuro. Una curva sin color
@@ -992,14 +993,13 @@ fn wall_boxes(
     let parsed = hm_engine::meridian_edits_of(boxes);
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new("Entrada").strong());
-        let fields: [(&str, &mut String, bool, String, &str); 3] = [
+        let fields = [
             (
                 "dH",
                 &mut boxes.hub_diameter,
                 parsed.hub_diameter.is_none(),
-                auto.map_or_else(String::new, |model| {
-                    format!("{} (auto)", length_text(model.params.auto_d1i))
-                }),
+                Magnitude::Length,
+                auto.map(hub_diameter_auto),
                 "Diámetro del cubo en el plano de entrada, con unidad: de 0 (el cubo arranca en el \
                  eje) a menos que d1. Vacío: el que da el área del 1D con el borde radial.",
             ),
@@ -1007,7 +1007,8 @@ fn wall_boxes(
                 "Borde en tapa",
                 &mut boxes.edge_shroud,
                 parsed.edge_shroud.is_none(),
-                "0 (auto)".to_string(),
+                Magnitude::Fraction,
+                Some("0".to_string()),
                 "Dónde se apoya el borde de ataque sobre la tapa delantera: fracción de su longitud \
                  desde el plano de entrada, de 0 a 0,9. Vacío: 0, el ojo. La curva sigue aguas \
                  arriba del borde.",
@@ -1016,41 +1017,30 @@ fn wall_boxes(
                 "Borde en cubo",
                 &mut boxes.edge_hub,
                 parsed.edge_hub.is_none(),
-                auto.map_or_else(|| "auto".to_string(), |model| edge_hints(model).hub_fraction),
+                Magnitude::Fraction,
+                auto.map(|model| edge_hints(model).hub_fraction),
                 "Dónde se apoya el borde de ataque sobre el cubo: fracción de su longitud desde el \
                  plano de entrada, de 0 a 0,9. Vacío: la que iguala el momento estático S = ∫ r ds \
                  del cubo y de la tapa (criterio S).",
             ),
         ];
-        for (label, text, unread, hint, help) in fields {
+        for (label, text, unread, magnitude, auto_text, help) in fields {
             let bad = unread && !text.trim().is_empty();
-            ui.label(RichText::new(label).small());
-            let mut field = egui::TextEdit::singleline(text)
-                .id_salt(("entry", label))
-                .hint_text(hint)
-                .desired_width(100.0);
-            if bad {
-                field = field.text_color(ui.visuals().error_fg_color);
-            }
-            changed |= ui.add(field).on_hover_text(help).changed();
+            changed |= meridian_box(
+                ui,
+                ("entry", label),
+                label,
+                magnitude,
+                text,
+                auto_text,
+                bad,
+                help,
+            );
         }
     });
     // El borde de ataque como Bézier de 5 puntos, en el marco de su cuerda.
     let edge_edit = parsed.edge;
-    let edge_hints = auto
-        .map(|model| {
-            let auto = &model.params.edge.auto;
-            let hints = edge_hints(model);
-            [
-                format!("{:.3} (auto)", auto.p2_along),
-                format!("{} (auto)", length_text(auto.p2_offset)),
-                hints.angles[0].clone(),
-                format!("{} (auto)", length_text(auto.start_length)),
-                hints.angles[1].clone(),
-                format!("{} (auto)", length_text(auto.end_length)),
-            ]
-        })
-        .unwrap_or_default();
+    let edge_autos = auto.map(edge_auto_texts);
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new("Borde de ataque").strong());
         let shape = edge_shape_of(boxes);
@@ -1085,37 +1075,32 @@ fn wall_boxes(
         // la forma sale de la posición de los extremos.
         let bezier = edge_shape_of(boxes) == EdgeChoice::Bezier;
         let texts = &mut boxes.edge;
-        let fields: [(&str, &mut String, bool); 6] = [
-            ("P2 a lo largo", &mut texts.p2_along, edge_edit.p2_along.is_none()),
-            ("P2 desvío", &mut texts.p2_offset, edge_edit.p2_offset.is_none()),
-            ("Inicio °", &mut texts.start_angle_deg, edge_edit.start_angle.is_none()),
-            ("Inicio L", &mut texts.start_length, edge_edit.start_length.is_none()),
-            ("Final °", &mut texts.end_angle_deg, edge_edit.end_angle.is_none()),
-            ("Final L", &mut texts.end_length, edge_edit.end_length.is_none()),
+        let fields: [(&str, &mut String, bool, Magnitude); 6] = [
+            ("P2 a lo largo", &mut texts.p2_along, edge_edit.p2_along.is_none(), Magnitude::Fraction),
+            ("P2 desvío", &mut texts.p2_offset, edge_edit.p2_offset.is_none(), Magnitude::Length),
+            ("Inicio °", &mut texts.start_angle_deg, edge_edit.start_angle.is_none(), Magnitude::AngleBare),
+            ("Inicio L", &mut texts.start_length, edge_edit.start_length.is_none(), Magnitude::Length),
+            ("Final °", &mut texts.end_angle_deg, edge_edit.end_angle.is_none(), Magnitude::AngleBare),
+            ("Final L", &mut texts.end_length, edge_edit.end_length.is_none(), Magnitude::Length),
         ];
         ui.add_enabled_ui(bezier, |ui| {
-        for (index, (label, text, unread)) in fields.into_iter().enumerate() {
-            let bad = unread && !text.trim().is_empty();
-            ui.label(RichText::new(label).small());
-            let hint = edge_hints.get(index).map_or("", String::as_str);
-            let mut field = egui::TextEdit::singleline(text)
-                .id_salt(("edge", label))
-                .hint_text(hint)
-                .desired_width(100.0);
-            if bad {
-                field = field.text_color(ui.visuals().error_fg_color);
-            }
-            changed |= ui
-                .add(field)
-                .on_hover_text(
+            for (index, (label, text, unread, magnitude)) in fields.into_iter().enumerate() {
+                let bad = unread && !text.trim().is_empty();
+                changed |= meridian_box(
+                    ui,
+                    ("edge", label),
+                    label,
+                    magnitude,
+                    text,
+                    edge_autos.as_ref().map(|autos| autos[index].clone()),
+                    bad,
                     "El borde de ataque es una Bézier de 5 puntos de la tapa al cubo, medida respecto \
                      a su cuerda. P2 a lo largo: fracción de 0 a 1 de la cuerda. P2 desvío: con \
                      unidad y signo, positivo hacia aguas arriba. Ángulo: grados de -90 a 90 con la \
                      cuerda, positivo hacia aguas arriba. Longitud del brazo: con unidad, mayor que \
                      0. Vacía: el borde automático, que sigue el canal.",
-                )
-                .changed();
-        }
+                );
+            }
         });
     });
     for wall in Wall::ALL {
@@ -1124,51 +1109,59 @@ fn wall_boxes(
         let texts = wall_mut(boxes, wall);
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(wall.name()).strong());
-            let hints = shape
-                .as_ref()
-                .map(|shape| {
-                    [
-                        format!("{} (auto)", length_text(shape.points[2][0])),
-                        format!("{} (auto)", length_text(shape.points[2][1])),
-                        format!("{} (auto)", angle_text(AUTO_START_ANGLE)),
-                        format!("{} (auto)", length_text(shape.auto_start_length)),
-                        format!("{} (auto)", angle_text(AUTO_END_ANGLE)),
-                        format!("{} (auto)", length_text(shape.auto_end_length)),
-                    ]
-                })
-                .unwrap_or_default();
-            let fields: [(&str, &mut String, bool); 6] = [
-                ("P2 z", &mut texts.p2_z, edit.p2.is_none()),
-                ("P2 r", &mut texts.p2_r, edit.p2.is_none()),
+            let autos = shape.as_ref().map(wall_auto_texts);
+            let fields: [(&str, &mut String, bool, Magnitude); 6] = [
+                (
+                    "P2 z",
+                    &mut texts.p2_z,
+                    edit.p2.is_none(),
+                    Magnitude::Length,
+                ),
+                (
+                    "P2 r",
+                    &mut texts.p2_r,
+                    edit.p2.is_none(),
+                    Magnitude::Length,
+                ),
                 (
                     "Inicio °",
                     &mut texts.start_angle_deg,
                     edit.start_angle.is_none(),
+                    Magnitude::AngleBare,
                 ),
                 (
                     "Inicio L",
                     &mut texts.start_length,
                     edit.start_length.is_none(),
+                    Magnitude::Length,
                 ),
-                ("Final °", &mut texts.end_angle_deg, edit.end_angle.is_none()),
-                ("Final L", &mut texts.end_length, edit.end_length.is_none()),
+                (
+                    "Final °",
+                    &mut texts.end_angle_deg,
+                    edit.end_angle.is_none(),
+                    Magnitude::AngleBare,
+                ),
+                (
+                    "Final L",
+                    &mut texts.end_length,
+                    edit.end_length.is_none(),
+                    Magnitude::Length,
+                ),
             ];
-            for (index, (label, text, unread)) in fields.into_iter().enumerate() {
+            for (index, (label, text, unread, magnitude)) in fields.into_iter().enumerate() {
                 let bad = unread && !text.trim().is_empty();
-                ui.label(RichText::new(label).small());
-                let mut field = egui::TextEdit::singleline(text)
-                    .id_salt((wall.file_name(), label))
-                    .hint_text(hints[index].as_str())
-                    .desired_width(100.0);
-                if bad {
-                    field = field.text_color(ui.visuals().error_fg_color);
-                }
-                changed |= ui
-                    .add(field)
-                    .on_hover_text("P2: longitud con unidad, como 24 mm, dentro del rectángulo de los extremos. \
-                         Ángulo: grados de -90 a 90 desde +z hacia +r (0 axial, 90 radial). \
-                         Longitud del brazo: con unidad, mayor que 0. Vacía: el motor.")
-                    .changed();
+                changed |= meridian_box(
+                    ui,
+                    (wall.file_name(), label),
+                    label,
+                    magnitude,
+                    text,
+                    autos.as_ref().map(|autos| autos[index].clone()),
+                    bad,
+                    "P2: longitud con unidad, como 24 mm, dentro del rectángulo de los extremos. \
+                     Ángulo: grados de -90 a 90 desde +z hacia +r (0 axial, 90 radial). \
+                     Longitud del brazo: con unidad, mayor que 0. Vacía: el motor.",
+                );
             }
         });
     }
@@ -1503,23 +1496,87 @@ fn reset_edge(boxes: &mut Meridian) -> bool {
     true
 }
 
-/// Lo que las cajas del borde muestran como pista cuando están vacías.
+/// El valor automático de las cajas del borde que no son longitudes, sin unidad
+/// ni la palabra «auto»: la casilla ya lo dice.
 struct EdgeHints {
-    /// La fracción automática del cubo, con «(auto)».
+    /// La fracción automática del cubo.
     hub_fraction: String,
-    /// Los ángulos automáticos de inicio y final, con «(auto)».
+    /// Los ángulos automáticos de inicio y final.
     angles: [String; 2],
 }
 
 fn edge_hints(model: &MeridionalModel) -> EdgeHints {
     let p = &model.params;
     EdgeHints {
-        hub_fraction: format!("{:.3} (auto)", p.edge_hub),
+        hub_fraction: format!("{:.3}", p.edge_hub),
         angles: [
-            format!("{} (auto)", angle_text(p.edge.auto.start_angle)),
-            format!("{} (auto)", angle_text(p.edge.auto.end_angle)),
+            angle_text(p.edge.auto.start_angle),
+            angle_text(p.edge.auto.end_angle),
         ],
     }
+}
+
+/// dH automático, con su unidad.
+fn hub_diameter_auto(model: &MeridionalModel) -> String {
+    length_text(model.params.auto_d1i)
+}
+
+/// Lo que el motor pondría en las seis cajas de la Bézier del borde, en el orden
+/// de la pantalla (P2 a lo largo, P2 desvío, ángulo inicio, L inicio, ángulo
+/// final, L final).
+fn edge_auto_texts(model: &MeridionalModel) -> [String; 6] {
+    let auto = &model.params.edge.auto;
+    let hints = edge_hints(model);
+    let [start_angle, end_angle] = hints.angles;
+    [
+        format!("{:.3}", auto.p2_along),
+        length_text(auto.p2_offset),
+        start_angle,
+        length_text(auto.start_length),
+        end_angle,
+        length_text(auto.end_length),
+    ]
+}
+
+/// Lo mismo para las seis cajas de una tapa (P2 z, P2 r, ángulo inicio, L inicio,
+/// ángulo final, L final).
+fn wall_auto_texts(shape: &hm_design::meridian::WallShape) -> [String; 6] {
+    [
+        length_text(shape.points[2][0]),
+        length_text(shape.points[2][1]),
+        angle_text(AUTO_START_ANGLE),
+        length_text(shape.auto_start_length),
+        angle_text(AUTO_END_ANGLE),
+        length_text(shape.auto_end_length),
+    ]
+}
+
+/// Una caja de las cotas del meridiano con el campo con unidad. `bad`: el motor
+/// no lee lo escrito.
+#[allow(clippy::too_many_arguments)]
+fn meridian_box(
+    ui: &mut egui::Ui,
+    id: (&str, &str),
+    label: &str,
+    magnitude: Magnitude,
+    text: &mut String,
+    auto_text: Option<String>,
+    bad: bool,
+    help: &str,
+) -> bool {
+    let view = FieldView {
+        label,
+        spec: Spec {
+            magnitude,
+            empty: Empty::Auto,
+        },
+        hint: "auto",
+        help: Some(help),
+        error: bad.then_some("no se lee"),
+        auto_text,
+        enabled: true,
+    };
+    unit_field(ui, id, &view, text)
 }
 
 /// La lectura del criterio S: los dos momentos estáticos y si el cubo es
@@ -2570,17 +2627,36 @@ mod tests {
     fn the_edge_hints_show_the_automatic_values() {
         let auto = meridional_model(&edge_design()).unwrap();
         let hints = edge_hints(&auto);
-        assert_eq!(
-            hints.hub_fraction,
-            format!("{:.3} (auto)", auto.params.edge_hub)
-        );
+        assert_eq!(hints.hub_fraction, format!("{:.3}", auto.params.edge_hub));
         assert_eq!(
             hints.angles,
             [
-                format!("{} (auto)", angle_text(auto.params.edge.auto.start_angle)),
-                format!("{} (auto)", angle_text(auto.params.edge.auto.end_angle)),
+                angle_text(auto.params.edge.auto.start_angle),
+                angle_text(auto.params.edge.auto.end_angle),
             ]
         );
+    }
+
+    #[test]
+    fn no_hint_carries_the_word_auto_inside_a_number_box() {
+        let auto = meridional_model(&edge_design()).unwrap();
+        let hints = edge_hints(&auto);
+        let mut all = vec![
+            hints.hub_fraction.clone(),
+            hints.angles[0].clone(),
+            hints.angles[1].clone(),
+            hub_diameter_auto(&auto),
+        ];
+        all.extend(edge_auto_texts(&auto));
+        for wall in Wall::ALL {
+            all.extend(wall_auto_texts(auto.params.wall(wall)));
+        }
+        for text in &all {
+            assert!(!text.contains("auto"), "{text:?}");
+            assert!(!text.is_empty());
+        }
+        // Las longitudes llevan su unidad para que el campo la separe.
+        assert!(hub_diameter_auto(&auto).ends_with(" mm"));
     }
 
     #[test]

@@ -1,7 +1,8 @@
 //! Pestaña Meridiano: el corte meridional, dibujado desde `MeridionalModel`,
-//! con cada tapa como Bézier de 5 puntos que se edita con cajas o arrastrando
-//! P1, P2 y P3: P2 dentro del rectángulo de los extremos y los brazos de
-//! inicio y final con su ángulo y su longitud.
+//! con cada tapa como Bézier de 5 puntos que se edita arrastrando P1, P2 y P3
+//! (P2 dentro del rectángulo de los extremos y los brazos de inicio y final con
+//! su ángulo y su longitud) o escribiendo las cotas en el modal «Editar cotas».
+//! El dibujo ocupa toda la pestaña, con una columna de iconos encima.
 
 use eframe::egui;
 use egui::{Color32, RichText};

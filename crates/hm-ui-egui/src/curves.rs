@@ -23,6 +23,15 @@ const NO_AXIS: AxisTitle = AxisTitle {
     symbol: "",
     unit: "",
 };
+/// Los ejes Y de η y de P: el rendimiento en % y la potencia en kW.
+pub(crate) const ETA_AXIS: AxisTitle = AxisTitle {
+    symbol: "η",
+    unit: "%",
+};
+pub(crate) const POWER_AXIS: AxisTitle = AxisTitle {
+    symbol: "P",
+    unit: "kW",
+};
 /// Ancho mínimo del eje Y de las gráficas apiladas: el mismo en las cuatro, o
 /// el eje Q enlazado no cae en el mismo sitio y el cursor compartido miente.
 const Y_AXIS_WIDTH: f32 = 64.0;
@@ -30,7 +39,7 @@ const Y_AXIS_WIDTH: f32 = 64.0;
 /// Las curvas de prestaciones, ya en las unidades de la gráfica (las
 /// preferidas de Configuración para Q, H y NPSH; η en % y P en kW), una lista
 /// de series por gráfica.
-pub(super) struct Performance {
+pub(crate) struct Performance {
     pub head: Vec<Series>,
     pub npsh: Vec<Series>,
     pub eta: Vec<Series>,
@@ -50,7 +59,7 @@ fn flat(name: &str, q: Option<(f64, f64)>, value: f64, color: Color32) -> Series
     series
 }
 
-pub(super) fn performance_series(
+pub(crate) fn performance_series(
     outcome: &Outcome,
     palette: &Palette,
     prefs: &UnitPrefs,
@@ -262,18 +271,7 @@ pub(super) fn curves(ui: &mut egui::Ui, outcome: &Outcome) {
     let gap = ui.spacing().item_spacing.y;
     let title_row = ui.text_style_height(&egui::TextStyle::Body) + gap;
     let row_height = ((total - gap - title_row - 4.0) / 2.0).max(60.0);
-    let y_titles = [
-        perf.h_title,
-        perf.npsh_title,
-        AxisTitle {
-            symbol: "η",
-            unit: "%",
-        },
-        AxisTitle {
-            symbol: "P",
-            unit: "kW",
-        },
-    ];
+    let y_titles = [perf.h_title, perf.npsh_title, ETA_AXIS, POWER_AXIS];
     let stack: [(&str, &[Series]); 4] = [
         ("head", &perf.head),
         ("npsh", &perf.npsh),

@@ -1,12 +1,13 @@
 //! El modelo de la ficha técnica del paso 8 (E9): secciones, bloques y su
 //! armado a partir del diseño. Lógica pura, sin pintar: de aquí salen la
 //! vista previa y el HTML.
-// Las tareas 2 a 7 de E9 lo van usando; hasta entonces hay piezas sin usar.
+// Las tareas 3 a 7 de E9 lo van usando; hasta entonces hay piezas sin usar.
 #![allow(dead_code)]
 
 use hm_formula::Registry;
 
 use crate::chart::{AxisTitle, Series};
+use crate::curves::{ETA_AXIS, POWER_AXIS, performance_series};
 use crate::formulas;
 use crate::model::Outcome;
 use crate::settings::UnitPrefs;
@@ -135,9 +136,9 @@ pub(crate) fn build(
     project: &str,
     method: &str,
     date: &str,
-    _registry: &Registry,
-    _palette: &Palette,
-    _prefs: &UnitPrefs,
+    registry: &Registry,
+    palette: &Palette,
+    prefs: &UnitPrefs,
 ) -> Option<Doc> {
     let outcome = outcome?;
     if selection.is_empty() {
@@ -160,9 +161,26 @@ pub(crate) fn build(
             }
         }));
     }
+    if selection.contains(Section::Curves) {
+        blocks.push(Block::Heading(Section::Curves.label().to_string()));
+        blocks.extend(
+            performance_charts(outcome, palette, prefs)
+                .into_iter()
+                .map(Block::Chart),
+        );
+    }
     if selection.contains(Section::Warnings) {
         blocks.push(Block::Heading(Section::Warnings.label().to_string()));
         blocks.push(Block::Notes(note_rows(outcome)));
+    }
+    if selection.contains(Section::Appendix) {
+        blocks.push(Block::Heading("Apéndice · fórmulas y fuentes".to_string()));
+        blocks.extend(
+            appendix_sheets(outcome, registry)
+                .into_iter()
+                .map(Block::Formula),
+        );
+        blocks.push(Block::Bibliography);
     }
     Some(Doc {
         title: "Ficha técnica".to_string(),
@@ -174,6 +192,44 @@ pub(crate) fn build(
             .then(|| "Diseño con errores".to_string()),
         blocks,
     })
+}
+
+/// Las cuatro curvas de Prestaciones, en las unidades preferidas del usuario.
+/// Solo H trae su punto de diseño: no se inventan los de las demás.
+fn performance_charts(outcome: &Outcome, palette: &Palette, prefs: &UnitPrefs) -> Vec<ChartSpec> {
+    let perf = performance_series(outcome, palette, prefs);
+    let chart = |title: &str, y: AxisTitle, series: &[Series], design_point| ChartSpec {
+        title: title.to_string(),
+        x: perf.q_title,
+        y,
+        series: series.to_vec(),
+        design_point,
+    };
+    vec![
+        chart("H", perf.h_title, &perf.head, Some(perf.design)),
+        chart("NPSH", perf.npsh_title, &perf.npsh, None),
+        chart("η", ETA_AXIS, &perf.eta, None),
+        chart("P", POWER_AXIS, &perf.power, None),
+    ]
+}
+
+/// La ficha de cada fórmula que cuelga de una fila del resumen, una vez y en
+/// el orden del resumen.
+fn appendix_sheets(outcome: &Outcome, registry: &Registry) -> Vec<formulas::Sheet> {
+    let mut seen: Vec<&str> = Vec::new();
+    let mut sheets = Vec::new();
+    for (_, rows) in summary::rows(outcome) {
+        for id in rows.iter().filter_map(|row| row.formula) {
+            if seen.contains(&id) {
+                continue;
+            }
+            seen.push(id);
+            if let Some(spec) = registry.get(id) {
+                sheets.push(formulas::sheet(spec, Some(outcome)));
+            }
+        }
+    }
+    sheets
 }
 
 /// Una línea por paso con el mismo texto que el carril (el Reporte no se
@@ -420,5 +476,128 @@ mod tests {
                 .iter()
                 .any(|block| matches!(block, Block::Facts { .. }))
         );
+    }
+
+    #[test]
+    fn curves_section_has_the_four_performance_charts_in_order() {
+        let outcome = outcome();
+        let doc = doc_of(Some(&outcome), &only(Section::Curves)).unwrap();
+        let charts = charts_of(&doc);
+        let titles: Vec<&str> = charts.iter().map(|c| c.title.as_str()).collect();
+        assert_eq!(titles, ["H", "NPSH", "η", "P"]);
+        let perf = crate::curves::performance_series(&outcome, &LIGHT, &UnitPrefs::default());
+        assert_eq!(charts[0].x, perf.q_title);
+        assert_eq!(charts[0].y, perf.h_title);
+        assert_eq!(charts[1].y, perf.npsh_title);
+        assert_eq!(charts[2].y, crate::curves::ETA_AXIS);
+        assert_eq!(charts[3].y, crate::curves::POWER_AXIS);
+        assert!(charts.iter().all(|chart| chart.x == perf.q_title));
+    }
+
+    #[test]
+    fn the_head_chart_marks_the_design_point() {
+        let outcome = outcome();
+        let perf = crate::curves::performance_series(&outcome, &LIGHT, &UnitPrefs::default());
+        let doc = doc_of(Some(&outcome), &only(Section::Curves)).unwrap();
+        let charts = charts_of(&doc);
+        assert_eq!(charts[0].design_point, Some(perf.design));
+        // Solo H trae su punto de diseño; no se inventan los demás.
+        assert!(charts[1..].iter().all(|chart| chart.design_point.is_none()));
+    }
+
+    #[test]
+    fn the_npsh_chart_keeps_npsha_and_npshr() {
+        let inputs = Inputs {
+            npsha: "15 m".to_string(),
+            ..Inputs::default()
+        };
+        let outcome = compute(&inputs, &Basis::default()).unwrap();
+        let doc = doc_of(Some(&outcome), &only(Section::Curves)).unwrap();
+        let names: Vec<&str> = charts_of(&doc)[1]
+            .series
+            .iter()
+            .map(|s| s.name.as_str())
+            .collect();
+        assert_eq!(names, ["NPSHr", "NPSHa"]);
+    }
+
+    #[test]
+    fn an_empty_curve_gives_charts_without_points_not_a_panic() {
+        let mut outcome = outcome();
+        outcome.curve.clear();
+        let doc = doc_of(Some(&outcome), &only(Section::Curves)).unwrap();
+        let charts = charts_of(&doc);
+        assert_eq!(charts.len(), 4);
+        assert!(
+            charts
+                .iter()
+                .all(|chart| chart.series.iter().all(|s| s.points.is_empty()))
+        );
+        assert!(charts[0].design_point.is_some());
+    }
+
+    #[test]
+    fn appendix_has_each_summary_formula_once() {
+        let outcome = outcome();
+        let doc = doc_of(Some(&outcome), &only(Section::Appendix)).unwrap();
+        let ids: Vec<&str> = doc
+            .blocks
+            .iter()
+            .filter_map(|block| match block {
+                Block::Formula(sheet) => Some(sheet.id.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(!ids.is_empty());
+        let mut sorted = ids.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted.len(), ids.len(), "ids repetidos: {ids:?}");
+        // Cada ficha cuelga de una fila del resumen: trae su valor.
+        assert!(doc.blocks.iter().all(|block| match block {
+            Block::Formula(sheet) => sheet.value.is_some(),
+            _ => true,
+        }));
+    }
+
+    #[test]
+    fn appendix_ends_with_the_bibliography() {
+        let doc = doc_of(Some(&outcome()), &only(Section::Appendix)).unwrap();
+        assert!(matches!(doc.blocks.last(), Some(Block::Bibliography)));
+        assert!(matches!(
+            doc.blocks.first(),
+            Some(Block::Heading(text)) if text == "Apéndice · fórmulas y fuentes"
+        ));
+    }
+
+    #[test]
+    fn charts_follow_the_preferred_units() {
+        let outcome = outcome();
+        let prefs = UnitPrefs {
+            flow: "gpm",
+            ..UnitPrefs::default()
+        };
+        let doc = build(
+            Some(&outcome),
+            &only(Section::Curves),
+            "p",
+            "m",
+            "d",
+            &Registry::all(),
+            &LIGHT,
+            &prefs,
+        )
+        .unwrap();
+        assert_eq!(charts_of(&doc)[0].x.unit, "gpm");
+    }
+
+    fn charts_of(doc: &Doc) -> Vec<&ChartSpec> {
+        doc.blocks
+            .iter()
+            .filter_map(|block| match block {
+                Block::Chart(chart) => Some(chart),
+                _ => None,
+            })
+            .collect()
     }
 }

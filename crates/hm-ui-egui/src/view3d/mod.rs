@@ -10,6 +10,7 @@ pub(crate) mod pick;
 pub(crate) mod pieces;
 pub(crate) mod renderer;
 pub(crate) mod tools;
+pub(crate) mod window;
 
 use eframe::egui;
 use eframe::egui_wgpu;
@@ -211,6 +212,8 @@ pub(crate) struct View3d {
     colours: pieces::PieceColors,
     /// La lista de piezas está desplegada.
     pub(crate) pieces_open: bool,
+    /// Dónde se ve el visor: pestaña o ventana aparte.
+    placement: window::Placement,
     /// Guardar imagen: en qué punto está y el último error al guardar.
     shot: export::Shot,
     shot_error: Option<String>,
@@ -256,6 +259,7 @@ impl View3d {
             white_background: false,
             colours: pieces::PieceColors::default(),
             pieces_open: false,
+            placement: window::Placement::default(),
             shot: export::Shot::default(),
             shot_error: None,
             demo_image: None,
@@ -538,7 +542,9 @@ impl View3d {
             perspective: self.camera.projection == Projection::Perspective,
             cut_on: self.cut_on,
             measuring: self.measuring,
-            window_available: false,
+            windowed: self.placement == window::Placement::Window,
+            // Dentro de `show` ya hay motor gráfico: si no, no se llega aquí.
+            window_available: true,
         };
         let pressed = if hiding {
             None
@@ -556,6 +562,14 @@ impl View3d {
                 } else {
                     Projection::Perspective
                 };
+                ui.ctx().request_repaint();
+            }
+            Some(tools::Tool::Window) => {
+                if self.placement == window::Placement::Window {
+                    self.bring_back();
+                } else {
+                    self.pop_out();
+                }
                 ui.ctx().request_repaint();
             }
             Some(tools::Tool::Image) => {
@@ -718,6 +732,15 @@ impl View3d {
     }
 }
 
+/// Dónde está la píldora de pestañas, solo si se pinta en esta ventana: en la
+/// ventana aparte no hay píldora y su rectángulo no debe bloquear nada.
+fn pill_rect(ui: &egui::Ui) -> Option<egui::Rect> {
+    if ui.ctx().viewport_id() != egui::ViewportId::ROOT {
+        return None;
+    }
+    ui.data(|data| data.get_temp(crate::step_rail::pill_id()))
+}
+
 /// ¿`at` cae bajo la barra de iconos, el gizmo, la píldora de pestañas o la
 /// lista de piezas? Ahí un clic no es del lienzo.
 fn over_overlay(ui: &egui::Ui, at: egui::Pos2) -> bool {
@@ -725,7 +748,7 @@ fn over_overlay(ui: &egui::Ui, at: egui::Pos2) -> bool {
         ui.data(|data| data.get_temp(tools::column_id())),
         ui.data(|data| data.get_temp(pieces::list_id())),
         ui.data(|data| data.get_temp(cube::cube_id())),
-        ui.data(|data| data.get_temp(crate::step_rail::pill_id())),
+        pill_rect(ui),
         ui.data(|data| data.get_temp(clip::panel_id())),
     ];
     rects
@@ -840,7 +863,7 @@ fn apply_gesture(
     let origin = ui.input(|input| input.pointer.press_origin().or(input.pointer.hover_pos()));
     let list: Option<egui::Rect> = ui.data(|data| data.get_temp(pieces::list_id()));
     let cube: Option<egui::Rect> = ui.data(|data| data.get_temp(cube::cube_id()));
-    let pill: Option<egui::Rect> = ui.data(|data| data.get_temp(crate::step_rail::pill_id()));
+    let pill = pill_rect(ui);
     let panel: Option<egui::Rect> = ui.data(|data| data.get_temp(clip::panel_id()));
     let under_column = origin.is_some_and(|at| {
         [column, list, cube, pill, panel]

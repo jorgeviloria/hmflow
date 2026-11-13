@@ -233,6 +233,10 @@ impl App {
         if std::env::var("HMF_VISOR").as_deref() == Ok("pieces") {
             app.view3d.pieces_open = true;
         }
+        // Solo para las capturas: `HMF_VISOR=window` abre el visor en su ventana.
+        if std::env::var("HMF_VISOR").as_deref() == Ok("window") && app.view3d.window_available() {
+            app.view3d.pop_out();
+        }
         // Solo para las capturas: `HMF_VISOR=image:<ruta>` guarda la imagen del
         // visor en esa ruta, sin diálogo, y no cierra la aplicación.
         if let Some(path) = std::env::var("HMF_VISOR")
@@ -355,6 +359,14 @@ impl eframe::App for App {
         if let Some(step) = step_rail::rail(ui, self) {
             self.workspace.select_step(step);
         }
+        // El visor en su ventana aparte se sincroniza siempre: se ve aunque la
+        // pestaña activa sea otra.
+        if self.view3d.placement() == view3d::window::Placement::Window
+            && let Some(outcome) = &self.outcome
+        {
+            let dragging = ui.input(|input| input.pointer.primary_down());
+            self.view3d.sync(outcome, dragging);
+        }
         let mut meridian_edited = false;
         let mut goto_readings = false;
         egui::CentralPanel::default().show(ui, |ui| {
@@ -399,8 +411,9 @@ impl eframe::App for App {
                 return;
             };
             let side_panel = step.side_3d() && self.view3d.panel_open && pane != Pane::Model3d;
-            // El visor solo se sincroniza cuando se ve.
-            if side_panel || pane == Pane::Model3d {
+            let windowed = self.view3d.placement() == view3d::window::Placement::Window;
+            // El visor solo se sincroniza cuando se ve (en su ventana ya se hizo).
+            if (side_panel || pane == Pane::Model3d) && !windowed {
                 let dragging = ui.input(|input| input.pointer.primary_down());
                 self.view3d.sync(outcome, dragging);
             }
@@ -409,7 +422,13 @@ impl eframe::App for App {
                 let panel = egui::Panel::right("view3d_panel")
                     .resizable(true)
                     .default_size(view3d::PANEL_DEFAULT_WIDTH)
-                    .show(ui, |ui| self.view3d.show(ui));
+                    .show(ui, |ui| {
+                        if windowed {
+                            view3d::window::placeholder(ui, &mut self.view3d, false);
+                        } else {
+                            self.view3d.show(ui);
+                        }
+                    });
                 free.max.x = free.max.x.min(panel.response.rect.min.x);
             }
             ui.data_mut(|data| data.insert_temp(edge_id, free.max.x));
@@ -456,10 +475,19 @@ impl eframe::App for App {
                     Pane::Readings => {
                         meridian::readings_view(ui, outcome, &self.session.inputs.meridian)
                     }
+                    Pane::Model3d if windowed => {
+                        view3d::window::placeholder(ui, &mut self.view3d, true);
+                    }
                     Pane::Model3d => self.view3d.show(ui),
                 }
             });
         });
+        // La ventana aparte del visor: se pinta fuera del panel y, si el usuario
+        // la cierra con su X, el visor vuelve a su pestaña.
+        if self.view3d.placement() == view3d::window::Placement::Window {
+            let ctx = ui.ctx().clone();
+            view3d::window::show_window(&ctx, &mut self.view3d);
+        }
         // Fuera del panel, que tiene prestado el resultado: sin recalcular,
         // la barra diría «entradas inválidas» tras cada edición del meridiano.
         if meridian_edited {

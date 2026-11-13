@@ -17,9 +17,6 @@ pub(crate) enum Tool {
     Window,
 }
 
-/// Ayuda de las herramientas que aún no funcionan (salen deshabilitadas).
-const LATER: &str = "Llega en una tarea posterior de E5";
-
 impl Tool {
     pub(crate) fn icon(self) -> &'static str {
         match self {
@@ -50,7 +47,7 @@ impl Tool {
             Tool::Measure => "Medir la distancia entre dos puntos de la superficie (Esc borra)",
             Tool::Cut => "Cortar con un plano meridional o axial",
             Tool::Image => "Guardar la vista como imagen PNG",
-            Tool::Window => LATER,
+            Tool::Window => "Sacar el visor a una ventana aparte (o traerlo de vuelta)",
         }
     }
 
@@ -58,7 +55,7 @@ impl Tool {
     fn implemented(self) -> bool {
         matches!(
             self,
-            Tool::Fit | Tool::Perspective | Tool::Measure | Tool::Cut | Tool::Image
+            Tool::Fit | Tool::Perspective | Tool::Measure | Tool::Cut | Tool::Image | Tool::Window
         )
     }
 }
@@ -70,6 +67,8 @@ pub(crate) struct ToolState {
     pub perspective: bool,
     pub cut_on: bool,
     pub measuring: bool,
+    /// El visor está en su ventana aparte.
+    pub windowed: bool,
     pub window_available: bool,
 }
 
@@ -88,13 +87,14 @@ pub(crate) fn tools(state: &ToolState) -> Vec<(Tool, bool, bool)> {
         let enabled = tool.implemented()
             && match tool {
                 Tool::Perspective => true,
-                Tool::Window => state.window_available,
+                Tool::Window => state.window_available && state.has_scene,
                 _ => state.has_scene,
             };
         let selected = match tool {
             Tool::Cut => state.cut_on,
             Tool::Measure => state.measuring,
             Tool::Perspective => state.perspective,
+            Tool::Window => state.windowed,
             _ => false,
         };
         (tool, enabled, selected)
@@ -235,6 +235,7 @@ mod tests {
             perspective: true,
             cut_on: false,
             measuring: false,
+            windowed: false,
             window_available: false,
         }
     }

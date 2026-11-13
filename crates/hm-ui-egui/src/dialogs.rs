@@ -17,6 +17,15 @@ pub(crate) fn warnings_badge(warnings: usize, errors: usize) -> (String, bool) {
     (text, errors > 0)
 }
 
+/// Margen que el modal deja a cada lado de la ventana.
+const SIDE_MARGIN: f32 = 40.0;
+
+/// El ancho del modal: el pedido, o el de la ventana menos el margen si no
+/// cabe. La ventana mínima es 900×600, así que nunca baja de ~820.
+pub(crate) fn modal_width(requested: f32, window: f32) -> f32 {
+    requested.min((window - 2.0 * SIDE_MARGIN).max(0.0))
+}
+
 /// Un modal con título, cierre con Esc o con el botón, y el cuerpo con
 /// desplazamiento propio. Devuelve «cerrar».
 pub(crate) fn modal(
@@ -28,7 +37,7 @@ pub(crate) fn modal(
 ) -> bool {
     let mut close = false;
     let response = egui::Modal::new(egui::Id::unique(id)).show(ctx, |ui| {
-        ui.set_width(width.min(ctx.content_rect().width() - 80.0));
+        ui.set_width(modal_width(width, ctx.content_rect().width()));
         ui.set_max_height(ctx.content_rect().height() * 0.7);
         ui.horizontal(|ui| {
             ui.heading(title);
@@ -48,6 +57,14 @@ pub(crate) fn modal(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_modal_never_outgrows_the_window() {
+        assert_eq!(modal_width(900.0, 1400.0), 900.0);
+        assert_eq!(modal_width(900.0, 900.0), 820.0);
+        assert_eq!(modal_width(760.0, 900.0), 760.0);
+        assert_eq!(modal_width(900.0, 50.0), 0.0);
+    }
 
     #[test]
     fn the_badge_counts_warnings_and_errors() {

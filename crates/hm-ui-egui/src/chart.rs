@@ -294,6 +294,17 @@ pub(crate) fn label_layout(
     Some(place_labels(anchors, plot_height_px, min_gap_px))
 }
 
+/// El color del texto de un rótulo: el de su curva si se lee sobre el papel
+/// (3:1, como cualquier trazo del tema); si no (los grises de apoyo, a 1,8:1),
+/// el del texto atenuado.
+pub(crate) fn label_color(color: Color32, palette: &Palette) -> Color32 {
+    if crate::theme::contrast_ratio(color, palette.paper) >= 3.0 {
+        color
+    } else {
+        palette.text_weak
+    }
+}
+
 /// Como `label_layout`, pero dejando sitio al texto: un rótulo de debajo de su
 /// ancla ocupa `min_gap_px` hacia abajo y uno de encima, hacia arriba, así que
 /// ninguna ancla puede estar a menos de un renglón de los bordes.
@@ -367,6 +378,7 @@ pub(crate) fn draw_series(plot_ui: &mut PlotUi<'_>, series: &[Series]) {
         }
         plot_ui.line(line);
     }
+    let palette = crate::theme::palette(plot_ui.ctx());
     let transform = *plot_ui.transform();
     let frame = *transform.frame();
     let at = |p: [f64; 2]| transform.position_from_point(&PlotPoint::new(p[0], p[1]));
@@ -412,7 +424,9 @@ pub(crate) fn draw_series(plot_ui: &mut PlotUi<'_>, series: &[Series]) {
             Text::new(
                 "",
                 transform.value_from_position(pos),
-                RichText::new(format!("{} ", s.name)).small().color(s.color),
+                RichText::new(format!("{} ", s.name))
+                    .small()
+                    .color(label_color(s.color, palette)),
             )
             .anchor(align),
         );
@@ -725,6 +739,32 @@ mod tests {
         assert!(grid_marks((f64::NAN, 1.0), 5).is_empty());
         // Una sola marca: su paso es el ancho del rango, no cero.
         assert!(grid_marks((5.0, 5.0), 5).iter().all(|m| m.1 > 0.0));
+    }
+
+    #[test]
+    fn label_text_is_always_readable_on_the_paper() {
+        use crate::theme::{DARK, LIGHT, contrast_ratio};
+        for p in [&LIGHT, &DARK] {
+            for color in [
+                p.head,
+                p.power,
+                p.npsh_r,
+                p.efficiency,
+                p.hub,
+                p.shroud,
+                p.blade,
+                p.reference,
+                p.construction,
+            ] {
+                let used = label_color(color, p);
+                assert!(contrast_ratio(used, p.paper) >= 3.0, "{used:?}");
+            }
+            // Los colores con contraste de sobra no se cambian.
+            assert_eq!(label_color(p.head, p), p.head);
+            // Un color que no se lee sobre el papel pasa al texto atenuado, que llega a AA.
+            assert_eq!(label_color(p.paper, p), p.text_weak);
+            assert!(contrast_ratio(p.text_weak, p.paper) >= 4.5);
+        }
     }
 
     #[test]

@@ -340,7 +340,6 @@ pub(crate) fn theme_from_env(value: Option<&str>) -> Option<egui::ThemePreferenc
     }
 }
 
-#[cfg(test)]
 fn luminance(c: Color32) -> f32 {
     let channel = |v: u8| {
         let v = f32::from(v) / 255.0;
@@ -354,7 +353,6 @@ fn luminance(c: Color32) -> f32 {
 }
 
 /// Razón de contraste WCAG 2.1 entre dos colores opacos.
-#[cfg(test)]
 pub(crate) fn contrast_ratio(a: Color32, b: Color32) -> f32 {
     let (la, lb) = (luminance(a), luminance(b));
     let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
@@ -423,6 +421,14 @@ mod tests {
                 let r = contrast_ratio(c, p.paper);
                 assert!(r >= 3.0, "{name}: {r}");
             }
+        }
+    }
+
+    #[test]
+    fn chart_grid_is_faint_but_visible() {
+        for p in BOTH {
+            let r = contrast_ratio(p.chart_grid, p.paper);
+            assert!((1.1..=1.8).contains(&r), "rejilla de las gráficas: {r}");
         }
     }
 

@@ -189,10 +189,10 @@ pub(super) fn curves(ui: &mut egui::Ui, outcome: &Outcome) {
                 .style(egui_plot::LineStyle::dashed_dense()),
         );
         if named {
-            let label = |text: &str, at: f64, color: Color32, anchor: egui::Align2| {
+            let label = |text: &str, at: [f64; 2], color: Color32, anchor: egui::Align2| {
                 Text::new(
                     "",
-                    PlotPoint::new(at, top),
+                    PlotPoint::new(at[0], at[1]),
                     egui::RichText::new(format!(" {text} "))
                         .small()
                         .color(color),
@@ -201,15 +201,16 @@ pub(super) fn curves(ui: &mut egui::Ui, outcome: &Outcome) {
             };
             plot_ui.text(label(
                 "recirculación",
-                onset,
+                [onset, top],
                 palette.recirculation,
                 egui::Align2::RIGHT_TOP,
             ));
+            // Al pie de la región: arriba choca con el rótulo del punto de diseño.
             plot_ui.text(label(
                 "0,7–1,2·Qd",
-                por_high * q_design,
+                [por_high * q_design, 0.0],
                 palette.ok,
-                egui::Align2::RIGHT_TOP,
+                egui::Align2::RIGHT_BOTTOM,
             ));
         }
     };

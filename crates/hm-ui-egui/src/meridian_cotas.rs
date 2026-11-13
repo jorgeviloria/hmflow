@@ -16,8 +16,6 @@ pub(crate) enum Group {
     Shroud,
 }
 
-// El modal «Editar cotas» (Tarea 3 de E4) usa `ALL`, `name` y `key`; esta línea se borra allí.
-#[allow(dead_code)]
 impl Group {
     pub(crate) const ALL: [Group; 4] = [Group::Entry, Group::Edge, Group::Hub, Group::Shroud];
 

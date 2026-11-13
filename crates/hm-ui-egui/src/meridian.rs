@@ -16,6 +16,7 @@ use hm_design::{DesignError, DesignResult};
 use hm_project::{Meridian, MeridianWall};
 
 use crate::meridian_cotas::{Group, cotas};
+use crate::meridian_cotas_modal::{Draft, Outcome as CotasOutcome, cotas_modal};
 use crate::meridian_segments::{Dimension, NodeDimensions};
 use crate::model::Outcome;
 use crate::theme::{self, Palette};
@@ -292,6 +293,7 @@ pub(super) fn meridian_view(
     outcome: &Outcome,
     boxes: &mut Meridian,
     history: &mut History,
+    cotas: &mut Option<Draft>,
 ) -> bool {
     use egui::{Key, KeyboardShortcut, Modifiers};
     history.follow(boxes);
@@ -316,6 +318,13 @@ pub(super) fn meridian_view(
         if (redo.clicked() || redo_keys) && history.redo(boxes) {
             changed = true;
         }
+        if ui
+            .button("Editar cotas…")
+            .on_hover_text("Las cotas del meridiano por tramo, en una ventana.")
+            .clicked()
+        {
+            *cotas = Some(Draft::open(boxes, Group::Entry));
+        }
         let mut layer = streamlines_layer_on(ui.ctx());
         if ui
             .checkbox(&mut layer, "Líneas de corriente")
@@ -332,7 +341,33 @@ pub(super) fn meridian_view(
         history.record(boxes, ui.input(|input| input.time));
         changed = true;
     }
+    if let Some(draft) = cotas.as_mut() {
+        let auto = meridional_model(&outcome.result).ok();
+        let current = model_or_uncut(&outcome.result, &hm_engine::meridian_edits_of(draft.work()))
+            .ok()
+            .map(|(model, _)| model);
+        match cotas_modal(ui.ctx(), draft, auto.as_ref(), current.as_ref()) {
+            CotasOutcome::Open => {}
+            CotasOutcome::Cancel => *cotas = None,
+            CotasOutcome::Apply => {
+                if let Some(draft) = cotas.take() {
+                    changed |= apply_draft(boxes, history, draft, ui.input(|input| input.time));
+                }
+            }
+        }
+    }
     changed
+}
+
+/// Escribe el borrador en el diseño como **un** paso de deshacer. Devuelve si
+/// cambió algo.
+fn apply_draft(boxes: &mut Meridian, history: &mut History, draft: Draft, time: f64) -> bool {
+    let Some(applied) = draft.applied() else {
+        return false;
+    };
+    *boxes = applied;
+    history.record(boxes, time);
+    true
 }
 
 /// Dónde vive, en la memoria temporal de egui, si la capa «Líneas de
@@ -994,11 +1029,7 @@ fn wall_boxes(
     let parsed = hm_engine::meridian_edits_of(boxes);
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new("Entrada").strong());
-        let autos = [
-            auto.map(hub_diameter_auto),
-            Some("0".to_string()),
-            auto.map(|model| edge_hints(model).hub_fraction),
-        ];
+        let autos = entry_autos(auto);
         for cota in cotas(boxes, &parsed, Group::Entry) {
             changed |= meridian_box(
                 ui,
@@ -1305,7 +1336,7 @@ fn wall_mut(boxes: &mut Meridian, wall: Wall) -> &mut MeridianWall {
 
 /// Si el borde de ataque no tiene nada escrito: fracciones, P2, ángulos ni
 /// longitudes. Entonces sale el automático (criterio S, perpendicular).
-fn edge_is_automatic(boxes: &Meridian) -> bool {
+pub(super) fn edge_is_automatic(boxes: &Meridian) -> bool {
     boxes.edge_shroud.trim().is_empty()
         && boxes.edge_hub.trim().is_empty()
         && boxes.edge_shape.trim().is_empty()
@@ -1314,7 +1345,7 @@ fn edge_is_automatic(boxes: &Meridian) -> bool {
 
 /// La forma del borde de ataque que se elige en la interfaz.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum EdgeChoice {
+pub(super) enum EdgeChoice {
     /// Sigue el canal (automático).
     Channel,
     /// La recta entre sus dos extremos.
@@ -1324,9 +1355,9 @@ enum EdgeChoice {
 }
 
 impl EdgeChoice {
-    const ALL: [Self; 3] = [Self::Channel, Self::Line, Self::Bezier];
+    pub(super) const ALL: [Self; 3] = [Self::Channel, Self::Line, Self::Bezier];
 
-    fn name(self) -> &'static str {
+    pub(super) fn name(self) -> &'static str {
         match self {
             Self::Channel => "Canal (automático)",
             Self::Line => "Recta",
@@ -1334,7 +1365,7 @@ impl EdgeChoice {
         }
     }
 
-    fn help(self) -> &'static str {
+    pub(super) fn help(self) -> &'static str {
         match self {
             Self::Channel => {
                 "El borde sigue el canal: cada línea de corriente lo corta en una fracción de \
@@ -1351,7 +1382,7 @@ impl EdgeChoice {
 
 /// La forma del borde que dicen las cajas: lo escrito en las cajas de la
 /// Bézier manda, luego la recta, y vacío es el canal.
-fn edge_shape_of(boxes: &Meridian) -> EdgeChoice {
+pub(super) fn edge_shape_of(boxes: &Meridian) -> EdgeChoice {
     if !boxes.edge.is_empty() {
         EdgeChoice::Bezier
     } else if boxes.edge_shape.trim() == "line" {
@@ -1365,7 +1396,7 @@ fn edge_shape_of(boxes: &Meridian) -> EdgeChoice {
 /// Bézier escribe en ellas los valores de `current` (el modelo de ahora), para
 /// que editarla parta de lo que se ve. Devuelve si cambió algo. No toca la
 /// posición del borde (las fracciones).
-fn set_edge_shape(
+pub(super) fn set_edge_shape(
     boxes: &mut Meridian,
     choice: EdgeChoice,
     current: Option<&MeridionalModel>,
@@ -1407,7 +1438,7 @@ fn set_edge_shape(
 
 /// Vacía las cajas del borde de ataque: vuelve al borde automático. Devuelve si
 /// cambió algo; quien la llama lo anota para deshacer como cualquier edición.
-fn reset_edge(boxes: &mut Meridian) -> bool {
+pub(super) fn reset_edge(boxes: &mut Meridian) -> bool {
     if edge_is_automatic(boxes) {
         return false;
     }
@@ -1439,6 +1470,16 @@ fn edge_hints(model: &MeridionalModel) -> EdgeHints {
 }
 
 /// dH automático, con su unidad.
+/// Los valores automáticos de las tres cajas de la entrada (dH, borde en tapa,
+/// borde en cubo), en el orden de `Group::Entry`.
+pub(super) fn entry_autos(auto: Option<&MeridionalModel>) -> [Option<String>; 3] {
+    [
+        auto.map(hub_diameter_auto),
+        Some("0".to_string()),
+        auto.map(|model| edge_hints(model).hub_fraction),
+    ]
+}
+
 fn hub_diameter_auto(model: &MeridionalModel) -> String {
     length_text(model.params.auto_d1i)
 }
@@ -1446,7 +1487,7 @@ fn hub_diameter_auto(model: &MeridionalModel) -> String {
 /// Lo que el motor pondría en las seis cajas de la Bézier del borde, en el orden
 /// de la pantalla (P2 a lo largo, P2 desvío, ángulo inicio, L inicio, ángulo
 /// final, L final).
-fn edge_auto_texts(model: &MeridionalModel) -> [String; 6] {
+pub(super) fn edge_auto_texts(model: &MeridionalModel) -> [String; 6] {
     let auto = &model.params.edge.auto;
     let hints = edge_hints(model);
     let [start_angle, end_angle] = hints.angles;
@@ -1462,7 +1503,7 @@ fn edge_auto_texts(model: &MeridionalModel) -> [String; 6] {
 
 /// Lo mismo para las seis cajas de una tapa (P2 z, P2 r, ángulo inicio, L inicio,
 /// ángulo final, L final).
-fn wall_auto_texts(shape: &hm_design::meridian::WallShape) -> [String; 6] {
+pub(super) fn wall_auto_texts(shape: &hm_design::meridian::WallShape) -> [String; 6] {
     [
         length_text(shape.points[2][0]),
         length_text(shape.points[2][1]),
@@ -1475,7 +1516,7 @@ fn wall_auto_texts(shape: &hm_design::meridian::WallShape) -> [String; 6] {
 
 /// Una caja de las cotas del meridiano con el campo con unidad. `bad`: el motor
 /// no lee lo escrito.
-fn meridian_box(
+pub(super) fn meridian_box(
     ui: &mut egui::Ui,
     id: (&str, &str),
     label: &str,
@@ -2538,6 +2579,25 @@ mod tests {
         assert_eq!(edited_note(&edits), " Editado: dH.");
         assert!(summary(&model, &edits).ends_with(" Editado: dH."));
         assert!(edge_reading(&model, &MeridianEdits::default()).contains("forma canal"));
+    }
+
+    #[test]
+    fn history_gets_one_step_per_apply() {
+        let mut history = History::default();
+        let mut boxes = Meridian::default();
+        history.follow(&boxes);
+        let mut draft = Draft::open(&boxes, Group::Entry);
+        draft.work_mut().hub_diameter = "20 mm".to_string();
+        draft.work_mut().hub.p2_z = "5 mm".to_string();
+        draft.work_mut().shroud.end_angle_deg = "10".to_string();
+        assert!(apply_draft(&mut boxes, &mut history, draft, 1.0));
+        assert_eq!(history.undo.len(), 1);
+        assert!(history.undo(&mut boxes));
+        assert_eq!(boxes, Meridian::default());
+        // Aplicar sin cambios no anota nada.
+        let draft = Draft::open(&boxes, Group::Hub);
+        assert!(!apply_draft(&mut boxes, &mut history, draft, 9.0));
+        assert!(!history.can_undo());
     }
 
     fn fixed_edge_boxes() -> Meridian {

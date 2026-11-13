@@ -20,6 +20,7 @@ mod meridian;
 mod meridian_arc;
 mod meridian_constraints;
 mod meridian_cotas;
+mod meridian_cotas_modal;
 mod meridian_fillet;
 mod meridian_segments;
 mod model;
@@ -93,6 +94,8 @@ struct App {
     reselect_requested: bool,
     /// Deshacer y rehacer de la pestaña Meridiano.
     meridian_history: meridian::History,
+    /// El modal «Editar cotas» del meridiano, mientras está abierto.
+    cotas_modal: Option<meridian_cotas_modal::Draft>,
     beta_history: blade_beta::BetaHistory,
     /// Visor 3D de la pestaña «Modelo 3D».
     view3d: view3d::View3d,
@@ -156,7 +159,9 @@ impl App {
             capture: std::env::var_os("HMF_SCREENSHOT").map(|path| Capture {
                 path: path.into(),
                 frames: 0,
-                at_frame: if std::env::var_os("HMF_MODAL").is_some() {
+                at_frame: if std::env::var_os("HMF_MODAL").is_some()
+                    || std::env::var_os("HMF_COTAS").is_some()
+                {
                     60
                 } else {
                     5
@@ -165,6 +170,7 @@ impl App {
             }),
             reselect_requested: false,
             meridian_history: meridian::History::default(),
+            cotas_modal: None,
             beta_history: blade_beta::BetaHistory::default(),
             view3d: view3d::View3d::new(cc.wgpu_render_state.as_ref()),
             settings,
@@ -201,6 +207,22 @@ impl App {
                     Some(("edge_end_length", value)) => boxes.edge.end_length = value.trim().into(),
                     _ => eprintln!("HMF_MERIDIAN: no entiendo `{pair}`"),
                 }
+            }
+        }
+        // Solo para las capturas: `HMF_COTAS=entrada|borde|cubo|tapa` abre el
+        // modal «Editar cotas» en esa pestaña.
+        if let Ok(key) = std::env::var("HMF_COTAS") {
+            match meridian_cotas::Group::ALL
+                .into_iter()
+                .find(|g| g.key() == key)
+            {
+                Some(group) => {
+                    app.cotas_modal = Some(meridian_cotas_modal::Draft::open(
+                        &app.session.inputs.meridian,
+                        group,
+                    ));
+                }
+                None => eprintln!("HMF_COTAS: no entiendo `{key}`"),
             }
         }
         // Solo para las capturas: `HMF_PANEL3D=1` abre el visor 3D lateral.
@@ -352,6 +374,7 @@ impl eframe::App for App {
                             outcome,
                             &mut self.session.inputs.meridian,
                             &mut self.meridian_history,
+                            &mut self.cotas_modal,
                         ) {
                             meridian_edited = true;
                         }

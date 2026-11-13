@@ -40,12 +40,13 @@ impl BladeChart {
         (Self::Profile, "Perfil"),
     ];
 
-    /// Las gráficas que ofrece una pestaña del carril: β(r) solo β; «Espesor y
-    /// bordes», Espesor y Perfil. Las demás pestañas no dibujan este selector.
+    /// La gráfica de cada pestaña del carril: β(r), β; «Espesor y bordes»,
+    /// Espesor; «Perfil», Perfil. Con una sola no hay selector.
     pub(super) fn offered(pane: Pane) -> &'static [Self] {
         match pane {
             Pane::Beta => &[Self::Beta],
-            Pane::Thickness => &[Self::Thickness, Self::Profile],
+            Pane::Thickness => &[Self::Thickness],
+            Pane::Profile => &[Self::Profile],
             _ => &[],
         }
     }
@@ -1068,11 +1069,12 @@ mod tests {
     }
 
     #[test]
-    fn thickness_pane_offers_thickness_and_profile() {
+    fn blade_chart_offered_is_one_chart_per_pane() {
         assert_eq!(
             BladeChart::offered(Pane::Thickness),
-            [BladeChart::Thickness, BladeChart::Profile]
+            [BladeChart::Thickness]
         );
+        assert_eq!(BladeChart::offered(Pane::Profile), [BladeChart::Profile]);
     }
 
     #[test]

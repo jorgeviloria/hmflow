@@ -182,10 +182,14 @@ impl App {
             settings_open: std::env::var("HMF_MODAL").as_deref() == Ok("settings"),
             warnings_open: std::env::var("HMF_MODAL").as_deref() == Ok("warnings"),
             formulas_open: std::env::var("HMF_MODAL").as_deref() == Ok("formulas"),
-            workspace: workspace::Workspace::new(steps::start_from_env(
-                std::env::var("HMF_STEP").ok().as_deref(),
-                std::env::var("HMF_TAB").ok().as_deref(),
+            workspace: workspace::Workspace::new(steps::with_chart(
+                steps::start_from_env(
+                    std::env::var("HMF_STEP").ok().as_deref(),
+                    std::env::var("HMF_TAB").ok().as_deref(),
+                    std::env::var("HMF_VIEW").ok().as_deref(),
+                ),
                 std::env::var("HMF_VIEW").ok().as_deref(),
+                std::env::var("HMF_CHART").ok().as_deref(),
             )),
         };
         // Solo para las capturas: `HMF_MERIDIAN="hub_diameter=0 mm;edge_hub=0.4"`.
@@ -455,7 +459,7 @@ impl eframe::App for App {
                         });
                     }
                     Pane::Curves => curves(ui, outcome),
-                    Pane::Beta | Pane::Thickness => {
+                    Pane::Beta | Pane::Thickness | Pane::Profile => {
                         if blade_beta::blade_beta_view(
                             ui,
                             outcome,
@@ -478,9 +482,10 @@ impl eframe::App for App {
                         meridian_edited |= view.edited;
                         goto_readings |= view.goto_readings;
                     }
-                    Pane::Readings => {
+                    Pane::Readings if step == steps::Step::Meridian => {
                         meridian::readings_view(ui, outcome, &self.session.inputs.meridian)
                     }
+                    Pane::Readings => blade_beta::blade_readings_view(ui, outcome, step),
                     Pane::Model3d if windowed => {
                         view3d::window::placeholder(ui, &mut self.view3d, true);
                     }

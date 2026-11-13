@@ -713,68 +713,53 @@ pub(super) fn reading_rows(solid: &BladeSolid) -> Vec<ReadingRow> {
     rows
 }
 
-/// El panel plegable «Lecturas» bajo la gráfica: cerrado al arrancar. Si el
-/// álabe con espesor no sale, enseña solo el motivo.
-pub(super) fn readings_panel(
+/// El cuerpo de las lecturas, sin su título plegable: el que pinta la pestaña
+/// Lecturas del paso 5.
+pub(super) fn readings_body(
     ui: &mut egui::Ui,
     solid: &Result<BladeSolid, BladeSolidError>,
     extra: &[String],
-) {
-    readings_panel_open(ui, solid, extra, None);
-}
-
-/// Como [`readings_panel`]; `open` fuerza el estado del panel (las pruebas).
-fn readings_panel_open(
-    ui: &mut egui::Ui,
-    solid: &Result<BladeSolid, BladeSolidError>,
-    extra: &[String],
-    open: Option<bool>,
 ) {
     let palette = crate::theme::palette(ui.ctx());
-    egui::CollapsingHeader::new("Lecturas")
-        .id_salt("blade_readings")
-        // Solo para las capturas: `HMF_READINGS=open`.
-        .default_open(std::env::var("HMF_READINGS").is_ok_and(|text| text == "open"))
-        .open(open)
-        .show(ui, |ui| match solid {
-            Err(error) => {
-                ui.label(
-                    egui::RichText::new(format!("Sin álabe con espesor: {error}."))
-                        .small()
-                        .color(palette.error),
-                );
-            }
-            Ok(solid) => {
-                egui::Grid::new("blade_readings_grid")
-                    .num_columns(2)
-                    .spacing([16.0, 4.0])
-                    .show(ui, |ui| {
-                        for row in reading_rows(solid) {
-                            ui.label(row.label);
-                            let value = egui::RichText::new(row.value);
-                            ui.label(if row.alarm {
-                                value.color(palette.error)
-                            } else {
-                                value
-                            });
-                            ui.end_row();
-                        }
-                    });
-                for line in extra {
-                    ui.label(egui::RichText::new(line).small());
-                }
-                ui.label(
-                    egui::RichText::new(
-                        "Espesor real: distancia entre las dos caras sobre la normal, en x = 0, \
-                         1/3, 2/3 y 1; en rojo bajo el mínimo de fundición. Garganta: la \
-                         distancia más corta del borde de ataque a la cara de succión del \
-                         vecino. Canto de salida y bloqueo: los de la línea central.",
-                    )
+    match solid {
+        Err(error) => {
+            ui.label(
+                egui::RichText::new(format!("Sin álabe con espesor: {error}."))
                     .small()
-                    .weak(),
-                );
+                    .color(palette.error),
+            );
+        }
+        Ok(solid) => {
+            egui::Grid::new("blade_readings_grid")
+                .num_columns(2)
+                .spacing([16.0, 4.0])
+                .show(ui, |ui| {
+                    for row in reading_rows(solid) {
+                        ui.label(row.label);
+                        let value = egui::RichText::new(row.value);
+                        ui.label(if row.alarm {
+                            value.color(palette.error)
+                        } else {
+                            value
+                        });
+                        ui.end_row();
+                    }
+                });
+            for line in extra {
+                ui.label(egui::RichText::new(line).small());
             }
-        });
+            ui.label(
+                egui::RichText::new(
+                    "Espesor real: distancia entre las dos caras sobre la normal, en x = 0, \
+                 1/3, 2/3 y 1; en rojo bajo el mínimo de fundición. Garganta: la \
+                 distancia más corta del borde de ataque a la cara de succión del \
+                 vecino. Canto de salida y bloqueo: los de la línea central.",
+                )
+                .small()
+                .weak(),
+            );
+        }
+    }
 }
 
 /// La línea de lectura de un cambio que el álabe no admite.
@@ -1550,18 +1535,16 @@ mod tests {
     fn the_panel_shows_the_reason_when_there_is_no_solid() {
         use hm_design::blade_solid::BladeSolidError;
         let failed = Err(BladeSolidError::NoCamber("sin línea media".into()));
-        // Abierto a la fuerza, para que se dibuje el cuerpo.
-        egui::__run_test_ui(|ui| readings_panel_open(ui, &failed, &[], Some(true)));
+        egui::__run_test_ui(|ui| readings_body(ui, &failed, &[]));
         let ok = Ok(b1_solid());
         egui::__run_test_ui(|ui| {
-            readings_panel_open(
+            readings_body(
                 ui,
                 &ok,
                 &["Cubo = tapa: e/Lp = 0,20 → cp,min = 0,155".to_string()],
-                Some(true),
             )
         });
-        egui::__run_test_ui(|ui| readings_panel(ui, &ok, &[]));
+        egui::__run_test_ui(|ui| readings_body(ui, &ok, &[]));
     }
 
     /// Un arrastre de nodo se apunta en el historial como el de β: se puede

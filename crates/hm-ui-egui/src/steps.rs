@@ -66,8 +66,13 @@ impl Step {
             Step::Point => &[Pane::Data],
             Step::Main => &[Pane::Values, Pane::Model3d],
             Step::Meridian => &[Pane::Meridian, Pane::Model3d, Pane::Readings],
-            Step::BladeAngles => &[Pane::Beta, Pane::Planform, Pane::Model3d],
-            Step::BladeEdges => &[Pane::Thickness, Pane::Model3d],
+            Step::BladeAngles => &[Pane::Beta, Pane::Planform, Pane::Model3d, Pane::Readings],
+            Step::BladeEdges => &[
+                Pane::Thickness,
+                Pane::Profile,
+                Pane::Model3d,
+                Pane::Readings,
+            ],
             Step::Volute => &[Pane::Planform],
             Step::Performance => &[Pane::Curves],
             Step::Report => &[Pane::Preview],
@@ -93,6 +98,7 @@ pub(crate) enum Pane {
     Beta,
     Planform,
     Thickness,
+    Profile,
     Model3d,
     Readings,
     Curves,
@@ -100,13 +106,14 @@ pub(crate) enum Pane {
 }
 
 impl Pane {
-    const ALL: [Pane; 10] = [
+    const ALL: [Pane; 11] = [
         Pane::Data,
         Pane::Values,
         Pane::Meridian,
         Pane::Beta,
         Pane::Planform,
         Pane::Thickness,
+        Pane::Profile,
         Pane::Model3d,
         Pane::Readings,
         Pane::Curves,
@@ -121,6 +128,7 @@ impl Pane {
             Pane::Beta => "β(r)",
             Pane::Planform => "Planta",
             Pane::Thickness => "Espesor y bordes",
+            Pane::Profile => "Perfil",
             Pane::Model3d => "3D",
             Pane::Readings => "Lecturas",
             Pane::Curves => "Curvas",
@@ -137,6 +145,7 @@ impl Pane {
             Pane::Beta => "beta",
             Pane::Planform => "planform",
             Pane::Thickness => "thickness",
+            Pane::Profile => "profile",
             Pane::Model3d => "model3d",
             Pane::Readings => "readings",
             Pane::Curves => "curves",
@@ -195,6 +204,25 @@ pub(crate) fn start_from_env(
         Some(_) => (step, view_from_env(step, view)),
         None => (step, pane),
     }
+}
+
+/// Solo para las capturas: `HMF_CHART=beta|thickness|profile` lleva a la
+/// pestaña de esa gráfica si es del paso. `HMF_VIEW` manda: con él no se toca.
+pub(crate) fn with_chart(
+    start: (Step, Pane),
+    view: Option<&str>,
+    chart: Option<&str>,
+) -> (Step, Pane) {
+    let wanted = match chart {
+        Some("beta") => Pane::Beta,
+        Some("thickness") => Pane::Thickness,
+        Some("profile") => Pane::Profile,
+        _ => return start,
+    };
+    if view.is_some() || !start.0.panes().contains(&wanted) {
+        return start;
+    }
+    (start.0, wanted)
 }
 
 /// El estado calculado de un paso. El «por revisar» lo añade `Workspace`.
@@ -339,10 +367,86 @@ mod tests {
         assert_eq!(Step::Main.panes(), [Pane::Values, Pane::Model3d]);
         assert_eq!(
             Step::BladeAngles.panes(),
-            [Pane::Beta, Pane::Planform, Pane::Model3d]
+            [Pane::Beta, Pane::Planform, Pane::Model3d, Pane::Readings]
         );
         assert_eq!(Step::Performance.panes(), [Pane::Curves]);
         assert_eq!(Step::Report.panes(), [Pane::Preview]);
+    }
+
+    #[test]
+    fn blade_angles_tabs_are_beta_planform_3d_readings() {
+        assert_eq!(
+            Step::BladeAngles.panes(),
+            [Pane::Beta, Pane::Planform, Pane::Model3d, Pane::Readings]
+        );
+    }
+
+    #[test]
+    fn blade_edges_tabs_are_thickness_profile_3d_readings() {
+        assert_eq!(
+            Step::BladeEdges.panes(),
+            [
+                Pane::Thickness,
+                Pane::Profile,
+                Pane::Model3d,
+                Pane::Readings
+            ]
+        );
+    }
+
+    #[test]
+    fn profile_pane_has_its_key_and_label() {
+        assert_eq!(Pane::Profile.label(), "Perfil");
+        assert_eq!(Pane::Profile.key(), "profile");
+        assert_eq!(Pane::from_key("profile"), Some(Pane::Profile));
+    }
+
+    #[test]
+    fn hmf_view_profile_selects_the_profile_pane_in_step_5() {
+        assert_eq!(
+            start_from_env(Some("5"), None, Some("profile")),
+            (Step::BladeEdges, Pane::Profile)
+        );
+    }
+
+    #[test]
+    fn profile_pane_outside_step_5_falls_back_to_the_first_pane() {
+        assert_eq!(
+            view_from_env(Step::BladeAngles, Some("profile")),
+            Pane::Beta
+        );
+        assert_eq!(
+            view_from_env(Step::Meridian, Some("profile")),
+            Pane::Meridian
+        );
+    }
+
+    #[test]
+    fn hmf_chart_profile_still_selects_the_profile() {
+        let start = (Step::BladeEdges, Pane::Thickness);
+        assert_eq!(
+            with_chart(start, None, Some("profile")),
+            (Step::BladeEdges, Pane::Profile)
+        );
+        assert_eq!(
+            with_chart((Step::BladeEdges, Pane::Profile), None, Some("thickness")),
+            (Step::BladeEdges, Pane::Thickness)
+        );
+        assert_eq!(
+            with_chart((Step::BladeAngles, Pane::Planform), None, Some("beta")),
+            (Step::BladeAngles, Pane::Beta)
+        );
+    }
+
+    #[test]
+    fn hmf_chart_never_overrides_hmf_view_nor_leaves_the_step() {
+        let start = (Step::BladeEdges, Pane::Model3d);
+        assert_eq!(with_chart(start, Some("model3d"), Some("profile")), start);
+        // Un gráfico que no es de este paso no cambia nada.
+        let meridian = (Step::Meridian, Pane::Meridian);
+        assert_eq!(with_chart(meridian, None, Some("profile")), meridian);
+        assert_eq!(with_chart(meridian, None, Some("nada")), meridian);
+        assert_eq!(with_chart(meridian, None, None), meridian);
     }
 
     #[test]

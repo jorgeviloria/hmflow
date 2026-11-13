@@ -487,6 +487,7 @@ pub(super) fn blade_beta_view(
     }
     let camber = crate::blade_inlet::camber_of(outcome);
     let three_d = inputs.blade.shape.family() == BladeFamily::ThreeD;
+    let is_beta = charts.contains(&crate::blade_development::BladeChart::Beta);
     ui.horizontal(|ui| {
         let undo = ui.add_enabled(history.can_undo(), egui::Button::new("Deshacer"));
         let redo = ui.add_enabled(history.can_redo(), egui::Button::new("Rehacer"));
@@ -577,54 +578,81 @@ pub(super) fn blade_beta_view(
                     );
                 }
             }
-            // Las lecturas de cp,min de la entrada, con e(0) de cada pared, y
-            // las de a2 de la salida.
-            let mut cp_min = crate::blade_thickness::ThicknessGraph::of(outcome, camber)
-                .map(|graph| {
-                    crate::blade_edges::cp_min_lines(
-                        &inputs.blade.edges,
-                        inputs.blade.thickness.same,
-                        graph.curves.hub.at(0.0),
-                        graph.curves.shroud.at(0.0),
-                    )
-                })
-                .unwrap_or_default();
-            if let Ok(solid) = &solid {
-                cp_min.extend(crate::blade_edges::outlet_lines(solid, &inputs.blade.edges));
+            // Las desviaciones se escriben junto a β; las lecturas del espesor y
+            // la tabla por línea están en la pestaña Lecturas.
+            if chart == crate::blade_development::BladeChart::Beta {
+                edited |= bow_fields(ui, inputs, history);
             }
-            crate::blade_thickness::readings_panel(ui, &solid, &cp_min);
-            edited |= bow_fields(ui, inputs, history);
         }
         Err(message) => {
             ui.label(format!("Sin línea media 3D: {message}."));
-            edited |= bow_fields(ui, inputs, history);
+            if is_beta {
+                edited |= bow_fields(ui, inputs, history);
+            }
         }
         Ok(None) => {
-            // Mismo selector que en 3D, con «β» elegida: el espesor y el
-            // perfil de las formas 2D llegan en la etapa 3 del espesor.
-            ui.horizontal(|ui| {
-                let _ = ui.selectable_label(true, "β");
-                ui.add_enabled_ui(false, |ui| {
-                    let _ = ui.selectable_label(false, "Espesor");
-                    let _ = ui.selectable_label(false, "Perfil");
-                });
+            if !is_beta {
+                // El espesor y el perfil de las formas 2D llegan en la etapa 3.
                 ui.label(
                     egui::RichText::new(
                         "El espesor y el perfil de las formas 2D llegan en la etapa 3.",
                     )
-                    .small()
                     .weak(),
                 );
-            });
-            // El mismo selector de entrada, desactivado: las cotas guardadas no
-            // se tocan.
+                return edited;
+            }
+            // La misma fila de entrada y salida, desactivada: las cotas guardadas
+            // no se tocan.
             edited |= crate::blade_edges::leading_row(ui, outcome, inputs, history, None);
             edited |= crate::blade_edges::trailing_row(ui, outcome, inputs, history, None);
             edited |= beta_2d_plot(ui, outcome, inputs, history);
         }
     }
-    crate::blade_inlet::inlet_table(ui, outcome);
     edited
+}
+
+/// La pestaña «Lecturas» de los pasos del álabe: en el paso 4 la tabla por
+/// línea de corriente; en el 5 las lecturas del espesor y de los bordes.
+pub(super) fn blade_readings_view(ui: &mut egui::Ui, outcome: &Outcome, step: crate::steps::Step) {
+    egui::ScrollArea::vertical().show(ui, |ui| {
+        if step == crate::steps::Step::BladeEdges {
+            edge_readings(ui, outcome);
+        } else {
+            crate::blade_inlet::inlet_table(ui, outcome);
+        }
+    });
+}
+
+/// Las lecturas de cp,min de la entrada, con e(0) de cada pared, las de a2 de
+/// la salida y el espesor real. Con forma 2D o sin línea media, dice por qué.
+fn edge_readings(ui: &mut egui::Ui, outcome: &Outcome) {
+    let camber = match crate::blade_inlet::camber_of(outcome) {
+        Ok(Some(camber)) => camber,
+        Ok(None) => {
+            ui.label("El espesor de las formas 2D llega en la etapa 3.");
+            return;
+        }
+        Err(message) => {
+            ui.label(format!("Sin línea media 3D: {message}."));
+            return;
+        }
+    };
+    let inputs = &outcome.inputs;
+    let solid = crate::blade_inlet::solid_of(outcome);
+    let mut cp_min = crate::blade_thickness::ThicknessGraph::of(outcome, &camber)
+        .map(|graph| {
+            crate::blade_edges::cp_min_lines(
+                &inputs.blade.edges,
+                inputs.blade.thickness.same,
+                graph.curves.hub.at(0.0),
+                graph.curves.shroud.at(0.0),
+            )
+        })
+        .unwrap_or_default();
+    if let Ok(solid) = &solid {
+        cp_min.extend(crate::blade_edges::outlet_lines(solid, &inputs.blade.edges));
+    }
+    crate::blade_thickness::readings_body(ui, &solid, &cp_min);
 }
 
 /// Las cuatro manijas 3D como números, en grados: se pueden corregir también
@@ -1670,5 +1698,48 @@ mod tests {
         let labelled_between = series[1..4].iter().filter(|s| s.label).count();
         assert_eq!(labelled_between, 1);
         assert!(series[0].label && series[4].label);
+    }
+
+    fn outcome_of(shape: hm_design::blade_setup::BladeShape) -> Outcome {
+        let mut inputs = Inputs::default();
+        inputs.blade.shape = shape;
+        crate::model::compute(&inputs, &crate::model::Basis::default()).unwrap()
+    }
+
+    #[test]
+    fn the_readings_pane_draws_in_both_steps_and_every_shape() {
+        use crate::steps::Step;
+        use hm_design::blade_setup::BladeShape;
+        for shape in [BladeShape::Free3D, BladeShape::Ruled3D, BladeShape::Free2D] {
+            let outcome = outcome_of(shape);
+            for step in [Step::BladeAngles, Step::BladeEdges] {
+                egui::__run_test_ui(|ui| blade_readings_view(ui, &outcome, step));
+            }
+        }
+    }
+
+    #[test]
+    fn each_blade_pane_draws_its_own_chart_without_editing() {
+        use crate::blade_development::BladeChart;
+        use crate::steps::Pane;
+        use hm_design::blade_setup::BladeShape;
+        for shape in [BladeShape::Free3D, BladeShape::Free2D] {
+            let outcome = outcome_of(shape);
+            for pane in [Pane::Beta, Pane::Thickness, Pane::Profile] {
+                let mut inputs = outcome.inputs.clone();
+                let mut history = BetaHistory::default();
+                egui::__run_test_ui(|ui| {
+                    let edited = blade_beta_view(
+                        ui,
+                        &outcome,
+                        &mut inputs,
+                        &mut history,
+                        BladeChart::offered(pane),
+                    );
+                    assert!(!edited, "{shape:?} {pane:?}");
+                });
+                assert_eq!(inputs, outcome.inputs, "{shape:?} {pane:?}");
+            }
+        }
     }
 }

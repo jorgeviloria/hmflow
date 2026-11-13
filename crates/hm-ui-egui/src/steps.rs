@@ -65,7 +65,12 @@ impl Step {
         match self {
             Step::Point => &[Pane::Data],
             Step::Main => &[Pane::Values, Pane::Model3d],
-            Step::Meridian => &[Pane::Meridian, Pane::Model3d],
+            Step::Meridian => &[
+                Pane::Meridian,
+                Pane::Model3d,
+                Pane::ChannelGraphs,
+                Pane::Readings,
+            ],
             Step::BladeAngles => &[Pane::Beta, Pane::Planform, Pane::Model3d],
             Step::BladeEdges => &[Pane::Thickness, Pane::Model3d],
             Step::Volute => &[Pane::Planform],
@@ -94,12 +99,14 @@ pub(crate) enum Pane {
     Planform,
     Thickness,
     Model3d,
+    ChannelGraphs,
+    Readings,
     Curves,
     Preview,
 }
 
 impl Pane {
-    const ALL: [Pane; 9] = [
+    const ALL: [Pane; 11] = [
         Pane::Data,
         Pane::Values,
         Pane::Meridian,
@@ -107,6 +114,8 @@ impl Pane {
         Pane::Planform,
         Pane::Thickness,
         Pane::Model3d,
+        Pane::ChannelGraphs,
+        Pane::Readings,
         Pane::Curves,
         Pane::Preview,
     ];
@@ -120,6 +129,8 @@ impl Pane {
             Pane::Planform => "Planta",
             Pane::Thickness => "Espesor y bordes",
             Pane::Model3d => "3D",
+            Pane::ChannelGraphs => "Gráficas del canal",
+            Pane::Readings => "Lecturas",
             Pane::Curves => "Curvas",
             Pane::Preview => "Vista previa",
         }
@@ -135,6 +146,8 @@ impl Pane {
             Pane::Planform => "planform",
             Pane::Thickness => "thickness",
             Pane::Model3d => "model3d",
+            Pane::ChannelGraphs => "graphs",
+            Pane::Readings => "readings",
             Pane::Curves => "curves",
             Pane::Preview => "preview",
         }
@@ -325,6 +338,17 @@ mod tests {
     #[test]
     fn panes_per_step_match_the_table() {
         assert_eq!(Step::Point.panes(), [Pane::Data]);
+        assert_eq!(
+            Step::Meridian.panes(),
+            [
+                Pane::Meridian,
+                Pane::Model3d,
+                Pane::ChannelGraphs,
+                Pane::Readings
+            ]
+        );
+        assert_eq!(Pane::from_key("graphs"), Some(Pane::ChannelGraphs));
+        assert_eq!(Pane::from_key("readings"), Some(Pane::Readings));
         assert_eq!(Step::Main.panes(), [Pane::Values, Pane::Model3d]);
         assert_eq!(
             Step::BladeAngles.panes(),

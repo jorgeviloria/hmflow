@@ -379,6 +379,12 @@ impl eframe::App for App {
                             meridian_edited = true;
                         }
                     }
+                    Pane::ChannelGraphs => {
+                        meridian::graphs_view(ui, outcome, &self.session.inputs.meridian)
+                    }
+                    Pane::Readings => {
+                        meridian::readings_view(ui, outcome, &self.session.inputs.meridian)
+                    }
                     Pane::Model3d => self.view3d.show(ui),
                 }
             });

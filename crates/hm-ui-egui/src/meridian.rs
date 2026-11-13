@@ -552,8 +552,7 @@ fn meridian_edit(ui: &mut egui::Ui, outcome: &Outcome, boxes: &mut Meridian) -> 
     let graphs = egui::collapsing_header::CollapsingState::load_with_default_open(
         ui.ctx(),
         graphs_id,
-        // Solo para las capturas: `HMF_GRAPHS=1` las abre.
-        std::env::var_os("HMF_GRAPHS").is_some(),
+        false,
     );
     let graphs_height = if graphs.is_open() {
         (ui.available_height() * 0.35).max(140.0)
@@ -613,6 +612,104 @@ fn meridian_edit(ui: &mut egui::Ui, outcome: &Outcome, boxes: &mut Meridian) -> 
         })
         .body(|ui| channel_graphs(ui, &model, outcome.result.qth.si));
     changed
+}
+
+/// El meridiano de lo escrito en `boxes`, o por qué no lo hay.
+fn model_of(outcome: &Outcome, boxes: &Meridian) -> Result<MeridionalModel, String> {
+    model_or_uncut(&outcome.result, &hm_engine::meridian_edits_of(boxes))
+        .map(|(model, _)| model)
+        .map_err(|error| format!("Sin meridiano: {error}."))
+}
+
+/// Pestaña «Gráficas del canal»: las curvas del canal a todo el alto.
+pub(super) fn graphs_view(ui: &mut egui::Ui, outcome: &Outcome, boxes: &Meridian) {
+    match model_of(outcome, boxes) {
+        Ok(model) => {
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                channel_graphs(ui, &model, outcome.result.qth.si);
+            });
+        }
+        Err(text) => {
+            ui.label(RichText::new(text).color(ui.visuals().error_fg_color));
+        }
+    }
+}
+
+/// Pestaña «Lecturas»: los números del corte, el criterio S, lo editado y los
+/// avisos, en filas magnitud | valor.
+pub(super) fn readings_view(ui: &mut egui::Ui, outcome: &Outcome, boxes: &Meridian) {
+    let model = match model_of(outcome, boxes) {
+        Ok(model) => model,
+        Err(text) => {
+            ui.label(RichText::new(text).color(ui.visuals().error_fg_color));
+            return;
+        }
+    };
+    let rows = readings(&model, &hm_engine::meridian_edits_of(boxes));
+    egui::ScrollArea::vertical().show(ui, |ui| {
+        egui::Grid::new("meridian_readings")
+            .num_columns(2)
+            .spacing([24.0, 8.0])
+            .striped(true)
+            .show(ui, |ui| {
+                for (name, value) in rows {
+                    ui.label(RichText::new(name).strong());
+                    ui.add(egui::Label::new(value).wrap());
+                    ui.end_row();
+                }
+            });
+    });
+}
+
+/// Las filas de la pestaña «Lecturas», en su orden. Los números son los del
+/// resumen; no se recalcula nada.
+fn readings(model: &MeridionalModel, edits: &MeridianEdits) -> Vec<(String, String)> {
+    let p = &model.params;
+    let mut rows = vec![
+        ("zE".to_string(), format!("{:.1} mm", p.z_e)),
+        ("dH".to_string(), format!("{:.1} mm", p.d1i)),
+        ("dH del 1D".to_string(), format!("{:.2} mm", p.auto_d1i)),
+        (
+            "Radio mínimo, tapa".to_string(),
+            format!("{:.1} mm", p.shroud.min_radius),
+        ),
+        (
+            "Radio mínimo, cubo".to_string(),
+            format!("{:.1} mm", p.hub.min_radius),
+        ),
+        (
+            "Ángulo del borde".to_string(),
+            format!("{:.1}°", p.edge_angle),
+        ),
+        (
+            "Superficie del borde".to_string(),
+            format!("{:.0} mm²", p.edge_area),
+        ),
+        (
+            "Borde de ataque, criterio S".to_string(),
+            edge_reading(model, edits)
+                .trim_start_matches("Borde de ataque, criterio S: ")
+                .to_string(),
+        ),
+    ];
+    let note = edited_note(edits);
+    rows.push((
+        "Editado".to_string(),
+        if note.is_empty() {
+            "nada: lo calcula el motor".to_string()
+        } else {
+            note.trim().trim_start_matches("Editado: ").to_string()
+        },
+    ));
+    rows.push(("Datos del corte".to_string(), header(model, edits)));
+    for diagnostic in model.diagnostics() {
+        let hint = diagnostic.hint.as_deref().unwrap_or_default();
+        rows.push((
+            diagnostic.code.to_string(),
+            format!("{} {hint}", diagnostic.message).trim().to_string(),
+        ));
+    }
+    rows
 }
 
 /// Rectángulo de las dos tapas con un 10 % de margen, para encuadrar el corte.
@@ -2598,6 +2695,81 @@ mod tests {
         let draft = Draft::open(&boxes, Group::Hub);
         assert!(!apply_draft(&mut boxes, &mut history, draft, 9.0));
         assert!(!history.can_undo());
+    }
+
+    fn default_model() -> MeridionalModel {
+        let outcome = crate::model::compute(
+            &crate::model::Inputs::default(),
+            &crate::model::Basis::default(),
+        )
+        .unwrap();
+        meridional_model(&outcome.result).unwrap()
+    }
+
+    #[test]
+    fn readings_rows_in_order() {
+        let model = default_model();
+        let rows = readings(&model, &MeridianEdits::default());
+        let names: Vec<&str> = rows.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(
+            &names[..9],
+            [
+                "zE",
+                "dH",
+                "dH del 1D",
+                "Radio mínimo, tapa",
+                "Radio mínimo, cubo",
+                "Ángulo del borde",
+                "Superficie del borde",
+                "Borde de ataque, criterio S",
+                "Editado",
+            ]
+        );
+        assert_eq!(names[9], "Datos del corte");
+        assert_eq!(rows[8].1, "nada: lo calcula el motor");
+    }
+
+    #[test]
+    fn readings_keep_the_numbers_of_the_summary() {
+        let model = default_model();
+        let edits = MeridianEdits {
+            hub_diameter: Some(20.0),
+            ..MeridianEdits::default()
+        };
+        let text = summary(&model, &edits);
+        let rows = readings(&model, &edits);
+        for (name, value) in rows.iter().take(7) {
+            let number = value.split([' ', '°']).next().unwrap();
+            assert!(
+                text.contains(number),
+                "{name}: {number} no está en «{text}»"
+            );
+        }
+        assert_eq!(rows[8].1, "dH.");
+    }
+
+    #[test]
+    fn graphs_and_readings_without_a_model_say_why() {
+        let outcome = crate::model::compute(
+            &crate::model::Inputs::default(),
+            &crate::model::Basis::default(),
+        )
+        .unwrap();
+        // Un dH mayor que d1 no tiene meridiano.
+        let bad = Meridian {
+            hub_diameter: "9000 mm".to_string(),
+            ..Meridian::default()
+        };
+        let text = model_of(&outcome, &bad).unwrap_err();
+        assert!(text.starts_with("Sin meridiano: "), "{text}");
+        // Las dos vistas se pintan, con modelo y sin él, sin pánico.
+        for boxes in [Meridian::default(), bad] {
+            let ctx = egui::Context::default();
+            let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+                graphs_view(ui, &outcome, &boxes);
+                readings_view(ui, &outcome, &boxes);
+            });
+        }
     }
 
     fn fixed_edge_boxes() -> Meridian {

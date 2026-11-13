@@ -162,6 +162,13 @@ fn mm_text(value: f64) -> String {
     comma(value, 2)
 }
 
+/// «Volver a Gülich»: borra los nodos guardados, como un solo paso del
+/// deshacer.
+pub(super) fn back_to_gulich(inputs: &mut Inputs, history: &mut BetaHistory, time: f64) {
+    inputs.blade.thickness = inputs.blade.thickness.reset();
+    history.record(&BetaSnapshot::of(inputs), time);
+}
+
 /// La gráfica, el interruptor y el estado. Devuelve `true` si se escribió
 /// `inputs` y hay que recalcular.
 pub(super) fn thickness_view(
@@ -170,6 +177,7 @@ pub(super) fn thickness_view(
     inputs: &mut Inputs,
     history: &mut BetaHistory,
     camber: &BladeCamber,
+    column: &mut crate::blade_tools::Column<'_>,
 ) -> bool {
     let graph = match ThicknessGraph::of(outcome, camber) {
         Ok(graph) => graph,
@@ -197,17 +205,6 @@ pub(super) fn thickness_view(
         }
         ui.add_space(8.0);
         ui.label(format!("Espesor: {}", state_label(&graph.setup)));
-        let back = ui
-            .add_enabled(
-                graph.setup.is_edited(),
-                egui::Button::new("Volver a Gülich"),
-            )
-            .on_hover_text("Borra los nodos guardados: la curva vuelve a seguir al diseño.");
-        if back.clicked() {
-            inputs.blade.thickness = graph.setup.reset();
-            history.record(&BetaSnapshot::of(inputs), time);
-            edited = true;
-        }
     });
     ui.label(
         egui::RichText::new(
@@ -217,7 +214,7 @@ pub(super) fn thickness_view(
         .small()
         .weak(),
     );
-    edited |= thickness_plot(ui, outcome, &graph, inputs, history);
+    edited |= thickness_plot(ui, outcome, &graph, inputs, history, column);
     if graph.setup.is_edited()
         && let Some((inlet, exit)) = outcome.result.blade_edge_thickness
     {
@@ -249,6 +246,7 @@ fn thickness_plot(
     graph: &ThicknessGraph,
     inputs: &mut Inputs,
     history: &mut BetaHistory,
+    column: &mut crate::blade_tools::Column<'_>,
 ) -> bool {
     let status_id = egui::Id::unique("blade_thickness_status");
     let target_id = egui::Id::unique("blade_thickness_target");
@@ -263,8 +261,13 @@ fn thickness_plot(
         .map(|(_, _, point)| point[1])
         .fold(CAST_MIN_THICKNESS * 1000.0, f64::max);
     let style = Style::new(THICKNESS_X, THICKNESS_Y);
+    let origin = ui.cursor().min;
+    let height =
+        crate::blade_tools::plot_height(ui.available_height(), crate::blade_tools::BELOW_PLOT);
     let plot = chart::plot("blade_thickness", &style, palette)
-        .height(190.0)
+        .height(height)
+        .include_x(crate::blade_tools::with_left_room(0.0, 1.0))
+        .x_axis_formatter(chart::step_formatter)
         .include_y(0.0)
         .include_y(top * 1.25)
         .show_chart(ui, |plot_ui| {
@@ -344,6 +347,8 @@ fn thickness_plot(
                 }
             }
         });
+    let size = egui::vec2(plot.response.rect.right() - origin.x, height);
+    column.paint(ui, origin, size);
     // Clic derecho: «Añadir nodo aquí» sobre la curva, «Quitar nodo» sobre un
     // nodo.
     let target = ui
@@ -931,6 +936,10 @@ fn drag_nodes(
     let pointer = plot_ui.pointer_coordinate()?;
     if response.drag_started() {
         let at = plot_ui.screen_from_plot(pointer);
+        let column: Option<egui::Rect> = plot_ui
+            .ctx()
+            .data(|data| data.get_temp(crate::blade_tools::column_id()));
+        let under_column = crate::icons::blocked_by_column(egui::pos2(at.x, at.y), column);
         let grabbed = graph
             .handles()
             .into_iter()
@@ -940,7 +949,8 @@ fn drag_nodes(
             })
             .filter(|(_, distance)| *distance <= GRAB_PIXELS)
             .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(handle, _)| handle);
+            .map(|(handle, _)| handle)
+            .filter(|_| !under_column);
         plot_ui.ctx().data_mut(|data| data.insert_temp(id, grabbed));
     }
     let grabbed: Option<(ThicknessWall, usize)> =
@@ -1225,7 +1235,14 @@ mod tests {
             let mut inputs = outcome.inputs.clone();
             let mut history = BetaHistory::default();
             egui::__run_test_ui(|ui| {
-                thickness_view(ui, &outcome, &mut inputs, &mut history, &camber);
+                thickness_view(
+                    ui,
+                    &outcome,
+                    &mut inputs,
+                    &mut history,
+                    &camber,
+                    &mut crate::blade_tools::Column::new(&[], &mut None),
+                );
             });
         }
     }
@@ -1425,7 +1442,14 @@ mod tests {
                     },
                 );
             });
-            thickness_view(ui, &outcome, &mut inputs, &mut history, &camber);
+            thickness_view(
+                ui,
+                &outcome,
+                &mut inputs,
+                &mut history,
+                &camber,
+                &mut crate::blade_tools::Column::new(&[], &mut None),
+            );
         });
     }
 
@@ -1651,5 +1675,26 @@ mod tests {
         );
         // Los nodos son marcas arrastrables, no series.
         assert!(series.iter().all(|s| !s.name.contains("nodo")));
+    }
+
+    #[test]
+    fn back_to_gulich_resets_the_thickness_in_one_history_step() {
+        let (outcome, camber) = b1_3d();
+        let graph = ThicknessGraph::of(&outcome, &camber).unwrap();
+        let mut inputs = outcome.inputs.clone();
+        inputs.blade.thickness =
+            graph
+                .setup
+                .with_node_moved(&graph.curves, ThicknessWall::Hub, 0, 0.0, 0.006);
+        assert!(inputs.blade.thickness.is_edited());
+        let mut history = BetaHistory::default();
+        history.follow(&BetaSnapshot::of(&inputs));
+        back_to_gulich(&mut inputs, &mut history, 1.0);
+        assert_eq!(inputs.blade.thickness, BladeThickness::default());
+        // Un paso: deshacer devuelve el espesor editado.
+        let current = BetaSnapshot::of(&inputs);
+        let previous = history.undo(&current).expect("un paso que deshacer");
+        previous.apply(&mut inputs);
+        assert!(inputs.blade.thickness.is_edited());
     }
 }

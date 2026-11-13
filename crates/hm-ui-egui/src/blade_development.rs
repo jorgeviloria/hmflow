@@ -88,6 +88,20 @@ impl BladeChart {
     }
 }
 
+/// El intervalo de θ − θ salida que ocupa la línea media, para dejar sitio a la
+/// columna de iconos. `None` si no hay puntos finitos.
+pub(super) fn profile_x_range(camber: &BladeCamber) -> Option<(f64, f64)> {
+    let xs = development_curves(camber)
+        .into_iter()
+        .flatten()
+        .map(|point| point[0])
+        .filter(|x| x.is_finite());
+    let (min, max) = xs.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), x| {
+        (lo.min(x), hi.max(x))
+    });
+    (min.is_finite() && max.is_finite()).then_some((min, max))
+}
+
 /// Una curva por línea, [(θ − Θ)°, (m′ − m′ del último nodo)·180/π]: todas
 /// acaban en [0, 0].
 pub(super) fn development_curves(camber: &BladeCamber) -> Vec<Vec<[f64; 2]>> {
@@ -533,6 +547,7 @@ fn edge_targets(
 /// clic derecho sobre la nariz o la salida cambia el tipo. Lo que se mueve pasa
 /// por el mismo `accepts` y el mismo historial que las filas «Entrada» y
 /// «Salida». `true` si escribió `inputs`.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn profile_view(
     ui: &mut egui::Ui,
     outcome: &Outcome,
@@ -541,6 +556,7 @@ pub(super) fn profile_view(
     camber: &BladeCamber,
     solid: &Result<BladeSolid, BladeSolidError>,
     blade_count: u32,
+    column: &mut crate::blade_tools::Column<'_>,
 ) -> bool {
     let palette = crate::theme::palette(ui.ctx());
     let time = ui.input(|input| input.time);
@@ -602,95 +618,102 @@ pub(super) fn profile_view(
             unit: "°",
         },
     );
-    let plot = chart::plot("blade_profile", &style, palette)
-        .height(260.0)
+    let origin = ui.cursor().min;
+    let height =
+        crate::blade_tools::plot_height(ui.available_height(), crate::blade_tools::BELOW_PLOT);
+    let mut plot = chart::plot("blade_profile", &style, palette)
+        .height(height)
         .data_aspect(1.0)
         // Con una manija bajo el puntero, arrastrar la mueve y no desplaza.
         .allow_drag(!(near || grabbed.is_some()))
         .allow_zoom(true)
         .allow_scroll(false)
         .allow_boxed_zoom(false)
-        .allow_double_click_reset(true)
-        .show_chart(ui, |plot_ui| {
-            match &lines {
-                Some(lines) => draw_solid(plot_ui, lines, shown, pitch_deg(blade_count)),
-                None => draw_camber_lines(plot_ui, camber, shown),
-            }
-            for (at, text) in &marks {
-                plot_ui.points(Points::new("", vec![*at]).color(palette.error).radius(5.0));
-                plot_ui.text(
-                    Text::new(
-                        "",
-                        PlotPoint::new(at[0], at[1]),
-                        egui::RichText::new(format!(" {text}"))
-                            .small()
-                            .color(palette.error),
-                    )
-                    .anchor(egui::Align2::LEFT_BOTTOM),
-                );
-            }
-            // Las manijas con su cota al lado.
-            let edges = &inputs.blade.edges;
-            for (handle, at) in &handles {
-                let wall = match handle {
-                    Handle::Nose(handle) => handle.wall(),
-                    Handle::Tail(handle) => handle.wall(),
-                };
-                let hub = wall == ThicknessWall::Hub || same;
-                let text = match handle {
-                    Handle::Nose(handle) => {
-                        let dims = if hub {
-                            edges.leading_hub
-                        } else {
-                            edges.leading_shroud
-                        };
-                        match handle {
-                            NoseHandle::Lp { .. } => {
-                                let mut text = format!("Lp {} mm", comma(dims.lp * 1000.0, 1));
-                                if let (Some(graph), true) =
-                                    (&graph, edges.leading == LeadingKind::Ellipse)
-                                {
-                                    let e = graph.curves.hub.at(0.0);
-                                    text.push_str(&format!(
-                                        " · cp,min {}",
-                                        comma(cp_min(e / dims.lp), 3)
-                                    ));
-                                }
-                                text
+        .allow_double_click_reset(true);
+    // Sitio por la izquierda para la columna de iconos.
+    if let Some((first, last)) = profile_x_range(camber) {
+        plot = plot.include_x(crate::blade_tools::with_left_room(first, last));
+    }
+    let plot = plot.show_chart(ui, |plot_ui| {
+        match &lines {
+            Some(lines) => draw_solid(plot_ui, lines, shown, pitch_deg(blade_count)),
+            None => draw_camber_lines(plot_ui, camber, shown),
+        }
+        for (at, text) in &marks {
+            plot_ui.points(Points::new("", vec![*at]).color(palette.error).radius(5.0));
+            plot_ui.text(
+                Text::new(
+                    "",
+                    PlotPoint::new(at[0], at[1]),
+                    egui::RichText::new(format!(" {text}"))
+                        .small()
+                        .color(palette.error),
+                )
+                .anchor(egui::Align2::LEFT_BOTTOM),
+            );
+        }
+        // Las manijas con su cota al lado.
+        let edges = &inputs.blade.edges;
+        for (handle, at) in &handles {
+            let wall = match handle {
+                Handle::Nose(handle) => handle.wall(),
+                Handle::Tail(handle) => handle.wall(),
+            };
+            let hub = wall == ThicknessWall::Hub || same;
+            let text = match handle {
+                Handle::Nose(handle) => {
+                    let dims = if hub {
+                        edges.leading_hub
+                    } else {
+                        edges.leading_shroud
+                    };
+                    match handle {
+                        NoseHandle::Lp { .. } => {
+                            let mut text = format!("Lp {} mm", comma(dims.lp * 1000.0, 1));
+                            if let (Some(graph), true) =
+                                (&graph, edges.leading == LeadingKind::Ellipse)
+                            {
+                                let e = graph.curves.hub.at(0.0);
+                                text.push_str(&format!(
+                                    " · cp,min {}",
+                                    comma(cp_min(e / dims.lp), 3)
+                                ));
                             }
-                            NoseHandle::Tip { .. } => {
-                                format!("punta {} mm", comma(dims.tip * 1000.0, 2))
-                            }
-                            NoseHandle::Asymmetry { .. } => {
-                                format!("asimetría {}", comma(dims.asymmetry, 2))
-                            }
+                            text
+                        }
+                        NoseHandle::Tip { .. } => {
+                            format!("punta {} mm", comma(dims.tip * 1000.0, 2))
+                        }
+                        NoseHandle::Asymmetry { .. } => {
+                            format!("asimetría {}", comma(dims.asymmetry, 2))
                         }
                     }
-                    Handle::Tail(handle) => {
-                        let dims = if hub {
-                            edges.trailing_hub
-                        } else {
-                            edges.trailing_shroud
-                        };
-                        match handle {
-                            TailHandle::Length { .. } => {
-                                format!("longitud {} mm", comma(dims.length * 1000.0, 1))
-                            }
-                            TailHandle::End { .. } => {
-                                format!("espesor final {} mm", comma(dims.end * 1000.0, 2))
-                            }
+                }
+                Handle::Tail(handle) => {
+                    let dims = if hub {
+                        edges.trailing_hub
+                    } else {
+                        edges.trailing_shroud
+                    };
+                    match handle {
+                        TailHandle::Length { .. } => {
+                            format!("longitud {} mm", comma(dims.length * 1000.0, 1))
+                        }
+                        TailHandle::End { .. } => {
+                            format!("espesor final {} mm", comma(dims.end * 1000.0, 2))
                         }
                     }
-                };
-                let grabbed_now = grabbed == Some(*handle);
-                plot_ui.points(
-                    Points::new("", vec![*at])
-                        .color(palette.dimension)
-                        .radius(if grabbed_now { 8.0 } else { 6.0 })
-                        .filled(true),
-                );
-                plot_ui.text(
-                    Text::new(
+                }
+            };
+            let grabbed_now = grabbed == Some(*handle);
+            plot_ui.points(
+                Points::new("", vec![*at])
+                    .color(palette.dimension)
+                    .radius(if grabbed_now { 8.0 } else { 6.0 })
+                    .filled(true),
+            );
+            plot_ui.text(
+                Text::new(
                         "",
                         PlotPoint::new(at[0], at[1]),
                         egui::RichText::new(format!(" {text}"))
@@ -706,69 +729,75 @@ pub(super) fn profile_view(
                         Handle::Tail(TailHandle::End { .. }) => egui::Align2::LEFT_TOP,
                         Handle::Nose(_) => egui::Align2::LEFT_TOP,
                     }),
-                );
+            );
+        }
+        // El arrastre y lo que hay bajo el puntero.
+        let response = plot_ui.response().clone();
+        let pointer = plot_ui.pointer_coordinate();
+        let to_screen = |p: [f64; 2]| plot_ui.screen_from_plot(PlotPoint::new(p[0], p[1]));
+        if let Some(pointer) = pointer {
+            let at = plot_ui.screen_from_plot(pointer);
+            let column: Option<egui::Rect> = plot_ui
+                .ctx()
+                .data(|data| data.get_temp(crate::blade_tools::column_id()));
+            let under_column = crate::icons::blocked_by_column(egui::pos2(at.x, at.y), column);
+            let nearest = handles
+                .iter()
+                .map(|(handle, point)| (*handle, to_screen(*point).distance(at)))
+                .filter(|(_, distance)| *distance <= GRAB_PIXELS)
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|(handle, _)| handle)
+                .filter(|_| !under_column);
+            ctx.data_mut(|data| data.insert_temp(near_id, nearest.is_some()));
+            if response.drag_started() {
+                ctx.data_mut(|data| data.insert_temp(grabbed_id, nearest));
             }
-            // El arrastre y lo que hay bajo el puntero.
-            let response = plot_ui.response().clone();
-            let pointer = plot_ui.pointer_coordinate();
-            let to_screen = |p: [f64; 2]| plot_ui.screen_from_plot(PlotPoint::new(p[0], p[1]));
-            if let Some(pointer) = pointer {
-                let at = plot_ui.screen_from_plot(pointer);
-                let nearest = handles
-                    .iter()
-                    .map(|(handle, point)| (*handle, to_screen(*point).distance(at)))
-                    .filter(|(_, distance)| *distance <= GRAB_PIXELS)
-                    .min_by(|a, b| a.1.total_cmp(&b.1))
-                    .map(|(handle, _)| handle);
-                ctx.data_mut(|data| data.insert_temp(near_id, nearest.is_some()));
-                if response.drag_started() {
-                    ctx.data_mut(|data| data.insert_temp(grabbed_id, nearest));
-                }
-                if response.secondary_clicked() {
-                    let close = |point: &[f64; 2]| to_screen(*point).distance(at) <= NOSE_MENU_PIXELS;
-                    let (on_nose, on_tail) = match &lines {
-                        Some(lines) => edge_targets(lines, shown, close),
-                        None => (false, false),
+            if response.secondary_clicked() {
+                let close = |point: &[f64; 2]| to_screen(*point).distance(at) <= NOSE_MENU_PIXELS;
+                let (on_nose, on_tail) = match &lines {
+                    Some(lines) => edge_targets(lines, shown, close),
+                    None => (false, false),
+                };
+                ctx.data_mut(|data| data.insert_temp(target_id, (on_nose, on_tail)));
+            }
+            if let (Some(handle), true, Some(graph)) = (grabbed, response.dragged(), graph.as_ref())
+            {
+                let pointer = [pointer.x, pointer.y];
+                let moved = match handle {
+                    Handle::Nose(handle) => frames.as_ref().map(|frames| {
+                        drag_nose(handle, pointer, &inputs.blade.edges, frames, same)
+                    }),
+                    Handle::Tail(handle) => tail_frames.as_ref().map(|frames| {
+                        drag_tail(handle, pointer, &inputs.blade.edges, frames, same)
+                    }),
+                };
+                if let Some(edges) = moved {
+                    let status: fn(&egui::Context, Option<String>) = match handle {
+                        Handle::Nose(_) => crate::blade_edges::set_status,
+                        Handle::Tail(_) => crate::blade_edges::set_trailing_status,
                     };
-                    ctx.data_mut(|data| data.insert_temp(target_id, (on_nose, on_tail)));
-                }
-                if let (Some(handle), true, Some(graph)) =
-                    (grabbed, response.dragged(), graph.as_ref())
-                {
-                    let pointer = [pointer.x, pointer.y];
-                    let moved = match handle {
-                        Handle::Nose(handle) => frames.as_ref().map(|frames| {
-                            drag_nose(handle, pointer, &inputs.blade.edges, frames, same)
-                        }),
-                        Handle::Tail(handle) => tail_frames.as_ref().map(|frames| {
-                            drag_tail(handle, pointer, &inputs.blade.edges, frames, same)
-                        }),
-                    };
-                    if let Some(edges) = moved {
-                        let status: fn(&egui::Context, Option<String>) = match handle {
-                            Handle::Nose(_) => crate::blade_edges::set_status,
-                            Handle::Tail(_) => crate::blade_edges::set_trailing_status,
-                        };
-                        let mut candidate = inputs.blade.clone();
-                        candidate.edges = edges;
-                        match crate::blade_edges::commit(
-                            outcome, inputs, history, graph, candidate, time,
-                        ) {
-                            Ok(changed) => {
-                                written |= changed;
-                                status(&ctx, None);
-                            }
-                            Err(reason) => {
-                                status(&ctx, Some(format!("No se mueve: {reason}")));
-                            }
+                    let mut candidate = inputs.blade.clone();
+                    candidate.edges = edges;
+                    match crate::blade_edges::commit(
+                        outcome, inputs, history, graph, candidate, time,
+                    ) {
+                        Ok(changed) => {
+                            written |= changed;
+                            status(&ctx, None);
+                        }
+                        Err(reason) => {
+                            status(&ctx, Some(format!("No se mueve: {reason}")));
                         }
                     }
                 }
             }
-            if response.drag_stopped() {
-                ctx.data_mut(|data| data.remove::<Option<Handle>>(grabbed_id));
-            }
-        });
+        }
+        if response.drag_stopped() {
+            ctx.data_mut(|data| data.remove::<Option<Handle>>(grabbed_id));
+        }
+    });
+    let size = egui::vec2(plot.response.rect.right() - origin.x, height);
+    column.paint(ui, origin, size);
     // Clic derecho sobre la nariz o la salida: el tipo del borde.
     let (on_nose, on_tail): (bool, bool) = ctx
         .data(|data| data.get_temp(target_id))
@@ -913,6 +942,21 @@ mod tests {
         crate::blade_inlet::camber_of(&outcome)
             .unwrap()
             .expect("forma 3D")
+    }
+
+    #[test]
+    fn the_profile_range_spans_the_camber_lines() {
+        let (first, last) = profile_x_range(&b1_camber()).expect("hay línea media");
+        assert!(first < last);
+        // Todas las líneas acaban en el origen: el intervalo lo incluye.
+        assert!(first <= 0.0 && last >= 0.0);
+    }
+
+    #[test]
+    fn a_camber_without_lines_has_no_profile_range() {
+        let mut camber = b1_camber();
+        camber.lines.clear();
+        assert_eq!(profile_x_range(&camber), None);
     }
 
     #[test]
@@ -1125,7 +1169,17 @@ mod tests {
             let mut inputs = outcome.inputs.clone();
             let mut history = BetaHistory::default();
             egui::__run_test_ui(|ui| {
-                profile_view(ui, &outcome, &mut inputs, &mut history, &camber, &result, z);
+                let mut pressed = None;
+                profile_view(
+                    ui,
+                    &outcome,
+                    &mut inputs,
+                    &mut history,
+                    &camber,
+                    &result,
+                    z,
+                    &mut crate::blade_tools::Column::new(&[], &mut pressed),
+                );
             });
         }
     }
@@ -1164,6 +1218,7 @@ mod tests {
                         &camber,
                         &solid,
                         outcome.result.selection.blade_count,
+                        &mut crate::blade_tools::Column::new(&[], &mut None),
                     );
                 });
             }
@@ -1258,6 +1313,7 @@ mod tests {
                         &camber,
                         &solid,
                         outcome.result.selection.blade_count,
+                        &mut crate::blade_tools::Column::new(&[], &mut None),
                     );
                 });
             }

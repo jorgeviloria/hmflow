@@ -27,6 +27,8 @@ pub(crate) const RESET_ALL: &str = regular::ERASER;
 pub(crate) const STRAIGHTEN: &str = regular::LINE_SEGMENT;
 pub(crate) const SHAPE: &str = regular::SHAPES;
 pub(crate) const HELP: &str = regular::QUESTION;
+pub(crate) const BACK_TO_GULICH: &str = regular::ARROW_COUNTER_CLOCKWISE;
+pub(crate) const EDGES: &str = regular::PEN_NIB;
 pub(crate) const CUT: &str = regular::SCISSORS;
 pub(crate) const MEASURE: &str = regular::RULER;
 pub(crate) const PERSPECTIVE: &str = regular::CUBE;
@@ -172,6 +174,8 @@ mod tests {
             STRAIGHTEN,
             SHAPE,
             HELP,
+            BACK_TO_GULICH,
+            EDGES,
         ];
         for (index, icon) in all.iter().enumerate() {
             assert!(!icon.is_empty());

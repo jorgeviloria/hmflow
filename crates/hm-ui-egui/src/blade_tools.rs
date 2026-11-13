@@ -11,7 +11,7 @@ pub(crate) const AXIS_LABELS: f32 = 48.0;
 
 /// Lo que se reserva debajo del trazado de β (estado, lectura y desviaciones)
 /// mientras esas líneas no pasan al lienzo.
-pub(crate) const BELOW_BETA: f32 = 120.0;
+pub(crate) const BELOW_PLOT: f32 = 120.0;
 
 /// El alto mínimo de un trazado.
 const MIN_PLOT_HEIGHT: f32 = 160.0;
@@ -27,6 +27,8 @@ pub(crate) enum BladeTool {
     Straighten,
     Shape,
     Help,
+    BackToGulich,
+    Edges,
 }
 
 impl BladeTool {
@@ -37,6 +39,8 @@ impl BladeTool {
             BladeTool::Straighten => icons::STRAIGHTEN,
             BladeTool::Shape => icons::SHAPE,
             BladeTool::Help => icons::HELP,
+            BladeTool::BackToGulich => icons::BACK_TO_GULICH,
+            BladeTool::Edges => icons::EDGES,
         }
     }
 
@@ -47,6 +51,8 @@ impl BladeTool {
             BladeTool::Straighten => "Volver a recta",
             BladeTool::Shape => "Forma y líneas de corriente",
             BladeTool::Help => "Ayuda",
+            BladeTool::BackToGulich => "Volver a Gülich",
+            BladeTool::Edges => "Espesor, entrada y salida",
         }
     }
 
@@ -62,8 +68,31 @@ impl BladeTool {
                  desviaciones, en una ventana"
             }
             BladeTool::Help => "Ayuda de la gráfica: llega en un paso posterior de esta etapa",
+            BladeTool::BackToGulich => {
+                "Volver a Gülich: borra los nodos guardados; la curva vuelve a seguir al diseño."
+            }
+            BladeTool::Edges => {
+                "Espesor, entrada y salida: llega en el siguiente paso de esta etapa"
+            }
         }
     }
+}
+
+fn specs(list: &[(BladeTool, bool)]) -> Vec<(BladeTool, ToolSpec)> {
+    list.iter()
+        .map(|&(tool, enabled)| {
+            (
+                tool,
+                ToolSpec {
+                    icon: tool.icon(),
+                    label: tool.label(),
+                    help: tool.help(),
+                    enabled,
+                    selected: false,
+                },
+            )
+        })
+        .collect()
 }
 
 /// Las herramientas de la pestaña β(r), con su estado.
@@ -72,28 +101,30 @@ pub(crate) fn beta_tools(
     can_redo: bool,
     has_bow: bool,
 ) -> Vec<(BladeTool, ToolSpec)> {
-    [
+    specs(&[
         (BladeTool::Undo, can_undo),
         (BladeTool::Redo, can_redo),
         (BladeTool::Straighten, has_bow),
         (BladeTool::Shape, true),
         // Se enciende en la tarea que le da su texto.
         (BladeTool::Help, false),
-    ]
-    .into_iter()
-    .map(|(tool, enabled)| {
-        (
-            tool,
-            ToolSpec {
-                icon: tool.icon(),
-                label: tool.label(),
-                help: tool.help(),
-                enabled,
-                selected: false,
-            },
-        )
-    })
-    .collect()
+    ])
+}
+
+/// Las herramientas de Espesor y bordes y de Perfil.
+pub(crate) fn edge_tools(
+    can_undo: bool,
+    can_redo: bool,
+    thickness_edited: bool,
+) -> Vec<(BladeTool, ToolSpec)> {
+    specs(&[
+        (BladeTool::Undo, can_undo),
+        (BladeTool::Redo, can_redo),
+        (BladeTool::BackToGulich, thickness_edited),
+        // Se encienden en las tareas que les dan su modal y su texto.
+        (BladeTool::Edges, false),
+        (BladeTool::Help, false),
+    ])
 }
 
 /// El alto del trazado: lo que queda, menos lo que se reserva debajo, con un
@@ -115,6 +146,28 @@ pub(crate) fn with_left_room(x0: f64, x1: f64) -> f64 {
         x0.min(x1) - LEFT_ROOM * span
     } else {
         x0
+    }
+}
+
+/// Las herramientas de una pestaña y dónde se anota la que se pulsó: lo que
+/// las gráficas necesitan para pintar su columna.
+pub(crate) struct Column<'a> {
+    tools: &'a [(BladeTool, ToolSpec)],
+    pressed: &'a mut Option<BladeTool>,
+}
+
+impl<'a> Column<'a> {
+    pub(crate) fn new(
+        tools: &'a [(BladeTool, ToolSpec)],
+        pressed: &'a mut Option<BladeTool>,
+    ) -> Self {
+        Self { tools, pressed }
+    }
+
+    /// Pinta la columna sobre el trazado que empieza en `origin` y ocupa
+    /// `size`, y anota la herramienta pulsada.
+    pub(crate) fn paint(&mut self, ui: &mut egui::Ui, origin: egui::Pos2, size: egui::Vec2) {
+        *self.pressed = paint_column(ui, origin, size, self.tools).or(*self.pressed);
     }
 }
 
@@ -166,6 +219,34 @@ mod tests {
                 (BladeTool::Straighten, false)
             ]
         );
+    }
+
+    #[test]
+    fn edge_tools_enable_follows_history_and_thickness_edits() {
+        let none = edge_tools(false, false, false);
+        assert_eq!(
+            enabled(&none)[..3],
+            [
+                (BladeTool::Undo, false),
+                (BladeTool::Redo, false),
+                (BladeTool::BackToGulich, false)
+            ]
+        );
+        let all = edge_tools(true, true, true);
+        assert!(enabled(&all)[..3].iter().all(|(_, on)| *on));
+        assert!(!edge_tools(true, true, false)[2].1.enabled);
+    }
+
+    #[test]
+    fn edge_tools_have_distinct_icons_and_labels() {
+        let tools = edge_tools(true, true, true);
+        for (index, (_, spec)) in tools.iter().enumerate() {
+            assert!(!spec.icon.is_empty() && !spec.help.is_empty());
+            for (_, other) in &tools[..index] {
+                assert_ne!(spec.icon, other.icon);
+                assert_ne!(spec.label, other.label);
+            }
+        }
     }
 
     #[test]

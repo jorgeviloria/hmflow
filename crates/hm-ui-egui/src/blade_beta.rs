@@ -492,25 +492,18 @@ pub(super) fn blade_beta_view(
     };
     // En β(r) las herramientas van en la columna sobre la gráfica; las demás
     // pestañas conservan por ahora la fila de botones.
-    let tools = crate::blade_tools::beta_tools(history.can_undo(), history.can_redo(), has_bow);
+    let tools = if is_beta {
+        crate::blade_tools::beta_tools(history.can_undo(), history.can_redo(), has_bow)
+    } else {
+        crate::blade_tools::edge_tools(
+            history.can_undo(),
+            history.can_redo(),
+            inputs.blade.thickness.is_edited(),
+        )
+    };
     let mut pressed: Option<crate::blade_tools::BladeTool> = None;
     let (mut undo_req, mut redo_req, mut flat_req) = (undo_key, redo_keys, false);
-    if !is_beta {
-        ui.horizontal(|ui| {
-            let undo = ui.add_enabled(history.can_undo(), egui::Button::new("Deshacer"));
-            let redo = ui.add_enabled(history.can_redo(), egui::Button::new("Rehacer"));
-            let flat = ui
-                .add_enabled(has_bow, egui::Button::new("Volver a recta"))
-                .on_hover_text(if three_d {
-                    "Pone a cero las cuatro manijas de cubo y tapa; los extremos no se tocan."
-                } else {
-                    "Vacía las dos desviaciones; los extremos no se tocan."
-                });
-            undo_req |= undo.clicked();
-            redo_req |= redo.clicked();
-            flat_req |= flat.clicked();
-        });
-    }
+    let mut column = crate::blade_tools::Column::new(&tools, &mut pressed);
     match &camber {
         Ok(Some(camber)) => {
             // Una vez por fotograma: la vista «Perfil» y el panel comparten el
@@ -534,12 +527,16 @@ pub(super) fn blade_beta_view(
             }
             match chart {
                 crate::blade_development::BladeChart::Beta => {
-                    edited |=
-                        beta_3d_plot(ui, outcome, inputs, history, camber, &tools, &mut pressed);
+                    edited |= beta_3d_plot(ui, outcome, inputs, history, camber, &mut column);
                 }
                 crate::blade_development::BladeChart::Thickness => {
                     edited |= crate::blade_thickness::thickness_view(
-                        ui, outcome, inputs, history, camber,
+                        ui,
+                        outcome,
+                        inputs,
+                        history,
+                        camber,
+                        &mut column,
                     );
                 }
                 crate::blade_development::BladeChart::Profile => {
@@ -560,6 +557,7 @@ pub(super) fn blade_beta_view(
                         camber,
                         &solid,
                         outcome.result.selection.blade_count,
+                        &mut column,
                     );
                 }
             }
@@ -570,8 +568,8 @@ pub(super) fn blade_beta_view(
             ui.label(format!("Sin línea media 3D: {message}."));
             if is_beta {
                 let origin = ui.cursor().min;
-                let size = egui::vec2(ui.available_width(), crate::blade_tools::BELOW_BETA);
-                pressed = crate::blade_tools::paint_column(ui, origin, size, &tools).or(pressed);
+                let size = egui::vec2(ui.available_width(), crate::blade_tools::BELOW_PLOT);
+                column.paint(ui, origin, size);
             }
         }
         Ok(None) => {
@@ -589,7 +587,7 @@ pub(super) fn blade_beta_view(
             // no se tocan.
             edited |= crate::blade_edges::leading_row(ui, outcome, inputs, history, None);
             edited |= crate::blade_edges::trailing_row(ui, outcome, inputs, history, None);
-            edited |= beta_2d_plot(ui, outcome, inputs, history, &tools, &mut pressed);
+            edited |= beta_2d_plot(ui, outcome, inputs, history, &mut column);
         }
     }
     use crate::blade_tools::BladeTool;
@@ -598,7 +596,11 @@ pub(super) fn blade_beta_view(
         Some(BladeTool::Redo) => redo_req = true,
         Some(BladeTool::Straighten) => flat_req = true,
         Some(BladeTool::Shape) => *modal = Some(crate::blade_modals::BladeModal::Shape),
-        Some(BladeTool::Help) | None => {}
+        Some(BladeTool::BackToGulich) => {
+            crate::blade_thickness::back_to_gulich(inputs, history, ui.input(|input| input.time));
+            edited = true;
+        }
+        Some(BladeTool::Help | BladeTool::Edges) | None => {}
     }
     if is_beta && *modal == Some(crate::blade_modals::BladeModal::Shape) {
         let (outcome, wrote) = crate::blade_modals::shape_modal(ui.ctx(), inputs, history);
@@ -766,8 +768,7 @@ fn beta_3d_plot(
     inputs: &mut Inputs,
     history: &mut BetaHistory,
     camber: &BladeCamber,
-    tools: &[(crate::blade_tools::BladeTool, crate::icons::ToolSpec)],
-    pressed: &mut Option<crate::blade_tools::BladeTool>,
+    column: &mut crate::blade_tools::Column<'_>,
 ) -> bool {
     let graph = BetaGraph3d::of(outcome, camber);
     ui.label(
@@ -785,7 +786,7 @@ fn beta_3d_plot(
     let style = Style::new(BETA_3D_X, BETA_AXIS);
     let origin = ui.cursor().min;
     let height =
-        crate::blade_tools::plot_height(ui.available_height(), crate::blade_tools::BELOW_BETA);
+        crate::blade_tools::plot_height(ui.available_height(), crate::blade_tools::BELOW_PLOT);
     let [first, last] = graph.wall(Wall::Hub).straight();
     let shown = chart::plot("blade_beta_3d", &style, palette)
         .height(height)
@@ -825,7 +826,7 @@ fn beta_3d_plot(
             }
         });
     let size = egui::vec2(shown.response.rect.right() - origin.x, height);
-    *pressed = crate::blade_tools::paint_column(ui, origin, size, tools).or(*pressed);
+    column.paint(ui, origin, size);
     chart_export::context_menu(&shown.response, || {
         let series = beta_3d_series(&graph, palette);
         Exportable {
@@ -868,8 +869,7 @@ fn beta_2d_plot(
     outcome: &Outcome,
     inputs: &mut Inputs,
     history: &mut BetaHistory,
-    tools: &[(crate::blade_tools::BladeTool, crate::icons::ToolSpec)],
-    pressed: &mut Option<crate::blade_tools::BladeTool>,
+    column: &mut crate::blade_tools::Column<'_>,
 ) -> bool {
     let graph = graph_of(outcome);
     let mut edited = false;
@@ -888,7 +888,7 @@ fn beta_2d_plot(
     let style = Style::new(BETA_2D_X, BETA_AXIS);
     let origin = ui.cursor().min;
     let height =
-        crate::blade_tools::plot_height(ui.available_height(), crate::blade_tools::BELOW_BETA);
+        crate::blade_tools::plot_height(ui.available_height(), crate::blade_tools::BELOW_PLOT);
     let [first, last] = graph.straight();
     let shown = chart::plot("blade_beta", &style, palette)
         .height(height)
@@ -925,7 +925,7 @@ fn beta_2d_plot(
             }
         });
     let size = egui::vec2(shown.response.rect.right() - origin.x, height);
-    *pressed = crate::blade_tools::paint_column(ui, origin, size, tools).or(*pressed);
+    column.paint(ui, origin, size);
     chart_export::context_menu(&shown.response, || {
         let series = beta_series(&graph, palette);
         Exportable {

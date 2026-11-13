@@ -1,5 +1,5 @@
 //! Modal de Configuración: apariencia (tema, tipografía, tamaño de letra y
-//! barras de herramientas). Los cambios se ven al momento; no hay «Aplicar».
+//! barras de herramientas) y la unidad con que arranca cada caja vacía. Los cambios se ven al momento; no hay «Aplicar».
 
 use eframe::egui;
 use egui::RichText;
@@ -8,8 +8,22 @@ use crate::fonts::{self, Weight};
 use crate::icons::{self, icon_button};
 use crate::settings::{Settings, TextSize, ToolbarStyle, Typeface};
 use crate::theme;
+use crate::unit_field::Magnitude;
 
 const WIDTH: f32 = 640.0;
+
+/// Las filas de «Unidades»: nombre y magnitud.
+const UNIT_ROWS: [(&str, Magnitude); 9] = [
+    ("Caudal", Magnitude::Flow),
+    ("Altura de elevación", Magnitude::Head),
+    ("Velocidad de giro", Magnitude::Speed),
+    ("Longitud", Magnitude::Length),
+    ("Rugosidad", Magnitude::FineLength),
+    ("Presión", Magnitude::Pressure),
+    ("Columna de líquido", Magnitude::Column),
+    ("Área", Magnitude::Area),
+    ("Ángulo", Magnitude::Angle),
+];
 
 /// Lo que pasó en este fotograma.
 pub(crate) struct ModalOutcome {
@@ -84,6 +98,32 @@ pub(crate) fn settings_modal(
                         (ToolbarStyle::IconsOnly, ToolbarStyle::IconsOnly.label()),
                     ],
                 );
+            });
+        ui.add_space(12.0);
+        ui.label(
+            RichText::new("Unidades")
+                .family(fonts::family(Weight::Semibold))
+                .color(theme::palette(ui.ctx()).text_weak),
+        );
+        ui.label(
+            RichText::new("La que usa una caja vacía. Lo ya escrito conserva su unidad.")
+                .small()
+                .weak(),
+        );
+        ui.add_space(4.0);
+        egui::Grid::new("settings_units")
+            .num_columns(2)
+            .spacing([24.0, 10.0])
+            .show(ui, |ui| {
+                for (name, magnitude) in UNIT_ROWS {
+                    let Some(mut unit) = settings.units.get(magnitude) else {
+                        continue;
+                    };
+                    let options = magnitude.units().iter().map(|u| (u.symbol, u.label));
+                    let options: Vec<(&str, &str)> = options.collect();
+                    row(ui, name, &mut unit, &options);
+                    settings.units.set(magnitude, unit);
+                }
             });
         ui.add_space(12.0);
         if let Some(error) = error {

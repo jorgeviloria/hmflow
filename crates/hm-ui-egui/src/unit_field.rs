@@ -306,6 +306,10 @@ pub(crate) fn unit_field(
             .unit
             .clone()
             .or(remembered)
+            .or_else(|| {
+                let prefs = crate::settings::UnitPrefs::current(ui.ctx());
+                crate::settings::preferred(spec.magnitude, &prefs).map(str::to_string)
+            })
             .unwrap_or_else(|| list[0].symbol.to_string())
     };
     let message_id = id.with("message");
@@ -958,5 +962,47 @@ mod interaction {
         h.click(at, &mut f);
         drop(f);
         assert_eq!(t, "12.0");
+    }
+
+    #[test]
+    fn changing_the_preference_does_not_rewrite_fixed_text() {
+        use crate::settings::UnitPrefs;
+        let v = view(Magnitude::Flow, Empty::Required, None);
+
+        // Caja vacía: la unidad preferida es la que se escribe.
+        let mut h = H::new();
+        UnitPrefs {
+            flow: "gpm",
+            ..UnitPrefs::default()
+        }
+        .publish(&h.ctx);
+        let mut t = String::new();
+        let mut f = |ui: &mut egui::Ui| {
+            unit_field(ui, "q", &v, &mut t);
+        };
+        h.frame(vec![], &mut f);
+        h.frame(vec![], &mut f);
+        typed(&mut h, "12", &mut f);
+        drop(f);
+        assert_eq!(t, "12 gpm");
+
+        // Texto ya fijado: cambiar la preferencia ni lo toca ni lo da por cambiado.
+        let mut h = H::new();
+        let mut t = "1060 m3/h".to_string();
+        let mut changed = false;
+        let mut f = |ui: &mut egui::Ui| changed |= unit_field(ui, "q", &v, &mut t);
+        h.frame(vec![], &mut f);
+        drop(f);
+        UnitPrefs {
+            flow: "l/s",
+            ..UnitPrefs::default()
+        }
+        .publish(&h.ctx);
+        let mut f = |ui: &mut egui::Ui| changed |= unit_field(ui, "q", &v, &mut t);
+        h.frame(vec![], &mut f);
+        h.frame(vec![], &mut f);
+        drop(f);
+        assert!(!changed);
+        assert_eq!(t, "1060 m3/h");
     }
 }

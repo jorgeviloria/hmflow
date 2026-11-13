@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use eframe::egui;
 use serde_json::{Map, Value};
 
+use crate::unit_field::Magnitude;
+
 /// Familia tipográfica de la interfaz.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum Typeface {
@@ -109,12 +111,119 @@ impl ToolbarStyle {
     }
 }
 
+/// La unidad con la que arranca cada caja vacía, por magnitud. Es el símbolo de
+/// la lista de `Magnitude::units` (`"m3/h"`). Nunca reescribe un campo que ya
+/// tiene valor: ese conserva la suya.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UnitPrefs {
+    pub flow: &'static str,
+    pub head: &'static str,
+    pub speed: &'static str,
+    pub length: &'static str,
+    pub fine_length: &'static str,
+    pub pressure: &'static str,
+    pub column: &'static str,
+    pub area: &'static str,
+    pub angle: &'static str,
+}
+
+/// Las magnitudes con unidad preferida, con su clave en `config.json`.
+pub(crate) const UNIT_KEYS: [(&str, Magnitude); 9] = [
+    ("flow", Magnitude::Flow),
+    ("head", Magnitude::Head),
+    ("speed", Magnitude::Speed),
+    ("length", Magnitude::Length),
+    ("fine_length", Magnitude::FineLength),
+    ("pressure", Magnitude::Pressure),
+    ("column", Magnitude::Column),
+    ("area", Magnitude::Area),
+    ("angle", Magnitude::Angle),
+];
+
+impl Default for UnitPrefs {
+    /// La de fábrica: la primera unidad de cada lista.
+    fn default() -> Self {
+        let first = |magnitude: Magnitude| magnitude.units()[0].symbol;
+        Self {
+            flow: first(Magnitude::Flow),
+            head: first(Magnitude::Head),
+            speed: first(Magnitude::Speed),
+            length: first(Magnitude::Length),
+            fine_length: first(Magnitude::FineLength),
+            pressure: first(Magnitude::Pressure),
+            column: first(Magnitude::Column),
+            area: first(Magnitude::Area),
+            angle: first(Magnitude::Angle),
+        }
+    }
+}
+
+impl UnitPrefs {
+    pub(crate) fn get(&self, magnitude: Magnitude) -> Option<&'static str> {
+        Some(match magnitude {
+            Magnitude::Flow => self.flow,
+            Magnitude::Head => self.head,
+            Magnitude::Speed => self.speed,
+            Magnitude::Length => self.length,
+            Magnitude::FineLength => self.fine_length,
+            Magnitude::Pressure => self.pressure,
+            Magnitude::Column => self.column,
+            Magnitude::Area => self.area,
+            Magnitude::Angle => self.angle,
+            Magnitude::AngleBare
+            | Magnitude::Temperature
+            | Magnitude::Fraction
+            | Magnitude::Count => return None,
+        })
+    }
+
+    pub(crate) fn set(&mut self, magnitude: Magnitude, symbol: &'static str) {
+        match magnitude {
+            Magnitude::Flow => self.flow = symbol,
+            Magnitude::Head => self.head = symbol,
+            Magnitude::Speed => self.speed = symbol,
+            Magnitude::Length => self.length = symbol,
+            Magnitude::FineLength => self.fine_length = symbol,
+            Magnitude::Pressure => self.pressure = symbol,
+            Magnitude::Column => self.column = symbol,
+            Magnitude::Area => self.area = symbol,
+            Magnitude::Angle => self.angle = symbol,
+            Magnitude::AngleBare
+            | Magnitude::Temperature
+            | Magnitude::Fraction
+            | Magnitude::Count => {}
+        }
+    }
+
+    fn id() -> egui::Id {
+        egui::Id::NULL.with("unit_prefs")
+    }
+
+    /// Las deja en el contexto para que los campos las lean sin cablearlas por
+    /// cada pantalla.
+    pub(crate) fn publish(&self, ctx: &egui::Context) {
+        ctx.data_mut(|data| data.insert_temp(Self::id(), self.clone()));
+    }
+
+    /// Las publicadas, o las de fábrica si nadie las publicó.
+    pub(crate) fn current(ctx: &egui::Context) -> Self {
+        ctx.data(|data| data.get_temp(Self::id()))
+            .unwrap_or_default()
+    }
+}
+
+/// La unidad preferida de una magnitud; `None` si no tiene selector.
+pub(crate) fn preferred(magnitude: Magnitude, prefs: &UnitPrefs) -> Option<&'static str> {
+    prefs.get(magnitude)
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct Settings {
     pub theme: egui::ThemePreference,
     pub typeface: Typeface,
     pub text_size: TextSize,
     pub toolbar: ToolbarStyle,
+    pub units: UnitPrefs,
 }
 
 fn theme_key(theme: egui::ThemePreference) -> &'static str {
@@ -184,6 +293,26 @@ impl Settings {
         if let Some(style) = field(&object, "toolbar", ToolbarStyle::from_key, &mut warnings) {
             settings.toolbar = style;
         }
+        match object.get("units") {
+            None => {}
+            Some(Value::Object(units)) => {
+                for (key, magnitude) in UNIT_KEYS {
+                    let known = |text: &str| {
+                        magnitude
+                            .units()
+                            .iter()
+                            .find(|unit| unit.symbol == text)
+                            .map(|unit| unit.symbol)
+                    };
+                    if let Some(symbol) = field(units, key, known, &mut warnings) {
+                        settings.units.set(magnitude, symbol);
+                    }
+                }
+            }
+            Some(other) => warnings.push(format!(
+                "config.json: no entiendo `units` ({other}); uso las de fábrica"
+            )),
+        }
         (settings, warnings)
     }
 
@@ -194,6 +323,10 @@ impl Settings {
             "typeface": self.typeface.key(),
             "text_size": self.text_size.key(),
             "toolbar": self.toolbar.key(),
+            "units": UNIT_KEYS.map(|(key, magnitude)| (key, self.units.get(magnitude)))
+                .into_iter()
+                .map(|(key, symbol)| (key.to_string(), Value::from(symbol)))
+                .collect::<Map<String, Value>>(),
         });
         serde_json::to_string_pretty(&value).unwrap_or_default() + "\n"
     }
@@ -245,6 +378,7 @@ impl Settings {
         crate::fonts::install(ctx, self.typeface);
         crate::theme::install(ctx, self.text_size);
         ctx.set_theme(self.theme);
+        self.units.publish(ctx);
     }
 }
 
@@ -410,6 +544,7 @@ mod tests {
                             typeface,
                             text_size,
                             toolbar,
+                            units: UnitPrefs::default(),
                         };
                         assert_eq!(Settings::from_json(&s.to_json()), (s, vec![]));
                     }
@@ -500,6 +635,7 @@ mod tests {
             typeface: Typeface::Inter,
             text_size: TextSize::Large,
             toolbar: ToolbarStyle::IconsOnly,
+            units: non_factory_units(),
         };
         save(&path, &s).unwrap();
         assert_eq!(load(&path), s);
@@ -576,7 +712,92 @@ mod tests {
                 typeface: Typeface::SourceSans,
                 text_size: TextSize::Large,
                 toolbar: ToolbarStyle::IconsOnly,
+                ..Settings::default()
             }
         );
+    }
+
+    fn non_factory_units() -> UnitPrefs {
+        UnitPrefs {
+            flow: "gpm",
+            head: "ft",
+            speed: "1/s",
+            length: "in",
+            fine_length: "in",
+            pressure: "psi",
+            column: "ft",
+            area: "cm2",
+            angle: "rad",
+        }
+    }
+
+    #[test]
+    fn units_save_then_load() {
+        let settings = Settings {
+            units: non_factory_units(),
+            ..Settings::default()
+        };
+        let (back, warnings) = Settings::from_json(&settings.to_json());
+        assert_eq!(back, settings);
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
+
+    #[test]
+    fn unknown_unit_in_the_file_falls_back_to_factory() {
+        let (s, warnings) = Settings::from_json(
+            r#"{"theme":"dark","units":{"flow":"furlong","head":"ft","angle":"deg"}}"#,
+        );
+        assert_eq!(s.theme, Theme::Dark);
+        assert_eq!(s.units.flow, "m3/h");
+        assert_eq!(s.units.head, "ft");
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("flow"), "{warnings:?}");
+        // Un símbolo válido pero de otra magnitud tampoco vale.
+        let (s, warnings) = Settings::from_json(r#"{"units":{"flow":"mm"}}"#);
+        assert_eq!(s.units.flow, "m3/h");
+        assert_eq!(warnings.len(), 1);
+    }
+
+    #[test]
+    fn file_without_units_is_factory() {
+        let (s, warnings) = Settings::from_json(r#"{"theme":"dark"}"#);
+        assert_eq!(s.units, UnitPrefs::default());
+        assert!(warnings.is_empty());
+    }
+
+    #[test]
+    fn with_screenshot_the_units_are_factory() {
+        let dir = scratch("capture-units");
+        let path = dir.join("Library/Application Support/hmflow/config.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, r#"{"units":{"flow":"gpm"}}"#).unwrap();
+        let home = dir.to_string_lossy().into_owned();
+        let env = env_of(&[("HOME", &home), ("HMF_SCREENSHOT", "x.ppm")]);
+        let (s, _) = startup(Os::Mac, &env);
+        assert_eq!(s.units, UnitPrefs::default());
+    }
+
+    #[test]
+    fn the_factory_unit_is_the_first_of_each_list() {
+        use crate::unit_field::Magnitude;
+        let factory = UnitPrefs::default();
+        for magnitude in [
+            Magnitude::Flow,
+            Magnitude::Head,
+            Magnitude::Speed,
+            Magnitude::Length,
+            Magnitude::FineLength,
+            Magnitude::Pressure,
+            Magnitude::Column,
+            Magnitude::Area,
+            Magnitude::Angle,
+        ] {
+            assert_eq!(
+                preferred(magnitude, &factory),
+                Some(magnitude.units()[0].symbol),
+                "{magnitude:?}"
+            );
+        }
+        assert_eq!(preferred(Magnitude::Fraction, &factory), None);
     }
 }

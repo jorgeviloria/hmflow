@@ -347,6 +347,13 @@ pub(crate) fn paginate(
             Some(next) if rows[index].is_heading() => height + row_gap + row_height(next),
             _ => height,
         };
+        // Nada colocado aún en la primera página y lo que sigue no cabe en ella
+        // aunque sí en una entera: la primera queda solo con la cabecera.
+        if pages.is_empty() && cursor == 0 && need > room && need <= capacity {
+            pages.push(0..0);
+            (used, room) = (0.0, capacity);
+            continue;
+        }
         let gap = if cursor > start { row_gap } else { 0.0 };
         if cursor > start && used + gap + need > room {
             pages.push(start..cursor);
@@ -357,7 +364,7 @@ pub(crate) fn paginate(
         cursor += rows[index].len();
         index += 1;
         // Título y fila no caben ni en una página entera: van juntos igual.
-        if need > room && rows[index - 1].is_heading() && index < rows.len() {
+        if need > capacity && rows[index - 1].is_heading() && index < rows.len() {
             used += row_gap + row_height(&rows[index]);
             cursor += rows[index].len();
             index += 1;
@@ -365,6 +372,39 @@ pub(crate) fn paginate(
     }
     pages.push(start..cursor);
     pages
+}
+
+/// El desfase de la zona horaria local respecto a UTC, en segundos. Se pide
+/// una sola vez al sistema (`date +%z`); si no se puede, 0 (UTC).
+pub(crate) fn local_offset_seconds() -> i64 {
+    static OFFSET: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+    *OFFSET.get_or_init(|| {
+        std::process::Command::new("date")
+            .arg("+%z")
+            .output()
+            .ok()
+            .and_then(|output| String::from_utf8(output.stdout).ok())
+            .and_then(|text| parse_offset(text.trim()))
+            .unwrap_or(0)
+    })
+}
+
+/// «-0500» → -18000, «+0530» → 19800.
+pub(crate) fn parse_offset(text: &str) -> Option<i64> {
+    let (sign, digits) = match text.split_at_checked(1)? {
+        ("+", rest) => (1, rest),
+        ("-", rest) => (-1, rest),
+        _ => return None,
+    };
+    if digits.len() != 4 || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let hours: i64 = digits[..2].parse().ok()?;
+    let minutes: i64 = digits[2..].parse().ok()?;
+    if hours > 14 || minutes > 59 {
+        return None;
+    }
+    Some(sign * (hours * 3600 + minutes * 60))
 }
 
 /// «13-nov-2026» a partir de segundos Unix (UTC), sin dependencias.
@@ -816,6 +856,46 @@ mod tests {
         ];
         let pages = paginate(&blocks, 70.0, 70.0, 5.0, &height);
         assert_eq!(pages, vec![0..1, 1..3]);
+    }
+
+    #[test]
+    fn a_first_row_that_only_fits_a_whole_page_leaves_a_cover_page() {
+        // La primera página tiene 50 de sitio, las demás 100; la fila mide 80.
+        let blocks = vec![Block::Notes(vec![]), Block::Notes(vec![])];
+        let pages = paginate(&blocks, 50.0, 100.0, 5.0, &|_| 80.0);
+        assert_eq!(pages, vec![0..0, 0..1, 1..2]);
+    }
+
+    #[test]
+    fn a_heading_and_its_row_that_only_fit_a_whole_page_skip_the_first_page() {
+        let blocks = vec![Block::Heading("x".into()), Block::Notes(vec![])];
+        let pages = paginate(&blocks, 60.0, 100.0, 5.0, &|row| {
+            if row.is_heading() { 10.0 } else { 70.0 }
+        });
+        // 10 + 5 + 70 = 85: no cabe en 60 pero sí en 100.
+        assert_eq!(pages, vec![0..0, 0..2]);
+    }
+
+    #[test]
+    fn an_oversize_row_still_stays_on_the_first_page() {
+        let blocks = vec![Block::Notes(vec![])];
+        let pages = paginate(&blocks, 50.0, 100.0, 5.0, &|_| 500.0);
+        assert_eq!(pages, vec![0..1]);
+    }
+
+    #[test]
+    fn the_local_offset_parses_like_date_prints_it() {
+        assert_eq!(parse_offset("-0500"), Some(-18_000));
+        assert_eq!(parse_offset("+0530"), Some(19_800));
+        assert_eq!(parse_offset("+0000"), Some(0));
+        assert_eq!(parse_offset("UTC"), None);
+        assert_eq!(parse_offset("-05:00"), None);
+        assert_eq!(parse_offset("+9900"), None);
+        assert_eq!(parse_offset(""), None);
+        // A las 20:00 de Colombia del 13-nov ya es 14-nov en UTC.
+        let utc_evening = 1_794_528_000 + 25 * 3600; // 14-nov 01:00 UTC
+        assert_eq!(civil_date(utc_evening), "14-nov-2026");
+        assert_eq!(civil_date(utc_evening - 5 * 3600), "13-nov-2026");
     }
 
     #[test]

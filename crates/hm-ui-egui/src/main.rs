@@ -378,13 +378,14 @@ impl App {
             }
             report_modals::Modal::Export => {
                 let availability =
-                    report_modals::Availability::of(self.outcome.is_some(), &self.report.selection);
+                    report_modals::Availability::of(self.report_design(), &self.report.selection);
                 let project = self.session.project_name();
                 let (close, asked) = report_modals::export_modal(ctx, availability, &project);
                 if let Some(format) = asked {
                     let prefs = settings::UnitPrefs::current(ctx);
+                    let design = self.report_design();
                     let doc = report_preview::build_doc(
-                        self.outcome.as_ref(),
+                        self.outcome.as_ref().filter(|_| design.reason().is_none()),
                         &self.report.selection,
                         &project,
                         &self.registry,
@@ -397,6 +398,15 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Si el diseño en memoria sirve para el reporte: tras un cálculo fallido se
+    /// conserva el resultado anterior, pero ya no corresponde a las entradas.
+    fn report_design(&self) -> report_modals::Design {
+        report_modals::Design::of(
+            self.outcome.is_some(),
+            !self.errors.is_empty() || self.stale(),
+        )
     }
 
     /// Los resultados mostrados no corresponden a las entradas actuales.
@@ -472,17 +482,20 @@ impl eframe::App for App {
             }
             if pane == Pane::Preview {
                 let prefs = settings::UnitPrefs::current(ui.ctx());
+                let design = self.report_design();
                 let doc = report_preview::build_doc(
-                    self.outcome.as_ref(),
+                    self.outcome.as_ref().filter(|_| design.reason().is_none()),
                     &self.report.selection,
                     &self.session.project_name(),
                     &self.registry,
                     &prefs,
                 );
-                let reason = report_preview::empty_text(
-                    self.outcome.is_some(),
-                    self.report.selection.is_empty(),
-                );
+                let reason = report_preview::empty_text(design, self.report.selection.is_empty());
+                // Con un modal encima, las teclas de página no son de la hoja.
+                self.report.modal_open = self.report_modal.is_some()
+                    || self.warnings_open
+                    || self.formulas_open
+                    || self.settings_open;
                 if let Some(modal) = report_preview::show(
                     ui,
                     doc.as_ref(),

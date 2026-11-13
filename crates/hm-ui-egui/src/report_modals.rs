@@ -45,6 +45,36 @@ pub(crate) fn request_export(order: bool, modal: &mut Option<Modal>) {
     }
 }
 
+/// Si el diseño que hay en memoria sirve para el reporte.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Design {
+    /// No hay resultado todavía.
+    Missing,
+    /// Hay un resultado viejo: las entradas actuales tienen errores o cambiaron
+    /// y el cálculo no se rehízo.
+    Outdated,
+    Current,
+}
+
+impl Design {
+    pub(crate) fn of(has_outcome: bool, outdated: bool) -> Self {
+        match (has_outcome, outdated) {
+            (false, _) => Design::Missing,
+            (true, true) => Design::Outdated,
+            (true, false) => Design::Current,
+        }
+    }
+
+    /// Por qué no hay reporte, si no lo hay.
+    pub(crate) fn reason(self) -> Option<&'static str> {
+        match self {
+            Design::Missing => Some(NO_DESIGN),
+            Design::Outdated => Some(OUTDATED),
+            Design::Current => None,
+        }
+    }
+}
+
 /// Qué formatos se pueden guardar ahora y, si no, por qué.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Availability {
@@ -53,15 +83,16 @@ pub(crate) struct Availability {
 }
 
 const NO_DESIGN: &str = "Sin diseño todavía: corrige las entradas";
+const OUTDATED: &str = "Las entradas tienen errores o cambiaron: corrígelas en el paso 1";
 const NO_SECTIONS: &str = "Marca al menos una sección";
 
 impl Availability {
     /// El HTML pide diseño y alguna sección; el JSON, solo diseño.
-    pub(crate) fn of(has_outcome: bool, selection: &Selection) -> Self {
-        if !has_outcome {
+    pub(crate) fn of(design: Design, selection: &Selection) -> Self {
+        if let Some(reason) = design.reason() {
             return Self {
-                html: Err(NO_DESIGN),
-                json: Err(NO_DESIGN),
+                html: Err(reason),
+                json: Err(reason),
             };
         }
         Self {
@@ -307,7 +338,7 @@ mod tests {
 
     #[test]
     fn export_is_disabled_without_a_design_and_says_why() {
-        let availability = Availability::of(false, &Selection::default());
+        let availability = Availability::of(Design::Missing, &Selection::default());
         for format in [Format::Html, Format::Json, Format::Both] {
             assert_eq!(availability.allows(format), Err(NO_DESIGN), "{format:?}");
         }
@@ -315,7 +346,7 @@ mod tests {
 
     #[test]
     fn export_is_disabled_with_no_sections_and_says_why() {
-        let availability = Availability::of(true, &none_selected());
+        let availability = Availability::of(Design::Current, &none_selected());
         assert_eq!(availability.allows(Format::Html), Err(NO_SECTIONS));
         assert_eq!(availability.allows(Format::Both), Err(NO_SECTIONS));
         // El JSON es el informe entero: no depende de las secciones.
@@ -323,8 +354,23 @@ mod tests {
     }
 
     #[test]
+    fn export_is_disabled_with_an_outdated_design_and_says_why() {
+        assert_eq!(Design::of(true, true), Design::Outdated);
+        assert_eq!(Design::of(false, true), Design::Missing);
+        assert_eq!(Design::of(true, false), Design::Current);
+        let availability = Availability::of(Design::Outdated, &Selection::default());
+        for format in [Format::Html, Format::Json, Format::Both] {
+            let reason = availability.allows(format).unwrap_err();
+            assert!(
+                reason.contains("errores o cambiaron"),
+                "{format:?}: {reason}"
+            );
+        }
+    }
+
+    #[test]
     fn export_is_available_with_a_design_and_sections() {
-        let availability = Availability::of(true, &Selection::default());
+        let availability = Availability::of(Design::Current, &Selection::default());
         for format in [Format::Html, Format::Json, Format::Both] {
             assert_eq!(availability.allows(format), Ok(()), "{format:?}");
         }
@@ -472,7 +518,7 @@ mod tests {
         assert!(sections_closed);
 
         let ctx = context();
-        let availability = Availability::of(true, &Selection::default());
+        let availability = Availability::of(Design::Current, &Selection::default());
         let mut export_closed = false;
         frame(&ctx, vec![], |ctx| {
             export_closed |= export_modal(ctx, availability, "p").0;
@@ -487,7 +533,7 @@ mod tests {
     #[test]
     fn the_export_modal_opens_without_a_design() {
         let ctx = context();
-        let availability = Availability::of(false, &Selection::default());
+        let availability = Availability::of(Design::Missing, &Selection::default());
         let mut asked = None;
         frame(&ctx, vec![], |ctx| {
             asked = export_modal(ctx, availability, "sin título").1;
@@ -526,7 +572,7 @@ mod tests {
             crate::fonts::install(&ctx, Typeface::Plex);
             theme::install(&ctx, TextSize::Large);
             let mut selection = Selection::default();
-            let availability = Availability::of(false, &Selection::default());
+            let availability = Availability::of(Design::Missing, &Selection::default());
             let used = modal_rect(&ctx, screen, |ctx| {
                 if which == 0 {
                     sections_modal(ctx, &mut selection);

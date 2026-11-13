@@ -265,10 +265,14 @@ pub(crate) fn step_health(
     diagnostics: &[Diagnostic],
 ) -> Health {
     if step == Step::Report {
-        return if outcome.is_some() {
-            Health::Done
-        } else {
+        // Sin resultado, o con las entradas en error (el resultado que queda es
+        // el anterior), no hay reporte fiable; con errores de diseño, tampoco.
+        return if outcome.is_none() || !errors.is_empty() {
             Health::Pending
+        } else if diagnostics.iter().any(|diagnostic| diagnostic.is_error()) {
+            Health::Error
+        } else {
+            Health::Done
         };
     }
     if outcome.is_none() {
@@ -651,6 +655,26 @@ mod tests {
         assert_eq!(
             step_health(Step::Report, None, &vec![], &[]),
             Health::Pending
+        );
+    }
+
+    #[test]
+    fn report_is_pending_with_input_errors_and_error_with_design_errors() {
+        let outcome = outcome();
+        let input_errors = vec![(crate::model::Field::Q, "mal".to_string())];
+        assert_eq!(
+            step_health(Step::Report, Some(&outcome), &input_errors, &[]),
+            Health::Pending
+        );
+        let failing = [diagnostic(Severity::Error, "HM-DES-023")];
+        assert_eq!(
+            step_health(Step::Report, Some(&outcome), &vec![], &failing),
+            Health::Error
+        );
+        let warning = [diagnostic(Severity::Warning, "HM-DES-041")];
+        assert_eq!(
+            step_health(Step::Report, Some(&outcome), &vec![], &warning),
+            Health::Done
         );
     }
 

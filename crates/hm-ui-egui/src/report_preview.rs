@@ -14,7 +14,7 @@ use crate::formulas;
 use crate::icons;
 use crate::model::Outcome;
 use crate::report_doc::{self, Block, ChartSpec, Doc, NoteRow, Row, Selection, pair_rows};
-use crate::report_modals::Modal;
+use crate::report_modals::{Design, Modal};
 use crate::settings::{ToolbarStyle, UnitPrefs};
 use crate::theme::{self, Palette};
 
@@ -31,8 +31,11 @@ const COLUMN_GAP: f32 = 22.0;
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct State {
     pub selection: Selection,
-    /// Página abierta, desde 0 (la usa la tarea 5).
+    /// Página abierta, desde 0.
     pub page: usize,
+    /// Hay un modal encima: las teclas de página no cambian la hoja de fondo.
+    /// Lo pone `main.rs` antes de cada fotograma.
+    pub modal_open: bool,
 }
 
 impl State {
@@ -54,9 +57,9 @@ pub(crate) fn sheet_scale(available_width: f32) -> f32 {
 }
 
 /// Qué decir cuando no hay hoja que enseñar.
-pub(crate) fn empty_text(has_outcome: bool, selection_is_empty: bool) -> &'static str {
-    if !has_outcome {
-        "Sin diseño todavía: corrige las entradas"
+pub(crate) fn empty_text(design: Design, selection_is_empty: bool) -> &'static str {
+    if let Some(reason) = design.reason() {
+        reason
     } else if selection_is_empty {
         "Marca al menos una sección"
     } else {
@@ -74,7 +77,8 @@ pub(crate) fn build_doc(
 ) -> Option<Doc> {
     let seconds = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_secs() as i64);
+        .map_or(0, |elapsed| elapsed.as_secs() as i64)
+        + report_doc::local_offset_seconds();
     report_doc::build(
         outcome,
         selection,
@@ -679,7 +683,7 @@ pub(crate) fn show(
     let width = sheet_width_for(body.width());
     let paged = paginate_doc(ui.painter(), doc, width);
     state.clamp(paged.ranges.len());
-    if ui.rect_contains_pointer(sheet_rect) {
+    if !state.modal_open && ui.rect_contains_pointer(sheet_rect) {
         let delta = ui.input(|input| {
             i32::from(
                 input.key_pressed(egui::Key::PageDown) || input.key_pressed(egui::Key::ArrowDown),
@@ -761,11 +765,15 @@ mod tests {
     #[test]
     fn empty_text_says_why() {
         assert_eq!(
-            empty_text(false, false),
+            empty_text(Design::Missing, false),
             "Sin diseño todavía: corrige las entradas"
         );
-        assert_eq!(empty_text(true, true), "Marca al menos una sección");
-        assert_eq!(empty_text(true, false), "");
+        assert!(empty_text(Design::Outdated, false).contains("errores o cambiaron"));
+        assert_eq!(
+            empty_text(Design::Current, true),
+            "Marca al menos una sección"
+        );
+        assert_eq!(empty_text(Design::Current, false), "");
     }
 
     #[test]
@@ -775,7 +783,7 @@ mod tests {
             let _ = show(
                 ui,
                 None,
-                empty_text(false, false),
+                empty_text(Design::Missing, false),
                 &mut State::default(),
                 ToolbarStyle::IconsAndText,
             );
@@ -996,6 +1004,41 @@ mod tests {
                 let _ = show(ui, Some(&doc), "", &mut State::default(), style);
             });
         }
+    }
+
+    /// Pulsa `↓` con el puntero sobre la hoja y devuelve la página resultante.
+    fn page_after_arrow_down(modal_open: bool) -> usize {
+        let ctx = large_context();
+        let doc = doc();
+        let mut state = State {
+            modal_open,
+            ..State::default()
+        };
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(900.0, 600.0))),
+            events: vec![
+                egui::Event::PointerMoved(pos2(500.0, 300.0)),
+                egui::Event::Key {
+                    key: egui::Key::ArrowDown,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            ..Default::default()
+        };
+        let _ = ctx.run_ui(raw, |ui| {
+            let _ = show(ui, Some(&doc), "", &mut state, ToolbarStyle::IconsOnly);
+        });
+        state.page
+    }
+
+    #[test]
+    fn the_page_keys_do_nothing_with_a_modal_open() {
+        // Con la hoja libre, ↓ pasa de página (así la prueba no es vacía).
+        assert_eq!(page_after_arrow_down(false), 1);
+        assert_eq!(page_after_arrow_down(true), 0);
     }
 
     #[test]

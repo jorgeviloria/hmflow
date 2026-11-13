@@ -9,7 +9,7 @@ use egui::{Color32, RichText};
 use egui_plot::{Legend, Plot, PlotPoint, Points};
 
 use crate::curves::line;
-use crate::icons;
+use crate::icons::{self, COLUMN_MARGIN, COLUMN_PAD, TOOL_GAP, TOOL_SIZE, blocked_by_column};
 use crate::settings::ToolbarStyle;
 use hm_design::meridian::{
     AUTO_END_ANGLE, AUTO_START_ANGLE, CUT_NAME, ChannelStation, ControlPoint, EdgeMode, HubCutEdit,
@@ -359,10 +359,6 @@ fn tools(history: &History, boxes: &Meridian, streamlines_on: bool) -> [(Tool, b
     ]
 }
 
-const TOOL_SIZE: f32 = 32.0;
-const TOOL_GAP: f32 = 4.0;
-const COLUMN_PAD: f32 = 6.0;
-const COLUMN_MARGIN: f32 = 8.0;
 /// Lo que ocupan las etiquetas del eje vertical, a la izquierda del lienzo.
 const AXIS_LABELS: f32 = 48.0;
 
@@ -384,12 +380,6 @@ fn column_rect(area: egui::Rect) -> egui::Rect {
 /// para que arrastrar bajo ella no agarre un nodo.
 fn column_id() -> egui::Id {
     egui::Id::unique("meridian_icon_column")
-}
-
-/// Si un clic o un arrastre en `pointer` (en pantalla) cae en la columna y no
-/// debe agarrar un punto del dibujo.
-fn blocked_by_column(pointer: egui::Pos2, column: Option<egui::Rect>) -> bool {
-    column.is_some_and(|rect| rect.contains(pointer))
 }
 
 /// Pinta la columna de iconos y devuelve la herramienta pulsada, si hay.

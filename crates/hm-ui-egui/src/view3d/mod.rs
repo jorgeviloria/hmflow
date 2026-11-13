@@ -4,6 +4,7 @@
 pub(crate) mod camera;
 pub(crate) mod input;
 pub(crate) mod renderer;
+pub(crate) mod tools;
 
 use eframe::egui;
 use eframe::egui_wgpu;
@@ -188,7 +189,6 @@ fn notice_strip(ui: &mut egui::Ui, lines: &[String]) -> Option<String> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum BarAction {
     View(StandardView),
-    Fit,
 }
 
 /// El visor: estado de cámara, escena vigente y el dibujo.
@@ -308,13 +308,7 @@ impl View3d {
         let mut upload = std::mem::take(&mut self.upload);
 
         let solid = self.scene.as_ref().is_some_and(has_solid);
-        let action = bar(
-            ui,
-            &mut self.camera,
-            &mut self.visibility,
-            solid,
-            &mut self.white_background,
-        );
+        let action = bar(ui, &mut self.visibility, solid, &mut self.white_background);
         notice_strip(
             ui,
             &notice_lines(self.scene.as_ref(), self.scene_error.as_deref()),
@@ -359,9 +353,12 @@ impl View3d {
         }
         match action {
             Some(BarAction::View(view)) => self.camera.set_view(view),
-            Some(BarAction::Fit) => self.camera.fit(bounds, viewport),
             None => {}
         }
+        // La columna de iconos se pinta al final (encima del dibujo); su
+        // rectángulo se anota ya para que los gestos no empiecen bajo ella.
+        let column = tools::column_rect(rect);
+        ui.data_mut(|data| data.insert_temp(tools::column_id(), column));
         apply_gesture(ui, &response, rect, &mut self.camera, bounds);
 
         let pixels_per_point = ui.ctx().pixels_per_point();
@@ -386,6 +383,28 @@ impl View3d {
             );
         }
         paint_triad(ui.painter(), rect, &self.camera, palette);
+        let state = tools::ToolState {
+            has_scene: self.scene.is_some(),
+            perspective: self.camera.projection == Projection::Perspective,
+            cut_on: false,
+            measuring: false,
+            window_available: false,
+        };
+        match tools::icon_column(ui, column, &tools::tools(&state)) {
+            Some(tools::Tool::Fit) => {
+                self.camera.fit(bounds, viewport);
+                ui.ctx().request_repaint();
+            }
+            Some(tools::Tool::Perspective) => {
+                self.camera.projection = if state.perspective {
+                    Projection::Orthographic
+                } else {
+                    Projection::Perspective
+                };
+                ui.ctx().request_repaint();
+            }
+            _ => {}
+        }
         let mark = match self.stale_note() {
             Some(note) => Some((note, palette.warn)),
             None => self
@@ -409,7 +428,6 @@ impl View3d {
 /// aplicarlas cuando ya se sabe el cuadro.
 fn bar(
     ui: &mut egui::Ui,
-    camera: &mut Camera,
     visibility: &mut Visibility,
     has_solid: bool,
     white_background: &mut bool,
@@ -425,18 +443,6 @@ fn bar(
             if ui.button(label).clicked() {
                 action = Some(BarAction::View(view));
             }
-        }
-        if ui.button("Encuadrar").clicked() {
-            action = Some(BarAction::Fit);
-        }
-        ui.separator();
-        let mut perspective = camera.projection == Projection::Perspective;
-        if ui.toggle_value(&mut perspective, "Perspectiva").changed() {
-            camera.projection = if perspective {
-                Projection::Perspective
-            } else {
-                Projection::Orthographic
-            };
         }
         ui.separator();
         ui.checkbox(&mut visibility.hub, "Cubo");
@@ -531,10 +537,15 @@ fn apply_gesture(
     bounds: Option<([f32; 3], [f32; 3])>,
 ) {
     let viewport = [rect.width(), rect.height()];
-    let hovered = response.contains_pointer();
+    // Un gesto que empieza bajo la columna de iconos no es del visor.
+    let column: Option<egui::Rect> = ui.data(|data| data.get_temp(tools::column_id()));
+    let origin = ui.input(|input| input.pointer.press_origin().or(input.pointer.hover_pos()));
+    let under_column = origin.is_some_and(|at| crate::icons::blocked_by_column(at, column));
+    let hovered = response.contains_pointer() && !under_column;
     let mut state = PointerState {
-        middle_down: response.dragged_by(egui::PointerButton::Middle),
-        middle_double_click: response.double_clicked_by(egui::PointerButton::Middle),
+        middle_down: response.dragged_by(egui::PointerButton::Middle) && !under_column,
+        middle_double_click: response.double_clicked_by(egui::PointerButton::Middle)
+            && !under_column,
         ..PointerState::default()
     };
     let mut trackpad = egui::Vec2::ZERO;

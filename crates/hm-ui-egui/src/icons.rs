@@ -23,6 +23,29 @@ pub(crate) const FIT: &str = regular::CORNERS_OUT;
 pub(crate) const STREAMLINES: &str = regular::WAVES;
 pub(crate) const EDIT_COTAS: &str = regular::SLIDERS_HORIZONTAL;
 pub(crate) const RESET_ALL: &str = regular::ERASER;
+pub(crate) const CUT: &str = regular::SCISSORS;
+pub(crate) const MEASURE: &str = regular::RULER;
+pub(crate) const PERSPECTIVE: &str = regular::CUBE;
+pub(crate) const IMAGE: &str = regular::CAMERA;
+pub(crate) const WINDOW: &str = regular::APP_WINDOW;
+
+/// Medidas de las columnas de iconos flotantes (meridiano y visor 3D).
+pub(crate) const TOOL_SIZE: f32 = 32.0;
+pub(crate) const TOOL_GAP: f32 = 4.0;
+pub(crate) const COLUMN_PAD: f32 = 6.0;
+pub(crate) const COLUMN_MARGIN: f32 = 8.0;
+
+/// Alto de una columna de `count` iconos, con su relleno.
+pub(crate) fn column_height(count: usize) -> f32 {
+    let count = count as f32;
+    count * TOOL_SIZE + (count - 1.0).max(0.0) * TOOL_GAP + 2.0 * COLUMN_PAD
+}
+
+/// Si un clic o un arrastre en `pointer` (en pantalla) cae en la columna y no
+/// debe llegar al dibujo de debajo.
+pub(crate) fn blocked_by_column(pointer: egui::Pos2, column: Option<egui::Rect>) -> bool {
+    column.is_some_and(|rect| rect.contains(pointer))
+}
 
 /// Por debajo de este ancho de barra, los botones pasan solos a solo icono.
 pub(crate) const BAR_TEXT_MIN_WIDTH: f32 = 1100.0;

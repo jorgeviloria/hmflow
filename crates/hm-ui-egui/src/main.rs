@@ -337,9 +337,13 @@ impl eframe::App for App {
                 self.workspace.select_pane(pane);
             }
             let pane = self.workspace.pane();
-            // El visor 3D ocupa todo el hueco y la píldora flota encima; el resto
-            // deja libre la franja de arriba para no quedar tapado.
-            if pane != Pane::Model3d {
+            // Las vistas de dibujo (visor 3D, meridiano, gráficas) ocupan todo el
+            // hueco y la píldora flota encima; los datos, valores y lecturas son
+            // texto y tablas: dejan libre la franja de arriba para no quedar tapados.
+            if matches!(
+                pane,
+                Pane::Data | Pane::Values | Pane::Readings | Pane::Preview
+            ) {
                 ui.add_space(step_rail::PILL_RESERVED);
             }
             // Los datos se escriben aunque no haya diseño: es donde se corrige.

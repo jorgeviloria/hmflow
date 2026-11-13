@@ -6,6 +6,8 @@ struct Camera {
     light: vec4<f32>,
     // Ancho y alto del cuadro en píxeles y ancho de la curva en píxeles.
     viewport: vec4<f32>,
+    // Plano de corte (nx, ny, nz, d): se descarta lo que cumple n·p + d > 0.
+    clip: vec4<f32>,
 };
 
 struct Piece {
@@ -38,12 +40,19 @@ fn in_front(point: vec4<f32>, other: vec4<f32>) -> vec4<f32> {
     return mix(point, other, t);
 }
 
+struct LineOut {
+    @builtin(position) clip: vec4<f32>,
+    // Extremo del tramo del que sale esta esquina: el corte lo recorta igual
+    // que a la superficie.
+    @location(0) world: vec3<f32>,
+};
+
 @vertex
 fn vs_main(
     @builtin(vertex_index) corner: u32,
     @location(0) a: vec3<f32>,
     @location(1) b: vec3<f32>,
-) -> @builtin(position) vec4<f32> {
+) -> LineOut {
     // Dos triángulos: (a−, b−, b+) y (a−, b+, a+).
     var at_b = array<bool, 6>(false, true, true, false, true, false);
     var sides = array<f32, 6>(-1.0, -1.0, 1.0, -1.0, 1.0, 1.0);
@@ -52,7 +61,10 @@ fn vs_main(
     let raw_b = camera.view_proj * vec4<f32>(b, 1.0);
     if (raw_a.w < NEAR_W && raw_b.w < NEAR_W) {
         // Todo el tramo detrás del ojo: un punto fuera del volumen visible.
-        return vec4<f32>(0.0, 0.0, -1.0, 1.0);
+        var hidden: LineOut;
+        hidden.clip = vec4<f32>(0.0, 0.0, -1.0, 1.0);
+        hidden.world = a;
+        return hidden;
     }
     let clip_a = in_front(raw_a, raw_b);
     let clip_b = in_front(raw_b, raw_a);
@@ -67,10 +79,16 @@ fn vs_main(
     clip.x += offset_px.x / (0.5 * size.x) * clip.w;
     clip.y += offset_px.y / (0.5 * size.y) * clip.w;
     clip.z -= DEPTH_BIAS * clip.w;
-    return clip;
+    var out: LineOut;
+    out.clip = clip;
+    out.world = select(a, b, at_b[corner]);
+    return out;
 }
 
 @fragment
-fn fs_main() -> @location(0) vec4<f32> {
+fn fs_main(in: LineOut) -> @location(0) vec4<f32> {
+    if (dot(camera.clip.xyz, in.world) + camera.clip.w > 0.0) {
+        discard;
+    }
     return vec4<f32>(piece.color.rgb, 1.0);
 }

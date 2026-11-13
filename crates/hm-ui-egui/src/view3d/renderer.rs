@@ -50,7 +50,12 @@ struct CameraUniform {
     light: [f32; 4],
     /// Ancho y alto del cuadro en píxeles, ancho de las curvas en píxeles y 0.
     viewport: [f32; 4],
+    /// Plano de corte `(nx, ny, nz, d)`: se descarta lo que cumple `n·p + d > 0`.
+    clip: [f32; 4],
 }
+
+/// El plano que no descarta nada: `0·p − 1 > 0` nunca se cumple.
+pub(crate) const NO_CLIP: [f32; 4] = [0.0, 0.0, 0.0, -1.0];
 
 /// Un tramo de curva: se dibuja como un cuadrilátero (seis vértices).
 #[repr(C)]
@@ -98,6 +103,8 @@ struct Painted {
     visible: Vec<bool>,
     background: [f32; 4],
     curve_width_px: f32,
+    /// El plano de corte: si no entrara aquí, mover el plano no repintaría.
+    clip: [f32; 4],
 }
 
 pub(crate) struct Renderer3d {
@@ -455,6 +462,7 @@ impl Renderer3d {
         visible: &dyn Fn(PieceId) -> bool,
         background: [f32; 4],
         curve_width_px: f32,
+        clip: Option<[f32; 4]>,
     ) -> Option<egui::TextureId> {
         if size_px.contains(&0) {
             return None;
@@ -469,6 +477,7 @@ impl Renderer3d {
             visible: self.pieces.iter().map(|piece| visible(piece.id)).collect(),
             background,
             curve_width_px,
+            clip: clip.unwrap_or(NO_CLIP),
         };
         if self.painted.as_ref() == Some(&painted) {
             return self.texture;
@@ -481,6 +490,7 @@ impl Renderer3d {
             view_proj: view_proj.to_cols_array_2d(),
             light: [light.x, light.y, light.z, 0.0],
             viewport: [viewport[0], viewport[1], curve_width_px, 0.0],
+            clip: painted.clip,
         };
         self.queue
             .write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&uniform));
@@ -756,10 +766,46 @@ fn segments_of(piece: &Piece) -> Vec<Segment> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use eframe::egui_wgpu::wgpu::naga;
 
     /// Los shaders solo se compilan al arrancar el visor: un error de WGSL
     /// tumbaría la app sin que lo viera ninguna prueba.
+    fn painted(clip: [f32; 4]) -> Painted {
+        Painted {
+            size: [100, 100],
+            view_proj: [0.0; 16],
+            visible: vec![true],
+            background: [0.0; 4],
+            curve_width_px: 1.5,
+            clip,
+        }
+    }
+
+    #[test]
+    fn the_clip_plane_is_part_of_the_painted_key() {
+        assert_eq!(painted(NO_CLIP), painted(NO_CLIP));
+        assert_ne!(painted(NO_CLIP), painted([0.0, 0.0, 1.0, -5.0]));
+        assert_ne!(
+            painted([0.0, 0.0, 1.0, -5.0]),
+            painted([0.0, 0.0, 1.0, -6.0])
+        );
+    }
+
+    #[test]
+    fn no_clip_discards_nothing() {
+        for point in [[0.0_f32, 0.0, 0.0], [1e4, -1e4, 1e4]] {
+            let [x, y, z, d] = NO_CLIP;
+            assert!(x * point[0] + y * point[1] + z * point[2] + d <= 0.0);
+        }
+    }
+
+    #[test]
+    fn the_camera_uniform_is_a_multiple_of_16_bytes() {
+        assert_eq!(std::mem::size_of::<CameraUniform>() % 16, 0);
+        assert_eq!(std::mem::size_of::<CameraUniform>(), 64 + 16 * 3);
+    }
+
     #[test]
     fn the_shaders_parse_and_validate() {
         for (name, source) in [

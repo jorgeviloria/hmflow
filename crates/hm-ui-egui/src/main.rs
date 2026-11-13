@@ -233,6 +233,22 @@ impl App {
         if std::env::var("HMF_VISOR").as_deref() == Ok("pieces") {
             app.view3d.pieces_open = true;
         }
+        // Solo para las capturas: `HMF_VISOR=cut:<grados>` o `cutz:<mm>` deja el
+        // visor cortando con ese plano.
+        if let Ok(value) = std::env::var("HMF_VISOR") {
+            if let Some(angle) = value.strip_prefix("cut:").and_then(|v| v.parse().ok()) {
+                app.view3d.demo_cut(view3d::clip::Clip {
+                    angle_deg: angle,
+                    ..Default::default()
+                });
+            } else if let Some(z) = value.strip_prefix("cutz:").and_then(|v| v.parse().ok()) {
+                app.view3d.demo_cut(view3d::clip::Clip {
+                    mode: view3d::clip::ClipMode::Axial,
+                    z_mm: z,
+                    ..Default::default()
+                });
+            }
+        }
         // Solo para las capturas: `HMF_VISOR=measure` deja el visor midiendo, con
         // dos puntos marcados en la superficie.
         if std::env::var("HMF_VISOR").as_deref() == Ok("measure") {

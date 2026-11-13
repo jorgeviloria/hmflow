@@ -2,6 +2,7 @@
 //! geometría: todo vértice sale de `hm_design::scene`.
 
 pub(crate) mod camera;
+pub(crate) mod clip;
 pub(crate) mod cube;
 pub(crate) mod input;
 pub(crate) mod pick;
@@ -209,6 +210,9 @@ pub(crate) struct View3d {
     colours: pieces::PieceColors,
     /// La lista de piezas está desplegada.
     pub(crate) pieces_open: bool,
+    /// Corte: la herramienta encendida y su plano.
+    cut_on: bool,
+    clip: clip::Clip,
     /// Medir: la herramienta encendida y los puntos marcados.
     measuring: bool,
     measure: pick::Measure,
@@ -244,6 +248,8 @@ impl View3d {
             white_background: false,
             colours: pieces::PieceColors::default(),
             pieces_open: false,
+            cut_on: false,
+            clip: clip::Clip::default(),
             measuring: false,
             measure: pick::Measure::default(),
             press_at: None,
@@ -300,6 +306,12 @@ impl View3d {
         self.scene_error
             .as_ref()
             .map(|error| format!("escena anterior: {error}"))
+    }
+
+    /// Solo para las capturas: deja el visor cortando con ese plano.
+    pub(crate) fn demo_cut(&mut self, clip: clip::Clip) {
+        self.cut_on = true;
+        self.clip = clip;
     }
 
     /// Solo para las capturas: pone una de las vistas del cubo por su nombre
@@ -388,12 +400,14 @@ impl View3d {
         ];
         let visibility = self.visibility;
         let solid = self.scene.as_ref().is_some_and(has_solid);
+        let plane = self.cut_on.then(|| self.clip.plane());
         if let Some(texture) = renderer.paint(
             size_px,
             &self.camera,
             &|id| visibility.shows(id, solid),
             egui::Rgba::from(background).to_array(),
             CURVE_WIDTH_PX * pixels_per_point,
+            plane,
         ) {
             ui.painter().image(
                 texture,
@@ -441,12 +455,13 @@ impl View3d {
                     .camera
                     .ray([at.x - rect.min.x, at.y - rect.min.y], viewport);
                 let solid = has_solid(scene);
+                let plane = self.cut_on.then(|| self.clip.plane());
                 if let Some(point) = pick::pick(
                     scene,
                     &|id| self.visibility.shows(id, solid),
                     origin,
                     direction,
-                    None,
+                    plane,
                 ) {
                     self.measure.mark(point);
                     ui.ctx().request_repaint();
@@ -485,7 +500,7 @@ impl View3d {
         let state = tools::ToolState {
             has_scene: self.scene.is_some(),
             perspective: self.camera.projection == Projection::Perspective,
-            cut_on: false,
+            cut_on: self.cut_on,
             measuring: self.measuring,
             window_available: false,
         };
@@ -500,6 +515,10 @@ impl View3d {
                 } else {
                     Projection::Perspective
                 };
+                ui.ctx().request_repaint();
+            }
+            Some(tools::Tool::Cut) => {
+                self.cut_on = !self.cut_on;
                 ui.ctx().request_repaint();
             }
             Some(tools::Tool::Measure) => {
@@ -537,6 +556,24 @@ impl View3d {
             &mut self.white_background,
         );
         ui.data_mut(|data| data.insert_temp(pieces::list_id(), drawn));
+        // El panel del corte, encima de la barra y a su izquierda, solo con
+        // Corte encendido; «Encuadrar» no lo usa (el corte no mueve la cámara).
+        let panel_rect = if self.cut_on {
+            let z_range = bounds.map(|(low, high)| (low[2], high[2]));
+            let (rect, changed) = clip::clip_panel(
+                ui,
+                egui::pos2(column.min.x, column.min.y - 8.0),
+                &mut self.clip,
+                z_range,
+            );
+            if changed {
+                ui.ctx().request_repaint();
+            }
+            rect
+        } else {
+            egui::Rect::NOTHING
+        };
+        ui.data_mut(|data| data.insert_temp(clip::panel_id(), panel_rect));
         if before != (self.visibility, self.colours, self.white_background) {
             ui.ctx().request_repaint();
         }
@@ -562,11 +599,12 @@ impl View3d {
 /// ¿`at` cae bajo la barra de iconos, el gizmo, la píldora de pestañas o la
 /// lista de piezas? Ahí un clic no es del lienzo.
 fn over_overlay(ui: &egui::Ui, at: egui::Pos2) -> bool {
-    let rects: [Option<egui::Rect>; 4] = [
+    let rects: [Option<egui::Rect>; 5] = [
         ui.data(|data| data.get_temp(tools::column_id())),
         ui.data(|data| data.get_temp(pieces::list_id())),
         ui.data(|data| data.get_temp(cube::cube_id())),
         ui.data(|data| data.get_temp(crate::step_rail::pill_id())),
+        ui.data(|data| data.get_temp(clip::panel_id())),
     ];
     rects
         .into_iter()
@@ -681,8 +719,9 @@ fn apply_gesture(
     let list: Option<egui::Rect> = ui.data(|data| data.get_temp(pieces::list_id()));
     let cube: Option<egui::Rect> = ui.data(|data| data.get_temp(cube::cube_id()));
     let pill: Option<egui::Rect> = ui.data(|data| data.get_temp(crate::step_rail::pill_id()));
+    let panel: Option<egui::Rect> = ui.data(|data| data.get_temp(clip::panel_id()));
     let under_column = origin.is_some_and(|at| {
-        [column, list, cube, pill]
+        [column, list, cube, pill, panel]
             .into_iter()
             .any(|rect| crate::icons::blocked_by_column(at, rect))
     });
@@ -903,6 +942,56 @@ mod tests {
         changed.inputs.meridian.edge_shroud = "0.1".to_string();
         view.sync(&changed, false);
         assert!(view.measure.points().is_empty());
+    }
+
+    #[test]
+    fn cutting_does_not_move_the_camera_or_the_fit() {
+        let mut view = View3d::new(None);
+        let outcome = outcome();
+        view.sync(&outcome, false);
+        let scene = view.scene.clone().expect("hay escena");
+        let camera = view.camera.clone();
+        let before = visible_bounds(&scene, &view.visibility);
+        view.demo_cut(clip::Clip {
+            mode: clip::ClipMode::Axial,
+            z_mm: 10.0,
+            ..clip::Clip::default()
+        });
+        // «Encuadrar» sigue usando las piezas visibles enteras, no el trozo cortado.
+        assert_eq!(visible_bounds(&scene, &view.visibility), before);
+        assert_eq!(view.camera, camera);
+        assert!(view.clip.plane().iter().all(|value| value.is_finite()));
+    }
+
+    #[test]
+    fn an_empty_cut_does_not_panic() {
+        let scene = Scene {
+            pieces: vec![box_piece(PieceId::Hub, [0.0; 3], [10.0; 3])],
+            notices: Vec::new(),
+            tolerance: SCENE_TOLERANCE_FINE_MM,
+        };
+        let nothing = Visibility {
+            hub: false,
+            shroud: false,
+            blades: false,
+            mean: false,
+        };
+        // Todo oculto: sin caja, y sin rango de z el panel pasa a meridional.
+        assert_eq!(visible_bounds(&scene, &nothing), None);
+        let mut view = View3d::new(None);
+        view.demo_cut(clip::Clip {
+            mode: clip::ClipMode::Axial,
+            z_mm: f32::NAN,
+            ..clip::Clip::default()
+        });
+        assert!(view.clip.plane().iter().all(|value| value.is_finite()));
+        let ctx = eframe::egui::Context::default();
+        let _ = ctx.run_ui(Default::default(), |ui| {
+            let (_, changed) =
+                clip::clip_panel(ui, eframe::egui::pos2(300.0, 400.0), &mut view.clip, None);
+            assert!(changed, "sin rango axial no es posible");
+        });
+        assert_eq!(view.clip.mode, clip::ClipMode::Meridional);
     }
 
     #[test]

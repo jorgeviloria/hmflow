@@ -17,7 +17,7 @@ pub(crate) fn is_click(press: egui::Pos2, release: egui::Pos2) -> bool {
 
 /// El punto más cercano al ojo donde el rayo corta un triángulo de una pieza
 /// visible. `clip` es un plano `[a, b, c, d]`: los puntos con
-/// `a·x + b·y + c·z + d < 0` quedan recortados y no se pueden marcar (lo
+/// `a·x + b·y + c·z + d > 0` quedan recortados y no se pueden marcar (lo
 /// llena la Tarea 7; hasta entonces `None`).
 pub(crate) fn pick(
     scene: &Scene,
@@ -63,7 +63,7 @@ pub(crate) fn pick(
             };
             let point = origin + direction * t;
             if let Some([x, y, z, d]) = clip
-                && x * point.x + y * point.y + z * point.z + d < 0.0
+                && x * point.x + y * point.y + z * point.z + d > 0.0
             {
                 continue;
             }
@@ -267,11 +267,11 @@ mod tests {
             flat_piece(PieceId::Hub, 0.0),
             flat_piece(PieceId::Shroud, 5.0),
         ]);
-        // Plano z ≥ 3 queda recortado: no se puede marcar la de z = 5.
-        let clip = Some([0.0, 0.0, -1.0, 3.0]);
+        // El plano z = 3 recorta lo de arriba: no se puede marcar la de z = 5.
+        let clip = Some([0.0, 0.0, 1.0, -3.0]);
         let hit = pick(&scene, &all, Vec3::new(2.0, 2.0, 20.0), DOWN, clip).expect("toca");
         assert!((hit.z - 0.0).abs() < 1e-4, "{hit}");
-        let all_clipped = Some([0.0, 0.0, -1.0, -100.0]);
+        let all_clipped = Some([0.0, 0.0, -1.0, 100.0]);
         assert_eq!(
             pick(&scene, &all, Vec3::new(2.0, 2.0, 20.0), DOWN, all_clipped),
             None

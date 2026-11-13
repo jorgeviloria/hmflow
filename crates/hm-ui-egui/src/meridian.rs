@@ -1713,81 +1713,202 @@ fn edited_note(edits: &MeridianEdits) -> String {
     }
 }
 
-/// A(m) y cm(m) sobre la línea media: geometría del corte, sin bloqueo de
-/// álabes. No predicen rendimiento.
-fn channel_graphs(ui: &mut egui::Ui, model: &MeridionalModel, qth: f64) {
+/// Las gráficas de la pestaña «Gráficas del canal».
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ChannelGraph {
+    Area,
+    Velocity,
+    Curvature,
+}
+
+impl ChannelGraph {
+    const ALL: [ChannelGraph; 3] = [Self::Area, Self::Velocity, Self::Curvature];
+
+    fn title(self) -> &'static str {
+        match self {
+            Self::Area => "Área A frente a M/Mmax",
+            Self::Velocity => "Velocidad meridional cm",
+            Self::Curvature => "Curvatura de las tapas",
+        }
+    }
+
+    fn caption(self) -> &'static str {
+        match self {
+            Self::Area => {
+                "A = 2π·r·b sobre la línea media frente a M/Mmax (fracción de su longitud), \
+                 con la recta de la entrada a la salida como referencia."
+            }
+            Self::Velocity => {
+                "cm = Qth/A con m en mm desde el borde de ataque. Sin bloqueo de álabes: es \
+                 geometría del corte, no una predicción de rendimiento."
+            }
+            Self::Curvature => {
+                "La curvatura κ (1/mm) de cada tapa frente a su M/Mmax, con el rombo rojo en \
+                 su máximo."
+            }
+        }
+    }
+
+    fn x_label(self) -> &'static str {
+        match self {
+            Self::Area | Self::Curvature => "M/Mmax",
+            Self::Velocity => "m desde el borde de ataque, mm",
+        }
+    }
+}
+
+/// Los datos de las tres gráficas, calculados una vez por fotograma.
+struct GraphData<'a> {
+    model: &'a MeridionalModel,
+    area: Vec<[f64; 2]>,
+    reference: Vec<[f64; 2]>,
+    velocity: Vec<[f64; 2]>,
+}
+
+/// Dónde guarda egui qué gráfica está abierta en su modal.
+pub(super) fn open_graph_id() -> egui::Id {
+    egui::Id::unique("channel_graph_open")
+}
+
+/// Dibuja una gráfica. Sin zoom, sin arrastre y sin desplazamiento: se lee
+/// tal cual. `large` añade leyenda y ejes (el modal); la miniatura va sin ellos.
+fn draw_channel_graph(
+    ui: &mut egui::Ui,
+    graph: ChannelGraph,
+    data: &GraphData<'_>,
+    side: f32,
+    large: bool,
+) -> egui::Response {
     let pal = theme::palette(ui.ctx());
+    let mut plot = Plot::new(("channel_graph", graph as u8, large))
+        .width(side)
+        .height(side)
+        .allow_zoom(false)
+        .allow_drag(false)
+        .allow_scroll(false)
+        .allow_boxed_zoom(false)
+        .allow_double_click_reset(false);
+    if large {
+        plot = plot
+            .legend(Legend::default().position(egui_plot::Corner::RightTop))
+            .x_axis_label(graph.x_label());
+    } else {
+        plot = plot.show_axes([false, false]).show_grid(false);
+    }
+    plot.show(ui, |plot_ui| match graph {
+        ChannelGraph::Area => {
+            plot_ui.line(line("A, cm²", data.area.clone(), pal.head));
+            plot_ui.line(
+                line(
+                    "Recta entrada–salida",
+                    data.reference.clone(),
+                    pal.reference,
+                )
+                .width(1.0)
+                .style(egui_plot::LineStyle::dashed_loose()),
+            );
+        }
+        ChannelGraph::Velocity => {
+            plot_ui.line(line("cm, m/s", data.velocity.clone(), pal.power));
+        }
+        ChannelGraph::Curvature => {
+            for wall in Wall::ALL {
+                let Ok(profile) = data
+                    .model
+                    .params
+                    .wall(wall)
+                    .curvature_profile(CURVATURE_SAMPLES)
+                else {
+                    continue;
+                };
+                let colour = meridian_color(pal, wall.name());
+                let peak = profile
+                    .iter()
+                    .copied()
+                    .max_by(|a, b| a[1].abs().total_cmp(&b[1].abs()));
+                plot_ui.line(line(wall.name(), profile, colour));
+                if let Some(peak) = peak {
+                    plot_ui.points(
+                        Points::new("Curvatura máxima", vec![peak])
+                            .shape(egui_plot::MarkerShape::Diamond)
+                            .radius(5.0)
+                            .color(pal.marker),
+                    );
+                }
+            }
+        }
+    })
+    .response
+}
+
+/// Pestaña «Gráficas del canal»: una tarjeta cuadrada por gráfica; pulsarla
+/// abre esa gráfica grande en un modal, sin zoom.
+fn channel_graphs(ui: &mut egui::Ui, model: &MeridionalModel, qth: f64) {
     let channel = model.channel();
     let (_, velocity) = profiles(&channel, qth);
     let (area, reference) = area_against_length(&channel);
+    let data = GraphData {
+        model,
+        area,
+        reference,
+        velocity,
+    };
     ui.label(
         RichText::new(
-            "Sobre la línea media. A = 2π·r·b frente a M/Mmax (fracción de la longitud de la línea media), \
-             con la recta de la entrada a la salida como referencia; cm = Qth/A con m en mm desde el \
-             borde de ataque. Sin bloqueo de álabes: es geometría del corte, no una predicción de \
-             rendimiento. A la derecha, la curvatura κ (1/mm) de cada tapa frente a su M/Mmax, con el rombo \
-             rojo en su máximo.",
+            "Sobre la línea media del canal. Pulsa una gráfica para verla grande y leerla con su \
+             leyenda y sus ejes.",
         )
         .small()
         .weak(),
     );
-    // Tres gráficas cuadradas, una al lado de otra mientras quepan y, si no,
-    // en dos filas: una curva se lee mejor con la misma escala en los dos ejes
-    // de pantalla que estirada en un rectángulo muy alto.
-    let gap = 12.0;
+    let gap = 16.0;
     let side = square_side(ui.available_width(), gap);
     ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
+    let open_id = open_graph_id();
     ui.horizontal_wrapped(|ui| {
-        Plot::new("channel_area")
-            .width(side)
-            .height(side)
-            .legend(Legend::default())
-            .x_axis_label("M/Mmax")
-            .show(ui, |plot_ui| {
-                plot_ui.line(line("A, cm²", area, pal.head));
-                plot_ui.line(
-                    line("Recta entrada–salida", reference, pal.reference)
-                        .width(1.0)
-                        .style(egui_plot::LineStyle::dashed_loose()),
+        for graph in ChannelGraph::ALL {
+            ui.vertical(|ui| {
+                ui.label(RichText::new(graph.title()).strong());
+                let response = draw_channel_graph(ui, graph, &data, side, false);
+                let click = ui.interact(
+                    response.rect,
+                    ui.scope_id().with(("channel_graph_card", graph as u8)),
+                    egui::Sense::click(),
                 );
-            });
-        Plot::new("channel_cm")
-            .width(side)
-            .height(side)
-            .legend(Legend::default())
-            .x_axis_label("m desde el borde de ataque, mm")
-            .show(ui, |plot_ui| {
-                plot_ui.line(line("cm, m/s", velocity, pal.power));
-            });
-        Plot::new("wall_curvature")
-            .width(side)
-            .height(side)
-            .legend(Legend::default().position(egui_plot::Corner::RightTop))
-            .x_axis_label("M/Mmax")
-            .show(ui, |plot_ui| {
-                for wall in Wall::ALL {
-                    let Ok(profile) = model.params.wall(wall).curvature_profile(CURVATURE_SAMPLES)
-                    else {
-                        continue;
-                    };
-                    let colour = meridian_color(pal, wall.name());
-                    // La marca de curvatura máxima, la misma del corte.
-                    let peak = profile
-                        .iter()
-                        .copied()
-                        .max_by(|a, b| a[1].abs().total_cmp(&b[1].abs()));
-                    plot_ui.line(line(wall.name(), profile, colour));
-                    if let Some(peak) = peak {
-                        plot_ui.points(
-                            Points::new("Curvatura máxima", vec![peak])
-                                .shape(egui_plot::MarkerShape::Diamond)
-                                .radius(5.0)
-                                .color(pal.marker),
-                        );
-                    }
+                if click
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text("Ver grande")
+                    .clicked()
+                {
+                    ui.data_mut(|d| d.insert_temp(open_id, graph as u8));
                 }
             });
+        }
     });
+    let open: Option<u8> = ui.data(|d| d.get_temp(open_id));
+    let Some(graph) = open.and_then(|index| ChannelGraph::ALL.get(index as usize).copied()) else {
+        return;
+    };
+    let screen = ui.ctx().content_rect();
+    // Cuadrada y sin pasar de lo que cabe en pantalla con su título y su botón.
+    let big = (screen.height() - 300.0)
+        .clamp(240.0, 640.0)
+        .min(screen.width() - 160.0);
+    let modal = egui::Modal::new(egui::Id::unique("channel_graph_modal")).show(ui.ctx(), |ui| {
+        ui.set_max_width(big + 60.0);
+        ui.heading(graph.title());
+        ui.label(RichText::new(graph.caption()).weak());
+        ui.add_space(6.0);
+        draw_channel_graph(ui, graph, &data, big, true);
+        ui.add_space(6.0);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.button("Cerrar").clicked()
+        })
+        .inner
+    });
+    if modal.inner || modal.should_close() {
+        ui.data_mut(|d| d.remove_temp::<u8>(open_id));
+    }
 }
 
 /// Lado de cada gráfica cuadrada: cabe una al lado de otra tres si el ancho lo

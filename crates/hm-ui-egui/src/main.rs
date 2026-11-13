@@ -233,6 +233,15 @@ impl App {
         if std::env::var("HMF_VISOR").as_deref() == Ok("pieces") {
             app.view3d.pieces_open = true;
         }
+        // Solo para las capturas: `HMF_GRAFICA=0|1|2` abre esa gráfica del canal
+        // en su modal.
+        if let Some(index) = std::env::var("HMF_GRAFICA")
+            .ok()
+            .and_then(|value| value.parse::<u8>().ok())
+        {
+            cc.egui_ctx
+                .data_mut(|data| data.insert_temp(meridian::open_graph_id(), index));
+        }
         // Solo para las capturas: `HMF_VISOR=view:suction|hub|lateral|back|top|bottom`.
         if let Some(name) = std::env::var("HMF_VISOR")
             .ok()

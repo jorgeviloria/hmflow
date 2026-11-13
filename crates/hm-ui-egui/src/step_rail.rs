@@ -263,9 +263,9 @@ pub(super) fn pane_pill(
     let (pill, segments, toggle) = pill_layout(area, &tab_widths, toggle_width);
     ui.data_mut(|data| data.insert_temp(pill_id(), pill));
     let mut picked = None;
-    // En una capa de primer plano: queda encima del visor y recibe los clics
+    // En una capa intermedia (por debajo de los modales): queda encima del visor y recibe los clics
     // antes que él.
-    let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("pane_pill_layer"));
+    let layer = egui::LayerId::new(egui::Order::Middle, egui::Id::unique("pane_pill_layer"));
     ui.scope_builder(
         egui::UiBuilder::new().layer_id(layer).max_rect(pill),
         |ui| {

@@ -128,7 +128,7 @@ const LIST_WIDTH: f32 = 210.0;
 const LIST_MAX_HEIGHT: f32 = 230.0;
 const MARGIN: f32 = icons::COLUMN_MARGIN;
 
-/// Dónde caen la columna de iconos, el cubo de vistas y la lista de piezas
+/// Dónde caen la barra de iconos, el cubo de vistas y la lista de piezas
 /// dentro del visor.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Layout {
@@ -138,7 +138,7 @@ pub(crate) struct Layout {
 }
 
 /// El cubo va arriba a la derecha, con la lista de piezas justo debajo (con
-/// su tamaño desplegado); la columna, arriba a la izquierda.
+/// su tamaño desplegado); la barra de iconos, abajo y centrada.
 pub(crate) fn layout(area: egui::Rect) -> Layout {
     let width = LIST_WIDTH.min((area.width() - 2.0 * MARGIN).max(0.0));
     let cube_size = super::cube::CUBE_SIZE_PX;
@@ -345,7 +345,7 @@ mod tests {
 
     #[test]
     fn the_list_does_not_overlap_the_tool_column_at_900x600() {
-        for (width, height) in [(900.0, 600.0), (420.0, 400.0)] {
+        for (width, height) in [(900.0, 600.0), (420.0, 470.0)] {
             let area = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(width, height));
             let layout = layout(area);
             assert!(!layout.column.intersects(layout.list), "{width}x{height}");

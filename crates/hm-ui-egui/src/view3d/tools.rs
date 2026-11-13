@@ -7,7 +7,7 @@ use eframe::egui;
 use crate::icons::{self, COLUMN_MARGIN, COLUMN_PAD, TOOL_GAP, TOOL_SIZE, column_height};
 use crate::settings::ToolbarStyle;
 
-/// Las herramientas de la columna, de arriba abajo (el orden del spec).
+/// Las herramientas de la barra, de izquierda a derecha (el orden del spec).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Tool {
     Fit,
@@ -100,11 +100,16 @@ pub(crate) fn tools(state: &ToolState) -> Vec<(Tool, bool, bool)> {
 /// Cuántas herramientas hay.
 const COUNT: usize = 6;
 
-/// Dónde cae la columna dentro del área del visor: arriba a la izquierda.
+/// Dónde cae la barra de iconos dentro del área del visor: flotante, abajo y
+/// centrada, en horizontal.
 pub(crate) fn column_rect(area: egui::Rect) -> egui::Rect {
+    let size = egui::vec2(column_height(COUNT), TOOL_SIZE + 2.0 * COLUMN_PAD);
     egui::Rect::from_min_size(
-        area.min + egui::vec2(COLUMN_MARGIN, COLUMN_MARGIN),
-        egui::vec2(TOOL_SIZE + 2.0 * COLUMN_PAD, column_height(COUNT)),
+        egui::pos2(
+            area.center().x - 0.5 * size.x,
+            area.max.y - COLUMN_MARGIN - size.y,
+        ),
+        size,
     )
 }
 
@@ -127,21 +132,27 @@ pub(crate) fn icon_column(
             .corner_radius(6.0)
             .inner_margin(COLUMN_PAD)
             .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = TOOL_GAP;
-                for &(tool, enabled, selected) in tools {
-                    let button =
-                        icons::icon_button(ui, tool.icon(), tool.label(), ToolbarStyle::IconsOnly)
-                            .min_size(egui::vec2(TOOL_SIZE, TOOL_SIZE))
-                            .selected(selected);
-                    let response = ui.add_enabled(enabled, button);
-                    if response
-                        .on_hover_text(tool.help())
-                        .on_disabled_hover_text(tool.help())
-                        .clicked()
-                    {
-                        pressed = Some(tool);
+                ui.spacing_mut().item_spacing.x = TOOL_GAP;
+                ui.horizontal(|ui| {
+                    for &(tool, enabled, selected) in tools {
+                        let button = icons::icon_button(
+                            ui,
+                            tool.icon(),
+                            tool.label(),
+                            ToolbarStyle::IconsOnly,
+                        )
+                        .min_size(egui::vec2(TOOL_SIZE, TOOL_SIZE))
+                        .selected(selected);
+                        let response = ui.add_enabled(enabled, button);
+                        if response
+                            .on_hover_text(tool.help())
+                            .on_disabled_hover_text(tool.help())
+                            .clicked()
+                        {
+                            pressed = Some(tool);
+                        }
                     }
-                }
+                });
             });
     });
     pressed
@@ -221,7 +232,8 @@ mod tests {
     fn the_column_fits_the_six_icons() {
         let area = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(900.0, 600.0));
         let column = column_rect(area);
-        assert!(column.height() >= COUNT as f32 * TOOL_SIZE);
+        assert!(column.width() >= COUNT as f32 * TOOL_SIZE);
+        assert!((column.center().x - area.center().x).abs() < 1e-3);
         assert!(area.contains_rect(column));
     }
 

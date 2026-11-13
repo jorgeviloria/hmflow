@@ -3,6 +3,7 @@
 
 pub(crate) mod camera;
 pub(crate) mod input;
+pub(crate) mod pieces;
 pub(crate) mod renderer;
 pub(crate) mod tools;
 
@@ -218,6 +219,10 @@ pub(crate) struct View3d {
     /// Fondo blanco en vez del del tema; el visor usa entonces los colores
     /// del tema claro.
     white_background: bool,
+    /// Colores de piezas cambiados en la lista (no se guardan).
+    colours: pieces::PieceColors,
+    /// La lista de piezas está desplegada.
+    pub(crate) pieces_open: bool,
 }
 
 impl View3d {
@@ -243,6 +248,8 @@ impl View3d {
             styles: None,
             visibility: Visibility::default(),
             white_background: false,
+            colours: pieces::PieceColors::default(),
+            pieces_open: false,
         }
     }
 
@@ -307,8 +314,7 @@ impl View3d {
         };
         let mut upload = std::mem::take(&mut self.upload);
 
-        let solid = self.scene.as_ref().is_some_and(has_solid);
-        let action = bar(ui, &mut self.visibility, solid, &mut self.white_background);
+        let action = bar(ui);
         notice_strip(
             ui,
             &notice_lines(self.scene.as_ref(), self.scene_error.as_deref()),
@@ -324,7 +330,7 @@ impl View3d {
         } else {
             palette.background
         };
-        let styles = styles_of(palette);
+        let styles = styles_of(palette, &self.colours);
         if self.styles != Some(styles) {
             self.styles = Some(styles);
             upload = true;
@@ -357,7 +363,8 @@ impl View3d {
         }
         // La columna de iconos se pinta al final (encima del dibujo); su
         // rectángulo se anota ya para que los gestos no empiecen bajo ella.
-        let column = tools::column_rect(rect);
+        let placed = pieces::layout(rect);
+        let column = placed.column;
         ui.data_mut(|data| data.insert_temp(tools::column_id(), column));
         apply_gesture(ui, &response, rect, &mut self.camera, bounds);
 
@@ -405,6 +412,34 @@ impl View3d {
             }
             _ => {}
         }
+        // La lista de piezas, a la derecha; su rectángulo real se anota para
+        // que los gestos no empiecen bajo ella.
+        let groups = self
+            .scene
+            .as_ref()
+            .map(pieces::groups_in)
+            .unwrap_or_else(|| {
+                vec![
+                    pieces::Group::Hub,
+                    pieces::Group::Shroud,
+                    pieces::Group::Blades,
+                ]
+            });
+        let before = (self.visibility, self.colours, self.white_background);
+        let drawn = pieces::piece_list(
+            ui,
+            placed.list,
+            &mut self.pieces_open,
+            &mut self.visibility,
+            &mut self.colours,
+            &groups,
+            palette,
+            &mut self.white_background,
+        );
+        ui.data_mut(|data| data.insert_temp(pieces::list_id(), drawn));
+        if before != (self.visibility, self.colours, self.white_background) {
+            ui.ctx().request_repaint();
+        }
         let mark = match self.stale_note() {
             Some(note) => Some((note, palette.warn)),
             None => self
@@ -426,12 +461,7 @@ impl View3d {
 
 /// La barra encima de la vista. Las vistas y «Encuadrar» se devuelven para
 /// aplicarlas cuando ya se sabe el cuadro.
-fn bar(
-    ui: &mut egui::Ui,
-    visibility: &mut Visibility,
-    has_solid: bool,
-    white_background: &mut bool,
-) -> Option<BarAction> {
+fn bar(ui: &mut egui::Ui) -> Option<BarAction> {
     let mut action = None;
     ui.horizontal_wrapped(|ui| {
         for (label, view) in [
@@ -444,16 +474,6 @@ fn bar(
                 action = Some(BarAction::View(view));
             }
         }
-        ui.separator();
-        ui.checkbox(&mut visibility.hub, "Cubo");
-        ui.checkbox(&mut visibility.shroud, "Tapa");
-        ui.checkbox(&mut visibility.blades, "Álabes");
-        // Solo hay superficie media aparte si hay álabe con espesor.
-        if has_solid {
-            ui.checkbox(&mut visibility.mean, "Superficie media");
-        }
-        ui.separator();
-        ui.toggle_value(white_background, "Fondo blanco");
     });
     action
 }
@@ -492,40 +512,44 @@ struct Styles {
     curve: [f32; 4],
 }
 
-fn styles_of(palette: &theme::Palette) -> Styles {
+fn styles_of(palette: &theme::Palette, colours: &pieces::PieceColors) -> Styles {
     let linear = |color: egui::Color32, alpha: f32| {
         let [r, g, b, _] = egui::Rgba::from(color).to_array();
         [r, g, b, alpha]
     };
+    let mut pieces = [
+        PieceStyle {
+            color: linear(palette.text_weak, 1.0),
+        },
+        PieceStyle {
+            color: linear(palette.text_weak, 0.35),
+        },
+        PieceStyle {
+            color: linear(palette.accent, 1.0),
+        },
+        // La superficie media junto al álabe con espesor: el mismo acento,
+        // translúcido.
+        PieceStyle {
+            color: linear(palette.accent, 0.35),
+        },
+    ];
+    for group in pieces::Group::ALL {
+        let style = &mut pieces[group.index()];
+        style.color = colours.apply(group, style.color);
+    }
     Styles {
-        pieces: [
-            PieceStyle {
-                color: linear(palette.text_weak, 1.0),
-            },
-            PieceStyle {
-                color: linear(palette.text_weak, 0.35),
-            },
-            PieceStyle {
-                color: linear(palette.accent, 1.0),
-            },
-            // La superficie media junto al álabe con espesor: el mismo acento,
-            // translúcido.
-            PieceStyle {
-                color: linear(palette.accent, 0.35),
-            },
-        ],
+        pieces,
         curve: linear(palette.text, 1.0),
     }
 }
 
 fn style_of(styles: &Styles, id: PieceId, has_solid: bool) -> PieceStyle {
-    match id {
-        PieceId::Hub => styles.pieces[0],
-        PieceId::Shroud => styles.pieces[1],
-        PieceId::Blade { .. } => styles.pieces[2],
-        PieceId::BladeMean { .. } if has_solid => styles.pieces[3],
-        PieceId::BladeMean { .. } => styles.pieces[2],
-    }
+    // Sin álabe con espesor, la superficie media se ve como los álabes.
+    let group = match id {
+        PieceId::BladeMean { .. } if !has_solid => pieces::Group::Blades,
+        _ => pieces::Group::of(id),
+    };
+    styles.pieces[group.index()]
 }
 
 /// Lee ratón y trackpad sobre el visor y mueve la cámara.
@@ -540,7 +564,10 @@ fn apply_gesture(
     // Un gesto que empieza bajo la columna de iconos no es del visor.
     let column: Option<egui::Rect> = ui.data(|data| data.get_temp(tools::column_id()));
     let origin = ui.input(|input| input.pointer.press_origin().or(input.pointer.hover_pos()));
-    let under_column = origin.is_some_and(|at| crate::icons::blocked_by_column(at, column));
+    let list: Option<egui::Rect> = ui.data(|data| data.get_temp(pieces::list_id()));
+    let under_column = origin.is_some_and(|at| {
+        crate::icons::blocked_by_column(at, column) || crate::icons::blocked_by_column(at, list)
+    });
     let hovered = response.contains_pointer() && !under_column;
     let mut state = PointerState {
         middle_down: response.dragged_by(egui::PointerButton::Middle) && !under_column,
@@ -671,7 +698,7 @@ mod tests {
     }
 
     /// Una pieza con un solo triángulo entre dos esquinas.
-    fn box_piece(id: PieceId, low: [f64; 3], high: [f64; 3]) -> hm_design::scene::Piece {
+    pub(super) fn box_piece(id: PieceId, low: [f64; 3], high: [f64; 3]) -> hm_design::scene::Piece {
         hm_design::scene::Piece {
             id,
             surface: hm_geometry::mesh::TriangleMesh {

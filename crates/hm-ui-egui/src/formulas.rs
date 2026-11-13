@@ -2,12 +2,18 @@
 //! del registro, cómo se busca y qué enseña su ficha. Todo aquí es lógica
 //! pura, sin pintar.
 
+use eframe::egui;
+use egui::RichText;
 use hm_formula::{FormulaSpec, Registry, Validation};
 
 use crate::model::Outcome;
 use crate::steps::Step;
 use crate::summary;
 use crate::symbols::symbol;
+use crate::theme;
+
+const WIDTH: f32 = 900.0;
+const LIST_WIDTH: f32 = 280.0;
 
 /// Dónde se lista una fórmula: un paso, o el grupo final de banco y semejanza.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -299,6 +305,207 @@ pub(crate) fn full_source(source: &str) -> String {
     out
 }
 
+/// Qué enseña la columna derecha.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Selection {
+    Formula(String),
+    Bibliography,
+}
+
+/// Lo que el usuario eligió y buscó; solo vive mientras el modal está abierto.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct State {
+    pub(crate) selection: Option<Selection>,
+    pub(crate) query: String,
+}
+
+impl State {
+    /// Abre en la fórmula `id`, o sin elegir (entonces sale la primera).
+    pub(crate) fn open_on(&mut self, id: Option<&str>) {
+        self.selection = id.map(|id| Selection::Formula(id.to_string()));
+        self.query.clear();
+    }
+
+    /// Solo para las capturas: `HMF_FORMULA=<id>|bibliografia` y `HMF_BUSCAR`.
+    pub(crate) fn from_env(formula: Option<&str>, query: Option<&str>) -> Self {
+        let selection = match formula {
+            Some("bibliografia") => Some(Selection::Bibliography),
+            Some(id) if !id.is_empty() => Some(Selection::Formula(id.to_string())),
+            _ => None,
+        };
+        Self {
+            selection,
+            query: query.unwrap_or_default().to_string(),
+        }
+    }
+}
+
+/// La fórmula del valor elegido en Valores, si tiene.
+pub(crate) fn formula_of_value(outcome: Option<&Outcome>, key: &str) -> Option<&'static str> {
+    summary::rows(outcome?)
+        .into_iter()
+        .flat_map(|(_, group)| group)
+        .find(|row| row.key == key)
+        .and_then(|row| row.formula)
+}
+
+/// Qué se dibuja a la derecha: lo elegido aunque el filtro lo oculte; sin
+/// elección (o con una que ya no existe), la primera que casa con el filtro o,
+/// si ninguna casa, la primera de todas. La ficha nunca queda vacía.
+pub(crate) fn shown<'a>(state: &State, entries: &[Entry<'a>]) -> Option<&'a FormulaSpec> {
+    match &state.selection {
+        Some(Selection::Bibliography) => None,
+        Some(Selection::Formula(id)) => entries
+            .iter()
+            .find(|entry| entry.spec.id == *id)
+            .or_else(|| first_match(state, entries))
+            .map(|entry| entry.spec),
+        None => first_match(state, entries).map(|entry| entry.spec),
+    }
+}
+
+fn first_match<'e, 'a>(state: &State, entries: &'e [Entry<'a>]) -> Option<&'e Entry<'a>> {
+    entries
+        .iter()
+        .find(|entry| matches(entry, &state.query))
+        .or_else(|| entries.first())
+}
+
+fn label(ui: &mut egui::Ui, text: &str) {
+    ui.add_space(6.0);
+    ui.label(
+        RichText::new(text)
+            .small()
+            .color(theme::palette(ui.ctx()).text_weak),
+    );
+}
+
+fn sheet_ui(ui: &mut egui::Ui, sheet: &Sheet, has_design: bool) {
+    let weak = theme::palette(ui.ctx()).text_weak;
+    ui.label(RichText::new(&sheet.title).size(20.0).strong());
+    ui.label(RichText::new(&sheet.id).monospace().color(weak));
+    if let Some(expression) = &sheet.expression {
+        ui.add_space(8.0);
+        ui.label(RichText::new(expression).monospace().size(16.0));
+    }
+    label(ui, "Valor en este diseño");
+    match (&sheet.value, has_design) {
+        (Some((name, value)), _) => ui.label(RichText::new(format!("{name} = {value}")).strong()),
+        (None, false) => ui.label("Sin valor: no hay diseño."),
+        (None, true) => ui.label("Sin valor propio: la fórmula se usa dentro del cálculo."),
+    };
+    if !sheet.depends_on.is_empty() {
+        label(ui, "Depende de");
+        let inputs: Vec<String> = sheet
+            .depends_on
+            .iter()
+            .map(|(name, unit)| format!("{name} [{unit}]"))
+            .collect();
+        ui.label(inputs.join("    "));
+    }
+    label(ui, "Validez");
+    ui.label(&sheet.validity);
+    label(ui, "Fuente");
+    ui.label(&sheet.source);
+    if let Some(assumptions) = &sheet.assumptions {
+        label(ui, "Supuestos");
+        ui.label(assumptions);
+    }
+    label(ui, "Comprobada en");
+    ui.label(RichText::new(&sheet.checked_in).monospace().small());
+}
+
+fn bibliography_ui(ui: &mut egui::Ui) {
+    ui.label(RichText::new("Bibliografía").size(20.0).strong());
+    ui.add_space(6.0);
+    for book in BIBLIOGRAPHY {
+        ui.label(RichText::new(book.short).strong());
+        ui.label(book.full);
+        ui.add_space(4.0);
+    }
+    ui.add_space(6.0);
+    ui.label(
+        RichText::new(
+            "Obras con copyright: el programa cita ecuaciones y páginas, no reproduce texto.",
+        )
+        .weak(),
+    );
+}
+
+/// El modal «Fórmulas y fuentes»: a la izquierda la lista por paso con su
+/// buscador y a la derecha la ficha de la elegida. Solo consulta; devuelve
+/// «cerrar».
+pub(crate) fn formulas_modal(
+    ctx: &egui::Context,
+    registry: &Registry,
+    outcome: Option<&Outcome>,
+    state: &mut State,
+) -> bool {
+    let all = entries(registry);
+    let height = (ctx.content_rect().height() * 0.6).max(200.0);
+    crate::dialogs::modal(ctx, "formulas_modal", "Fórmulas y fuentes", WIDTH, |ui| {
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(LIST_WIDTH);
+                ui.add(
+                    egui::TextEdit::singleline(&mut state.query)
+                        .hint_text("Buscar fórmula, fuente o símbolo")
+                        .desired_width(LIST_WIDTH),
+                );
+                let current = shown(state, &all).map(|spec| spec.id.clone());
+                let bibliography = state.selection == Some(Selection::Bibliography);
+                egui::ScrollArea::vertical()
+                    .id_salt("formulas_list")
+                    .max_height(height - 30.0)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        let mut any = false;
+                        for group in Group::ORDER {
+                            let found: Vec<&Entry<'_>> = all
+                                .iter()
+                                .filter(|entry| {
+                                    entry.group == group && matches(entry, &state.query)
+                                })
+                                .collect();
+                            if found.is_empty() {
+                                continue;
+                            }
+                            any = true;
+                            ui.add_space(6.0);
+                            ui.label(RichText::new(group.title()).strong());
+                            for entry in found {
+                                let on =
+                                    !bibliography && current.as_deref() == Some(&entry.spec.id);
+                                if ui.selectable_label(on, &entry.spec.title).clicked() {
+                                    state.selection =
+                                        Some(Selection::Formula(entry.spec.id.clone()));
+                                }
+                            }
+                        }
+                        if !any {
+                            ui.label(RichText::new("Ninguna fórmula coincide").weak());
+                        }
+                        ui.add_space(8.0);
+                        if ui.selectable_label(bibliography, "Bibliografía").clicked() {
+                            state.selection = Some(Selection::Bibliography);
+                        }
+                    });
+            });
+            ui.separator();
+            ui.vertical(|ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("formulas_sheet")
+                    .max_height(height)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| match shown(state, &all) {
+                        Some(spec) => sheet_ui(ui, &sheet(spec, outcome), outcome.is_some()),
+                        None => bibliography_ui(ui),
+                    });
+            });
+        });
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -493,5 +700,147 @@ mod tests {
                 );
             }
         }
+    }
+
+    fn context() -> egui::Context {
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx, crate::settings::Typeface::Plex);
+        theme::install(&ctx, crate::settings::TextSize::Normal);
+        ctx
+    }
+
+    fn frame(
+        ctx: &egui::Context,
+        events: Vec<egui::Event>,
+        outcome: Option<&Outcome>,
+        state: &mut State,
+    ) -> bool {
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1000.0, 800.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let registry = registry();
+        let mut close = false;
+        let _ = ctx.run_ui(raw, |ui| {
+            close = formulas_modal(ui.ctx(), &registry, outcome, state);
+        });
+        close
+    }
+
+    fn escape() -> egui::Event {
+        egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    #[test]
+    fn the_modal_opens_without_a_result_and_with_one() {
+        let ctx = context();
+        let outcome = outcome();
+        for result in [None, Some(&outcome)] {
+            for selection in [
+                None,
+                Some(Selection::Bibliography),
+                Some(Selection::Formula("design.d2".to_string())),
+                Some(Selection::Formula("no.existe".to_string())),
+            ] {
+                let mut state = State {
+                    selection,
+                    query: String::new(),
+                };
+                for _ in 0..3 {
+                    assert!(!frame(&ctx, vec![], result, &mut state));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_search_with_no_matches_still_opens() {
+        let ctx = context();
+        let mut state = State::from_env(None, Some("zzz-no-existe"));
+        for _ in 0..3 {
+            assert!(!frame(&ctx, vec![], None, &mut state));
+        }
+    }
+
+    #[test]
+    fn escape_closes_the_modal() {
+        let ctx = context();
+        let mut state = State::default();
+        frame(&ctx, vec![], None, &mut state);
+        assert!(frame(&ctx, vec![escape()], None, &mut state));
+    }
+
+    #[test]
+    fn open_on_selects_the_value_formula_or_none() {
+        let mut state = State {
+            selection: None,
+            query: "algo".to_string(),
+        };
+        state.open_on(Some("design.d2"));
+        assert_eq!(
+            state.selection,
+            Some(Selection::Formula("design.d2".to_string()))
+        );
+        assert!(state.query.is_empty(), "abrir limpia la búsqueda");
+        state.open_on(None);
+        assert_eq!(state.selection, None);
+    }
+
+    #[test]
+    fn the_value_formula_comes_from_the_summary_row() {
+        let outcome = outcome();
+        assert_eq!(
+            formula_of_value(Some(&outcome), "psi"),
+            Some("design.head_coefficient")
+        );
+        assert_eq!(formula_of_value(Some(&outcome), "nada"), None);
+        assert_eq!(formula_of_value(None, "psi"), None);
+    }
+
+    #[test]
+    fn a_filter_that_hides_the_selection_keeps_the_sheet() {
+        let registry = registry();
+        let all = entries(&registry);
+        let state = State {
+            selection: Some(Selection::Formula("design.d2".to_string())),
+            query: "volute".to_string(),
+        };
+        assert!(!matches(
+            all.iter()
+                .find(|entry| entry.spec.id == "design.d2")
+                .unwrap(),
+            &state.query
+        ));
+        assert_eq!(shown(&state, &all).unwrap().id, "design.d2");
+    }
+
+    #[test]
+    fn nothing_selected_picks_the_first_match_or_the_first_entry() {
+        let registry = registry();
+        let all = entries(&registry);
+        let none = State::default();
+        assert_eq!(shown(&none, &all).unwrap().id, all[0].spec.id);
+        let searching = State::from_env(None, Some("volute"));
+        let first = all
+            .iter()
+            .find(|entry| matches(entry, "volute"))
+            .unwrap()
+            .spec
+            .id
+            .clone();
+        assert_eq!(shown(&searching, &all).unwrap().id, first);
+        let nothing = State::from_env(None, Some("zzz-no-existe"));
+        assert_eq!(shown(&nothing, &all).unwrap().id, all[0].spec.id);
+        assert!(shown(&State::from_env(Some("bibliografia"), None), &all).is_none());
     }
 }

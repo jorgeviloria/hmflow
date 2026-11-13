@@ -1,13 +1,9 @@
-//! La envoltura común de los modales de consulta y el modal provisional de
-//! fórmulas (E8 lo rehace en la Tarea 4).
+//! La envoltura común de los modales de consulta y el recuento de la barra.
 
 use eframe::egui;
 
-use crate::App;
 use crate::icons::{self, icon_button};
 use crate::settings::ToolbarStyle;
-
-const WIDTH: f32 = 640.0;
 
 /// El texto del botón de avisos y si hay errores (cambia el icono: el estado
 /// no se dice solo con color). Los informativos no cuentan.
@@ -47,16 +43,6 @@ pub(crate) fn modal(
         body(ui);
     });
     close || response.should_close()
-}
-
-pub(crate) fn formulas_modal(ctx: &egui::Context, app: &App) -> bool {
-    modal(
-        ctx,
-        "formulas_modal",
-        "Fórmulas y fuentes (provisional)",
-        WIDTH,
-        |ui| crate::inspector::inspector_body(ui, app),
-    )
 }
 
 #[cfg(test)]

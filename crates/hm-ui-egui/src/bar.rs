@@ -77,6 +77,11 @@ pub(super) fn top_bar(ui: &mut egui::Ui, app: &mut App) {
         app.settings_open = true;
     }
     app.warnings_open |= open_warnings;
+    if open_formulas && !app.formulas_open {
+        // El libro abre en la fórmula del valor elegido en Valores, si tiene.
+        let id = crate::formulas::formula_of_value(app.outcome.as_ref(), app.selected);
+        app.formulas_state.open_on(id);
+    }
     app.formulas_open |= open_formulas;
     if settings_changed {
         let ctx = ui.ctx().clone();

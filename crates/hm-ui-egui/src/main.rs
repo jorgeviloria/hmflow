@@ -17,11 +17,9 @@ mod curves;
 mod diagnostics;
 mod dialogs;
 mod fonts;
-#[allow(dead_code)] // lo usa el modal de fórmulas (Tarea 4)
 mod formulas;
 mod icons;
 mod inputs;
-mod inspector;
 mod meridian;
 mod meridian_arc;
 mod meridian_constraints;
@@ -123,6 +121,7 @@ struct App {
     warnings_open: bool,
     warnings_state: warnings::State,
     formulas_open: bool,
+    formulas_state: formulas::State,
     /// Paso abierto, pestaña por paso y marcas «por revisar».
     workspace: workspace::Workspace,
 }
@@ -194,6 +193,10 @@ impl App {
             settings_open: std::env::var("HMF_MODAL").as_deref() == Ok("settings"),
             warnings_open: std::env::var("HMF_MODAL").as_deref() == Ok("warnings"),
             warnings_state: warnings::State::from_env(std::env::var("HMF_AVISOS").ok().as_deref()),
+            formulas_state: formulas::State::from_env(
+                std::env::var("HMF_FORMULA").ok().as_deref(),
+                std::env::var("HMF_BUSCAR").ok().as_deref(),
+            ),
             formulas_open: std::env::var("HMF_MODAL").as_deref() == Ok("formulas"),
             workspace: workspace::Workspace::new(steps::with_chart(
                 steps::start_from_env(
@@ -528,8 +531,20 @@ impl eframe::App for App {
                 self.warnings_state = warnings::State::default();
             }
         }
-        if self.formulas_open && dialogs::formulas_modal(ui.ctx(), self) {
-            self.formulas_open = false;
+        if self.formulas_open {
+            let mut state = std::mem::take(&mut self.formulas_state);
+            let close = formulas::formulas_modal(
+                ui.ctx(),
+                &self.registry,
+                self.outcome.as_ref(),
+                &mut state,
+            );
+            self.formulas_state = if close {
+                self.formulas_open = false;
+                formulas::State::default()
+            } else {
+                state
+            };
         }
         if self.settings_open {
             let ctx = ui.ctx().clone();

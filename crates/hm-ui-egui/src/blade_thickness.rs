@@ -7,7 +7,7 @@
 //! nodo a menos de `GRAB_PIXELS` y el puntero da (x, e).
 
 use eframe::egui;
-use egui_plot::{Plot, PlotPoint, Points, Text};
+use egui_plot::{PlotPoint, Points, Text};
 use hm_design::blade_camber::BladeCamber;
 use hm_design::blade_setup::BladeSetup;
 use hm_design::blade_solid::{BladeSolid, BladeSolidError, READING_STATIONS};
@@ -18,7 +18,7 @@ use hm_design::blade_thickness::{
 use hm_design::mechanics::CAST_MIN_THICKNESS;
 
 use crate::blade_beta::{BetaHistory, BetaSnapshot, GRAB_PIXELS};
-use crate::curves::line;
+use crate::chart::{self, AxisTitle, Series, Style};
 use crate::model::{Inputs, Outcome};
 
 /// Lo que dibuja la gráfica: las curvas que se ven y el estado guardado.
@@ -261,27 +261,23 @@ fn thickness_plot(
         .iter()
         .map(|(_, _, point)| point[1])
         .fold(CAST_MIN_THICKNESS * 1000.0, f64::max);
-    let plot = Plot::new("blade_thickness")
+    let style = Style::new(
+        AxisTitle {
+            symbol: "x",
+            unit: "fracción de la longitud meridional",
+        },
+        AxisTitle {
+            symbol: "e",
+            unit: "mm",
+        },
+    );
+    let plot = chart::plot("blade_thickness", &style, palette)
         .height(190.0)
         .include_y(0.0)
         .include_y(top * 1.25)
-        .allow_drag(false)
-        .allow_zoom(false)
-        .allow_scroll(false)
-        .allow_boxed_zoom(false)
-        .x_axis_label("x, fracción de longitud meridional")
-        .y_axis_label("e, mm")
         .show(ui, |plot_ui| {
             let minimum = CAST_MIN_THICKNESS * 1000.0;
-            plot_ui.line(
-                line(
-                    "mínimo de fundición",
-                    vec![[0.0, minimum], [1.0, minimum]],
-                    palette.error,
-                )
-                .width(1.0)
-                .style(egui_plot::LineStyle::dashed_loose()),
-            );
+            chart::draw_series(plot_ui, &thickness_series(graph, palette));
             plot_ui.text(
                 Text::new(
                     "",
@@ -292,10 +288,6 @@ fn thickness_plot(
                 )
                 .anchor(egui::Align2::LEFT_BOTTOM),
             );
-            for (wall, points) in graph.lines(120) {
-                let color = wall_color(palette, graph.setup.same, wall);
-                plot_ui.line(line(graph.wall_name(wall), points, color).width(2.5));
-            }
             for wall in graph.walls() {
                 let color = wall_color(palette, graph.setup.same, wall);
                 let nodes = graph.nodes(wall);
@@ -841,6 +833,31 @@ fn remove_node(
     inputs.blade.thickness = setup;
     history.record(&BetaSnapshot::of(inputs), time);
     true
+}
+
+/// Las curvas de e(x): el mínimo de fundición (con su cartel propio en el
+/// dibujo, sin rótulo de serie) y una por pared. Los nodos son marcas.
+fn thickness_series(graph: &ThicknessGraph, palette: &crate::theme::Palette) -> Vec<Series> {
+    let minimum = CAST_MIN_THICKNESS * 1000.0;
+    let mut floor = Series::new(
+        "mínimo de fundición",
+        vec![[0.0, minimum], [1.0, minimum]],
+        palette.error,
+    )
+    .dashed()
+    .unlabeled();
+    floor.width = 1.0;
+    let mut series = vec![floor];
+    for (wall, points) in graph.lines(120) {
+        let color = wall_color(palette, graph.setup.same, wall);
+        let mut wall_series = Series::new(graph.wall_name(wall), points, color);
+        wall_series.width = 2.5;
+        // Con una sola curva («cubo = tapa») el rótulo sobra y choca con el
+        // valor del último nodo; con dos, distingue cubo de tapa.
+        wall_series.label = graph.walls().len() > 1;
+        series.push(wall_series);
+    }
+    series
 }
 
 /// Color de la curva de una pared: la del álabe con «cubo = tapa».
@@ -1619,5 +1636,20 @@ mod tests {
         let steps = history.undo(&BetaSnapshot::of(&inputs));
         assert!(steps.is_some());
         assert!(!history.can_undo(), "se apuntó un paso de más");
+    }
+
+    #[test]
+    fn the_thickness_series_name_each_wall_and_the_cast_minimum() {
+        let graph = graph_of(BladeThickness::default());
+        let series = thickness_series(&graph, &crate::theme::LIGHT);
+        let names: Vec<&str> = series.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["mínimo de fundición", "Cubo y tapa"]);
+        // El mínimo ya lleva su cartel en el dibujo: no se rotula dos veces.
+        assert!(
+            !series[0].label && !series[1].label,
+            "una sola pared: sin rótulo"
+        );
+        // Los nodos son marcas arrastrables, no series.
+        assert!(series.iter().all(|s| !s.name.contains("nodo")));
     }
 }

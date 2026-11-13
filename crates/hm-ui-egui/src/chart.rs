@@ -294,6 +294,23 @@ pub(crate) fn label_layout(
     Some(place_labels(anchors, plot_height_px, min_gap_px))
 }
 
+/// Como `label_layout`, pero dejando sitio al texto: un rótulo de debajo de su
+/// ancla ocupa `min_gap_px` hacia abajo y uno de encima, hacia arriba, así que
+/// ninguna ancla puede estar a menos de un renglón de los bordes.
+pub(crate) fn frame_layout(
+    anchors: &[LabelAnchor],
+    plot_height_px: f32,
+    min_gap_px: f32,
+) -> Option<Vec<f32>> {
+    let shifted: Vec<LabelAnchor> = anchors
+        .iter()
+        .map(|a| LabelAnchor {
+            y_px: a.y_px - min_gap_px,
+        })
+        .collect();
+    label_layout(&shifted, plot_height_px - 2.0 * min_gap_px, min_gap_px)
+}
+
 /// Una `Plot` con el aspecto común: rejilla mayor tenue, títulos de eje con
 /// «símbolo, unidad», sin leyenda y sin zoom, arrastre ni desplazamiento (el
 /// llamador reactiva lo que necesite).
@@ -374,11 +391,13 @@ pub(crate) fn draw_series(plot_ui: &mut PlotUi<'_>, series: &[Series]) {
                 },
         })
         .collect();
-    let Some(offsets) = label_layout(&anchors, frame.height(), LABEL_GAP_PX) else {
+    let Some(offsets) = frame_layout(&anchors, frame.height(), LABEL_GAP_PX) else {
         return;
     };
     for ((s, end, below), offset) in labelled.iter().zip(offsets) {
+        // Un poco a la izquierda del punto: así no queda bajo su marcador.
         let mut pos = *end;
+        pos.x -= LABEL_GAP_PX / 2.0;
         pos.y += offset;
         let align = if *below {
             egui::Align2::RIGHT_TOP
@@ -714,6 +733,20 @@ mod tests {
         assert!(!label_below(&[p(0.0, 0.0)]));
         assert!(!label_below(&[p(0.0, 0.0), p(1.0, 1.0)]));
         assert!(!label_below(&[]));
+    }
+
+    #[test]
+    fn labels_keep_a_line_clear_of_both_edges() {
+        let anchors = [
+            LabelAnchor { y_px: 195.0 },
+            LabelAnchor { y_px: 196.0 },
+            LabelAnchor { y_px: 2.0 },
+        ];
+        let offsets = frame_layout(&anchors, 200.0, 14.0).unwrap();
+        for (anchor, offset) in anchors.iter().zip(&offsets) {
+            let y = anchor.y_px + offset;
+            assert!((14.0..=186.0).contains(&y), "y = {y}");
+        }
     }
 
     #[test]

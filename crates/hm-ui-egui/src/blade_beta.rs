@@ -1,12 +1,13 @@
 //! Gráfica β(r) del álabe: la ley de ángulo con sus manijas arrastrables.
 
 use eframe::egui;
-use egui_plot::{Plot, PlotPoint, Points};
+use egui_plot::{PlotPoint, Points};
 use hm_design::blade_camber::BladeCamber;
 use hm_design::blade_setup::{BladeFamily, BladeSetup, CamberBows};
 use hm_design::geometry::{BLADE_BETA_MIN_DEG, beta_profile};
 use hm_design::{BETA_BOW_RANGE_DEG, INCIDENCE_RANGE_DEG};
 
+use crate::chart::{self, AxisTitle, Series, Style};
 use crate::curves::line;
 use crate::model::{Inputs, Outcome};
 
@@ -655,6 +656,45 @@ fn bow_fields(ui: &mut egui::Ui, inputs: &mut Inputs, history: &mut BetaHistory)
     changed
 }
 
+const BETA_AXIS: AxisTitle = AxisTitle {
+    symbol: "β",
+    unit: "°",
+};
+
+/// Las curvas de β(r) del álabe 2D: la recta del 1D y β(r). Las manijas y los
+/// extremos son marcas que se arrastran, no series.
+fn beta_series(graph: &BetaGraph, palette: &crate::theme::Palette) -> Vec<Series> {
+    let [a, b] = graph.straight();
+    let mut straight = Series::new("Recta del 1D", vec![a, b], palette.reference);
+    straight.width = 1.0;
+    vec![
+        straight,
+        Series::new("β(r)", graph.curve(60), palette.blade),
+    ]
+}
+
+/// Las curvas de β(x) del álabe 3D: cubo, tapa y las intermedias (una sola
+/// lleva rótulo; el color es el mismo).
+fn beta_3d_series(graph: &BetaGraph3d, palette: &crate::theme::Palette) -> Vec<Series> {
+    let curves = graph.curves();
+    let last = curves.len().saturating_sub(1);
+    let mut between_named = false;
+    curves
+        .into_iter()
+        .enumerate()
+        .map(|(index, curve)| match index {
+            0 => Series::new("Cubo", curve, palette.hub),
+            i if i == last => Series::new("Tapa", curve, palette.shroud),
+            _ => {
+                let mut series = Series::new("Intermedias", curve, palette.construction);
+                series.width = 1.0;
+                series.label = !std::mem::replace(&mut between_named, true);
+                series
+            }
+        })
+        .collect()
+}
+
 /// La gráfica β(x) de un álabe 3D: una curva por línea, cubo y tapa gruesas con
 /// sus manijas. Devuelve `true` si se escribió una caja.
 fn beta_3d_plot(
@@ -677,25 +717,17 @@ fn beta_3d_plot(
     let status_id = egui::Id::unique("blade_beta_status_3d");
     let palette = crate::theme::palette(ui.ctx());
     let mut edited = false;
-    Plot::new("blade_beta_3d")
+    let style = Style::new(
+        AxisTitle {
+            symbol: "x",
+            unit: "fracción de la longitud meridional",
+        },
+        BETA_AXIS,
+    );
+    chart::plot("blade_beta_3d", &style, palette)
         .height(190.0)
-        .allow_drag(false)
-        .allow_zoom(false)
-        .allow_scroll(false)
-        .allow_boxed_zoom(false)
-        .x_axis_label("x, fracción de longitud meridional")
-        .y_axis_label("β, °")
         .show(ui, |plot_ui| {
-            let curves = graph.curves();
-            let last = curves.len().saturating_sub(1);
-            for (index, curve) in curves.into_iter().enumerate() {
-                let (name, color, width) = match index {
-                    0 => ("Cubo", palette.hub, 2.5),
-                    i if i == last => ("Tapa", palette.shroud, 2.5),
-                    _ => ("Intermedias", palette.construction, 1.0),
-                };
-                plot_ui.line(line(name, curve, color).width(width));
-            }
+            chart::draw_series(plot_ui, &beta_3d_series(&graph, palette));
             for wall in [Wall::Hub, Wall::Shroud] {
                 let law = graph.wall(wall);
                 let [a, b] = law.straight();
@@ -774,18 +806,18 @@ fn beta_2d_plot(
     let status_id = egui::Id::unique("blade_beta_status");
     let mut dragged = false;
     let palette = crate::theme::palette(ui.ctx());
-    Plot::new("blade_beta")
+    let style = Style::new(
+        AxisTitle {
+            symbol: "r",
+            unit: "mm",
+        },
+        BETA_AXIS,
+    );
+    chart::plot("blade_beta", &style, palette)
         .height(190.0)
-        .allow_drag(false)
-        .allow_zoom(false)
-        .allow_scroll(false)
-        .allow_boxed_zoom(false)
-        .x_axis_label("r, mm")
-        .y_axis_label("β, °")
         .show(ui, |plot_ui| {
+            chart::draw_series(plot_ui, &beta_series(&graph, palette));
             let [a, b] = graph.straight();
-            plot_ui.line(line("Recta del 1D", vec![a, b], palette.reference).width(1.0));
-            plot_ui.line(line("β(r)", graph.curve(60), palette.blade));
             let handles = graph.handles();
             // Polígono de control, para que se vea qué tira de la curva.
             plot_ui.line(
@@ -1582,5 +1614,44 @@ mod tests {
         assert!((curve[0][0] - outcome.result.d1.si / 2.0 * 1000.0).abs() < 1e-9);
         assert!((curve[10][0] - outcome.result.d2.si / 2.0 * 1000.0).abs() < 1e-9);
         assert_eq!(graph.bow, outcome.result.selection.blade_bow_deg);
+    }
+
+    #[test]
+    fn the_beta_series_are_named_after_their_curves() {
+        let series = beta_series(&graph((0.0, 0.0)), &crate::theme::LIGHT);
+        let names: Vec<&str> = series.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["Recta del 1D", "β(r)"]);
+        assert!(series.iter().all(|s| s.label));
+    }
+
+    #[test]
+    fn handles_are_not_series() {
+        // Las manijas y los extremos son marcas que se arrastran: no entran en
+        // lo que se rotula ni, luego, en una exportación.
+        let (outcome, camber) = b1_3d(BladeShape::Free3D, flat());
+        let graph3 = BetaGraph3d::of(&outcome, &camber);
+        for series in [
+            beta_series(&graph((4.0, 2.0)), &crate::theme::LIGHT),
+            beta_3d_series(&graph3, &crate::theme::LIGHT),
+        ] {
+            assert!(
+                series
+                    .iter()
+                    .all(|s| !s.name.contains("Manija") && !s.name.contains("Extremo"))
+            );
+        }
+    }
+
+    #[test]
+    fn the_3d_series_label_hub_shroud_and_one_in_between() {
+        let (outcome, camber) = b1_3d(BladeShape::Free3D, flat());
+        let graph = BetaGraph3d::of(&outcome, &camber);
+        let series = beta_3d_series(&graph, &crate::theme::LIGHT);
+        assert_eq!(series.len(), 5);
+        assert_eq!(series[0].name, "Cubo");
+        assert_eq!(series[4].name, "Tapa");
+        let labelled_between = series[1..4].iter().filter(|s| s.label).count();
+        assert_eq!(labelled_between, 1);
+        assert!(series[0].label && series[4].label);
     }
 }

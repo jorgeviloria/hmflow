@@ -494,4 +494,51 @@ mod tests {
         });
         assert_eq!(asked, None);
     }
+
+    /// El rectángulo de las áreas de primer plano (el modal) tras dos
+    /// fotogramas: el primero solo mide.
+    fn modal_rect(
+        ctx: &egui::Context,
+        screen: egui::Rect,
+        mut body: impl FnMut(&egui::Context),
+    ) -> egui::Rect {
+        for _ in 0..2 {
+            let raw = egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            };
+            let _ = ctx.run_ui(raw, |ui| body(ui.ctx()));
+        }
+        let layers = ctx.memory(|memory| memory.areas().visible_layer_ids());
+        layers
+            .into_iter()
+            .filter(|layer| layer.order == egui::Order::Foreground)
+            .filter_map(|layer| egui::AreaState::load(ctx, layer.id))
+            .map(|state| state.rect())
+            .fold(egui::Rect::NOTHING, |all, rect| all.union(rect))
+    }
+
+    #[test]
+    fn the_modals_fit_a_900x600_window_with_large_text() {
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 600.0));
+        for which in 0..2 {
+            let ctx = egui::Context::default();
+            crate::fonts::install(&ctx, Typeface::Plex);
+            theme::install(&ctx, TextSize::Large);
+            let mut selection = Selection::default();
+            let availability = Availability::of(false, &Selection::default());
+            let used = modal_rect(&ctx, screen, |ctx| {
+                if which == 0 {
+                    sections_modal(ctx, &mut selection);
+                } else {
+                    export_modal(ctx, availability, "un proyecto con un nombre muy largo");
+                }
+            });
+            assert!(used.width() > 200.0, "modal {which} sin pintar: {used:?}");
+            assert!(
+                screen.expand(0.5).contains_rect(used),
+                "modal {which}: {used:?}"
+            );
+        }
+    }
 }

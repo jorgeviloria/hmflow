@@ -612,6 +612,18 @@ impl State {
 /// Alto de la barra de botones sobre la hoja.
 const TOOLBAR_HEIGHT: f32 = 34.0;
 
+/// El ancho de la hoja para el ancho de la zona del paso (miniaturas y
+/// márgenes aparte).
+pub(crate) fn sheet_width_for(body_width: f32) -> f32 {
+    sheet_scale(body_width - THUMB_COLUMN - 2.0 * MARGIN)
+}
+
+/// Los botones pasan solos a solo icono en ventanas estrechas, como los de la
+/// barra superior.
+pub(crate) fn toolbar_style(wanted: ToolbarStyle, window_width: f32) -> ToolbarStyle {
+    icons::effective_style(wanted, window_width)
+}
+
 /// Los botones «Secciones…» y «Exportar…»; devuelve el modal pedido.
 fn toolbar(ui: &mut egui::Ui, style: ToolbarStyle) -> Option<Modal> {
     let mut asked = None;
@@ -647,6 +659,7 @@ pub(crate) fn show(
     let bar_rect = egui::Rect::from_min_size(full.min, vec2(full.width(), TOOLBAR_HEIGHT));
     let body = egui::Rect::from_min_max(pos2(full.min.x, full.min.y + TOOLBAR_HEIGHT), full.max);
     let mut asked = None;
+    let style = toolbar_style(style, ui.ctx().content_rect().width());
     ui.scope_builder(egui::UiBuilder::new().max_rect(bar_rect), |ui| {
         asked = toolbar(ui, style);
     });
@@ -663,7 +676,7 @@ pub(crate) fn show(
     let thumbs_rect = egui::Rect::from_min_size(body.min, vec2(THUMB_COLUMN, body.height()));
     let sheet_rect =
         egui::Rect::from_min_max(pos2(body.min.x + THUMB_COLUMN, body.min.y), body.max);
-    let width = sheet_scale(sheet_rect.width() - 2.0 * MARGIN);
+    let width = sheet_width_for(body.width());
     let paged = paginate_doc(ui.painter(), doc, width);
     state.clamp(paged.ranges.len());
     if ui.rect_contains_pointer(sheet_rect) {
@@ -918,6 +931,69 @@ mod tests {
             };
             run(&ctx, vec2(900.0, 600.0), |ui| {
                 let _ = show(ui, Some(&doc), "", &mut state, ToolbarStyle::IconsAndText);
+            });
+        }
+    }
+
+    /// Un contexto con la letra Grande y una ventana de `size`.
+    fn large_context() -> egui::Context {
+        let ctx = egui::Context::default();
+        fonts::install(&ctx, Typeface::Plex);
+        theme::install(&ctx, TextSize::Large);
+        ctx
+    }
+
+    #[test]
+    fn the_preview_fits_a_900x600_window_with_large_text() {
+        // La zona del paso en una ventana de 900×600: sin el carril (218) ni
+        // la barra superior (~110).
+        let size = vec2(900.0 - 218.0, 600.0 - 110.0);
+        let ctx = large_context();
+        let doc = doc();
+        for page in 0..3 {
+            let mut state = State {
+                page,
+                ..State::default()
+            };
+            run(&ctx, size, |ui| {
+                let _ = show(ui, Some(&doc), "", &mut state, ToolbarStyle::IconsAndText);
+            });
+            let used = ctx.globally_used_rect();
+            assert!(used.width() > 400.0, "página {page} sin pintar: {used:?}");
+            assert!(used.max.x <= size.x + 0.5, "página {page}: {used:?}");
+        }
+    }
+
+    #[test]
+    fn the_sheet_width_fits_every_window_width() {
+        let mut width = 600.0;
+        while width <= 2400.0 {
+            let sheet = sheet_width_for(width);
+            assert!(
+                THUMB_COLUMN + 2.0 * MARGIN + sheet <= width + 0.01,
+                "{width}: hoja de {sheet}"
+            );
+            assert!((SHEET_MIN..=SHEET_MAX).contains(&sheet));
+            width += 50.0;
+        }
+    }
+
+    #[test]
+    fn the_toolbar_buttons_collapse_to_icons_in_a_small_window() {
+        assert_eq!(
+            toolbar_style(ToolbarStyle::IconsAndText, 900.0),
+            ToolbarStyle::IconsOnly
+        );
+        assert_eq!(
+            toolbar_style(ToolbarStyle::IconsAndText, 1360.0),
+            ToolbarStyle::IconsAndText
+        );
+        // Y se pintan sin pánico en las dos formas.
+        let ctx = large_context();
+        let doc = doc();
+        for style in [ToolbarStyle::IconsOnly, ToolbarStyle::IconsAndText] {
+            run(&ctx, vec2(682.0, 490.0), |ui| {
+                let _ = show(ui, Some(&doc), "", &mut State::default(), style);
             });
         }
     }

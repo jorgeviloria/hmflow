@@ -13,6 +13,7 @@ mod blade_thickness;
 mod blade_tools;
 mod chart;
 mod chart_export;
+mod chart_geom;
 mod curves;
 mod diagnostics;
 mod dialogs;

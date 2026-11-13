@@ -426,6 +426,30 @@ pub(crate) fn design_point(plot_ui: &mut PlotUi<'_>, at: [f64; 2], text: &str, c
     );
 }
 
+/// `HMF_CURSOR=0.6` (solo para capturas; `HMF_CHART` ya es de las gráficas del
+/// álabe): fracción 0..=1 del eje Q donde se deja el cursor.
+pub(crate) fn parse_cursor(value: &str) -> Option<f64> {
+    let fraction: f64 = value.parse().ok()?;
+    (0.0..=1.0).contains(&fraction).then_some(fraction)
+}
+
+pub(crate) fn forced_cursor() -> Option<f64> {
+    std::env::var("HMF_CURSOR")
+        .ok()
+        .as_deref()
+        .and_then(parse_cursor)
+}
+
+/// Dónde guarda egui la X bajo el puntero de las gráficas apiladas.
+pub(crate) fn shared_cursor_id() -> egui::Id {
+    egui::Id::NULL.with("chart_shared_cursor")
+}
+
+/// La lectura de una línea sobre las gráficas apiladas, sin marco.
+pub(crate) fn reading_strip(ui: &mut egui::Ui, text: &str) {
+    ui.label(RichText::new(text).strong());
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

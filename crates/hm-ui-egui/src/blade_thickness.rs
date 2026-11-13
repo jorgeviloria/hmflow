@@ -18,7 +18,7 @@ use hm_design::blade_thickness::{
 use hm_design::mechanics::CAST_MIN_THICKNESS;
 
 use crate::blade_beta::{BetaHistory, BetaSnapshot, GRAB_PIXELS};
-use crate::chart::{self, AxisTitle, Series, Style};
+use crate::chart::{self, AxisTitle, Series, ShowChart, Style};
 use crate::chart_export::{self, Exportable};
 use crate::model::{Inputs, Outcome};
 
@@ -267,7 +267,7 @@ fn thickness_plot(
         .height(190.0)
         .include_y(0.0)
         .include_y(top * 1.25)
-        .show(ui, |plot_ui| {
+        .show_chart(ui, |plot_ui| {
             let minimum = CAST_MIN_THICKNESS * 1000.0;
             chart::draw_series(plot_ui, &thickness_series(graph, palette));
             plot_ui.text(

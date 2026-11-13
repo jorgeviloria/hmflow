@@ -25,6 +25,8 @@ pub(crate) struct Series {
     pub width: f32,
     /// ¿Lleva rótulo sobre la curva?
     pub label: bool,
+    /// Si se rellena el área bajo la curva hasta esa `y`.
+    pub fill: Option<f64>,
 }
 
 impl Series {
@@ -36,11 +38,18 @@ impl Series {
             dashed: false,
             width: 2.0,
             label: true,
+            fill: None,
         }
     }
 
     pub(crate) fn dashed(mut self) -> Self {
         self.dashed = true;
+        self
+    }
+
+    /// Rellena, con poca opacidad, el área entre la curva y `y`.
+    pub(crate) fn filled(mut self, y: f64) -> Self {
+        self.fill = Some(y);
         self
     }
 
@@ -231,6 +240,8 @@ pub(crate) fn format_value(value: f64, decimals: usize) -> String {
 
 /// Cuántas marcas mayores se piden por eje (el paso sale 1, 2 o 5 × 10ⁿ).
 const GRID_MARKS: usize = 6;
+/// Opacidad del relleno bajo una curva.
+const FILL_ALPHA: f32 = 0.07;
 /// Separación mínima entre rótulos sobre las curvas, en píxeles.
 const LABEL_GAP_PX: f32 = 14.0;
 
@@ -390,8 +401,36 @@ pub(crate) fn plot(
             .x_grid_spacer(spacer)
             .y_grid_spacer(spacer)
             .grid_color(palette.chart_grid);
+        plot = plot.cursor_color(palette.text_weak);
     }
     plot
+}
+
+/// Pinta una `Plot` con el fondo, el marco y los ejes de las gráficas: se
+/// ajustan en un ámbito del `Ui` para no tocar el resto de la aplicación.
+pub(crate) trait ShowChart<'a> {
+    fn show_chart<R>(
+        self,
+        ui: &mut egui::Ui,
+        build: impl FnOnce(&mut PlotUi<'a>) -> R + 'a,
+    ) -> egui_plot::PlotResponse<R>;
+}
+
+impl<'a> ShowChart<'a> for Plot<'a> {
+    fn show_chart<R>(
+        self,
+        ui: &mut egui::Ui,
+        build: impl FnOnce(&mut PlotUi<'a>) -> R + 'a,
+    ) -> egui_plot::PlotResponse<R> {
+        let palette = crate::theme::palette(ui.ctx());
+        ui.scope(|ui| {
+            let visuals = ui.visuals_mut();
+            visuals.extreme_bg_color = palette.chart_bg;
+            visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, palette.chart_axis);
+            self.show(ui, build)
+        })
+        .inner
+    }
 }
 
 /// Dibuja las series y, si caben, el rótulo de cada una junto a su último
@@ -407,6 +446,9 @@ pub(crate) fn draw_series(plot_ui: &mut PlotUi<'_>, series: &[Series]) {
             .width(s.width);
         if s.dashed {
             line = line.style(LineStyle::dashed_loose());
+        }
+        if let Some(y) = s.fill {
+            line = line.fill(y as f32).fill_alpha(FILL_ALPHA);
         }
         plot_ui.line(line);
     }
@@ -820,6 +862,13 @@ mod tests {
         // Una magnitud sin selector no convierte ni rotula.
         let none = Conv::of(Magnitude::Fraction, &prefs);
         assert_eq!((none.label, none.show(5.0)), ("", 5.0));
+    }
+
+    #[test]
+    fn a_filled_series_remembers_where_it_is_filled_to() {
+        let plain = Series::new("a", vec![], crate::theme::LIGHT.head);
+        assert_eq!(plain.fill, None);
+        assert_eq!(plain.filled(0.0).fill, Some(0.0));
     }
 
     #[test]

@@ -8,7 +8,7 @@ use eframe::egui;
 use egui::{Color32, RichText};
 use egui_plot::{Plot, PlotPoint, Points};
 
-use crate::chart::{self, AxisTitle, Series};
+use crate::chart::{self, AxisTitle, Series, ShowChart};
 use crate::chart_export::{self, Exportable};
 use crate::curves::line;
 use crate::icons::{self, COLUMN_MARGIN, COLUMN_PAD, TOOL_GAP, TOOL_SIZE, blocked_by_column};
@@ -1882,25 +1882,26 @@ fn draw_channel_graph(
     let (x, y) = graph.axes(units);
     let style = chart::Style::new(x, y).square(side);
     let series = channel_series(graph, data, pal, units);
-    let shown = chart::plot(("channel_graph", graph as u8), &style, pal).show(ui, |plot_ui| {
-        chart::draw_series(plot_ui, &series);
-        if graph == ChannelGraph::Curvature {
-            for s in &series {
-                let peak = s
-                    .finite()
-                    .into_iter()
-                    .max_by(|a, b| a[1].abs().total_cmp(&b[1].abs()));
-                if let Some(peak) = peak {
-                    plot_ui.points(
-                        Points::new("", vec![peak])
-                            .shape(egui_plot::MarkerShape::Diamond)
-                            .radius(5.0)
-                            .color(pal.marker),
-                    );
+    let shown =
+        chart::plot(("channel_graph", graph as u8), &style, pal).show_chart(ui, |plot_ui| {
+            chart::draw_series(plot_ui, &series);
+            if graph == ChannelGraph::Curvature {
+                for s in &series {
+                    let peak = s
+                        .finite()
+                        .into_iter()
+                        .max_by(|a, b| a[1].abs().total_cmp(&b[1].abs()));
+                    if let Some(peak) = peak {
+                        plot_ui.points(
+                            Points::new("", vec![peak])
+                                .shape(egui_plot::MarkerShape::Diamond)
+                                .radius(5.0)
+                                .color(pal.marker),
+                        );
+                    }
                 }
             }
-        }
-    });
+        });
     let hover_x = shown
         .response
         .hover_pos()

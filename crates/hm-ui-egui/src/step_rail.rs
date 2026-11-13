@@ -86,13 +86,56 @@ fn tooltip(app: &App, step: Step, status: Status) -> String {
     text
 }
 
-/// El carril. Devuelve el paso pulsado.
-pub(super) fn rail(ui: &mut egui::Ui, app: &App) -> Option<Step> {
+/// Lo que se puede pulsar en el carril.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RailAction {
+    Step(Step),
+    Pane(Pane),
+    /// Abrir o cerrar el visor 3D en el panel lateral.
+    ToggleSide,
+}
+
+/// Una entrada bajo el paso elegido: una pestaña suya o «3D al lado».
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RailEntry {
+    pub action: RailAction,
+    pub label: &'static str,
+    pub selected: bool,
+}
+
+/// Las entradas que van bajo el paso elegido: sus pestañas (si tiene más de
+/// una) y, en los pasos 3 a 5 fuera de la pestaña 3D, «3D al lado». Con ellas
+/// las vistas se cambian sin una fila de pestañas encima del contenido.
+pub(crate) fn sub_entries(step: Step, active: Pane, side_open: bool) -> Vec<RailEntry> {
+    let panes = step.panes();
+    if panes.len() < 2 {
+        return Vec::new();
+    }
+    let mut entries: Vec<RailEntry> = panes
+        .iter()
+        .map(|&pane| RailEntry {
+            action: RailAction::Pane(pane),
+            label: pane.label(),
+            selected: pane == active,
+        })
+        .collect();
+    if step.side_3d() && active != Pane::Model3d {
+        entries.push(RailEntry {
+            action: RailAction::ToggleSide,
+            label: "3D al lado",
+            selected: side_open,
+        });
+    }
+    entries
+}
+
+/// El carril. Devuelve lo pulsado: un paso, una de sus pestañas o «3D al lado».
+pub(super) fn rail(ui: &mut egui::Ui, app: &App) -> Option<RailAction> {
     let p = theme::palette(ui.ctx());
     let frame = egui::Frame::new()
         .fill(p.rail_bg)
         .inner_margin(egui::Margin::symmetric(6, 8));
-    let mut picked = None;
+    let mut picked: Option<RailAction> = None;
     egui::Panel::left("steps")
         .exact_size(RAIL_WIDTH)
         .resizable(false)
@@ -102,7 +145,16 @@ pub(super) fn rail(ui: &mut egui::Ui, app: &App) -> Option<Step> {
             egui::ScrollArea::vertical().show(ui, |ui| {
                 for step in Step::ALL {
                     if row(ui, app, step, p).clicked() {
-                        picked = Some(step);
+                        picked = Some(RailAction::Step(step));
+                    }
+                    if app.workspace.step() == step {
+                        let entries =
+                            sub_entries(step, app.workspace.pane(), app.view3d.panel_open);
+                        for entry in entries {
+                            if sub_row(ui, &entry, p).clicked() {
+                                picked = Some(entry.action);
+                            }
+                        }
                     }
                 }
             });
@@ -159,6 +211,38 @@ fn row(ui: &mut egui::Ui, app: &App, step: Step, p: &Palette) -> egui::Response 
         summary_color,
     );
     response.on_hover_text(tooltip(app, step, status))
+}
+
+/// Una entrada bajo el paso elegido, sangrada hasta el texto del paso.
+fn sub_row(ui: &mut egui::Ui, entry: &RailEntry, p: &Palette) -> egui::Response {
+    const INDENT: f32 = 34.0;
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 26.0), Sense::click());
+    if entry.selected {
+        ui.painter().rect_filled(rect, 5.0, p.accent_soft);
+    } else if response.hovered() {
+        ui.painter()
+            .rect_filled(rect, 5.0, p.rail_selected_bg.gamma_multiply(0.5));
+    }
+    let ink = if entry.selected { p.accent } else { p.text };
+    let weight = if entry.selected {
+        Weight::Semibold
+    } else {
+        Weight::Regular
+    };
+    let size = egui::TextStyle::Body.resolve(ui.style()).size;
+    ui.painter().text(
+        egui::pos2(rect.left() + INDENT, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        entry.label,
+        FontId::new(size, fonts::family(weight)),
+        ink,
+    );
+    if entry.action == RailAction::ToggleSide {
+        response.on_hover_text("Visor 3D en un panel a la derecha")
+    } else {
+        response
+    }
 }
 
 /// Dónde caen la píldora y sus segmentos: arriba y centrada en `area`. Los
@@ -359,5 +443,52 @@ mod tests {
     #[test]
     fn rail_width_is_the_one_of_the_spec() {
         assert_eq!(RAIL_WIDTH.to_bits(), 218.0f32.to_bits());
+    }
+
+    fn labels(entries: &[RailEntry]) -> Vec<&'static str> {
+        entries.iter().map(|e| e.label).collect()
+    }
+
+    #[test]
+    fn a_step_with_one_pane_has_no_sub_entries() {
+        for step in [Step::Point, Step::Volute, Step::Performance, Step::Report] {
+            let entries = sub_entries(step, step.panes()[0], false);
+            assert!(entries.is_empty(), "{step:?}");
+        }
+    }
+
+    #[test]
+    fn the_meridian_lists_its_panes_and_the_side_toggle() {
+        let entries = sub_entries(Step::Meridian, Pane::Meridian, false);
+        assert_eq!(
+            labels(&entries),
+            ["Meridiano", "3D", "Lecturas", "3D al lado"]
+        );
+        let selected: Vec<bool> = entries.iter().map(|e| e.selected).collect();
+        assert_eq!(selected, [true, false, false, false]);
+        assert_eq!(entries[1].action, RailAction::Pane(Pane::Model3d));
+        assert_eq!(entries[3].action, RailAction::ToggleSide);
+    }
+
+    #[test]
+    fn the_side_toggle_follows_its_state_and_hides_in_the_3d_pane() {
+        let on = sub_entries(Step::BladeAngles, Pane::Beta, true);
+        assert!(on.last().unwrap().selected);
+        assert_eq!(on.last().unwrap().label, "3D al lado");
+        // En la propia pestaña 3D no tiene sentido «3D al lado».
+        let in_3d = sub_entries(Step::BladeAngles, Pane::Model3d, true);
+        assert!(!labels(&in_3d).contains(&"3D al lado"));
+        let selected: Vec<&str> = in_3d
+            .iter()
+            .filter(|e| e.selected)
+            .map(|e| e.label)
+            .collect();
+        assert_eq!(selected, ["3D"]);
+    }
+
+    #[test]
+    fn a_step_without_a_side_panel_has_no_toggle() {
+        let entries = sub_entries(Step::Main, Pane::Values, false);
+        assert_eq!(labels(&entries), ["Valores", "3D"]);
     }
 }

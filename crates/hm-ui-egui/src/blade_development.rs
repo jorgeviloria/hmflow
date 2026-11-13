@@ -16,7 +16,7 @@ use crate::blade_edges::{
     tail_handles,
 };
 use crate::blade_thickness::ThicknessGraph;
-use crate::chart;
+use crate::chart::{self, ShowChart};
 use crate::chart_export;
 use crate::curves::line;
 use crate::model::{Inputs, Outcome};
@@ -610,7 +610,7 @@ pub(super) fn profile_view(
         .allow_scroll(false)
         .allow_boxed_zoom(false)
         .allow_double_click_reset(true)
-        .show(ui, |plot_ui| {
+        .show_chart(ui, |plot_ui| {
             match &lines {
                 Some(lines) => draw_solid(plot_ui, lines, shown, pitch_deg(blade_count)),
                 None => draw_camber_lines(plot_ui, camber, shown),

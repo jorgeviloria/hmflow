@@ -7,7 +7,7 @@ use hm_design::blade_setup::{BladeFamily, BladeSetup, CamberBows};
 use hm_design::geometry::{BLADE_BETA_MIN_DEG, beta_profile};
 use hm_design::{BETA_BOW_RANGE_DEG, INCIDENCE_RANGE_DEG};
 
-use crate::chart::{self, AxisTitle, Series, Style};
+use crate::chart::{self, AxisTitle, Series, ShowChart, Style};
 use crate::chart_export::{self, Exportable};
 use crate::curves::line;
 use crate::model::{Inputs, Outcome};
@@ -729,7 +729,7 @@ fn beta_3d_plot(
     let style = Style::new(BETA_3D_X, BETA_AXIS);
     let shown = chart::plot("blade_beta_3d", &style, palette)
         .height(190.0)
-        .show(ui, |plot_ui| {
+        .show_chart(ui, |plot_ui| {
             chart::draw_series(plot_ui, &beta_3d_series(&graph, palette));
             for wall in [Wall::Hub, Wall::Shroud] {
                 let law = graph.wall(wall);
@@ -822,7 +822,7 @@ fn beta_2d_plot(
     let style = Style::new(BETA_2D_X, BETA_AXIS);
     let shown = chart::plot("blade_beta", &style, palette)
         .height(190.0)
-        .show(ui, |plot_ui| {
+        .show_chart(ui, |plot_ui| {
             chart::draw_series(plot_ui, &beta_series(&graph, palette));
             let [a, b] = graph.straight();
             let handles = graph.handles();

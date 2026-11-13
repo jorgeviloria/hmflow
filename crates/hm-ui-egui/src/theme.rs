@@ -12,8 +12,12 @@ pub(crate) struct Palette {
     pub background: Color32,
     pub paper: Color32,
     pub grid: Color32,
-    /// Rejilla mayor de las gráficas: tenue, pero se ve sobre `paper`.
+    /// Fondo del trazado de las gráficas: un tono propio, más sereno que el papel.
+    pub chart_bg: Color32,
+    /// Rejilla mayor de las gráficas: tenue, pero se ve sobre `chart_bg`.
     pub chart_grid: Color32,
+    /// Marco y ejes de las gráficas, más firmes que la rejilla.
+    pub chart_axis: Color32,
     pub text: Color32,
     pub text_weak: Color32,
     pub accent: Color32,
@@ -79,7 +83,9 @@ pub(crate) const LIGHT: Palette = Palette {
     background: rgb(244, 245, 246),
     paper: rgb(255, 255, 255),
     grid: rgb(228, 231, 234),
-    chart_grid: rgb(214, 219, 224),
+    chart_bg: rgb(251, 252, 253),
+    chart_grid: rgb(228, 232, 236),
+    chart_axis: rgb(190, 198, 206),
     text: rgb(30, 35, 40),
     text_weak: rgb(92, 100, 108),
     accent: rgb(15, 94, 107),
@@ -133,7 +139,9 @@ pub(crate) const DARK: Palette = Palette {
     background: rgb(27, 31, 35),
     paper: rgb(21, 25, 29),
     grid: rgb(40, 46, 52),
-    chart_grid: rgb(58, 66, 74),
+    chart_bg: rgb(17, 21, 25),
+    chart_grid: rgb(37, 44, 51),
+    chart_axis: rgb(70, 80, 90),
     text: rgb(230, 233, 236),
     text_weak: rgb(160, 168, 175),
     accent: rgb(70, 175, 190),
@@ -427,8 +435,14 @@ mod tests {
     #[test]
     fn chart_grid_is_faint_but_visible() {
         for p in BOTH {
-            let r = contrast_ratio(p.chart_grid, p.paper);
-            assert!((1.1..=1.8).contains(&r), "rejilla de las gráficas: {r}");
+            let grid = contrast_ratio(p.chart_grid, p.chart_bg);
+            assert!(
+                (1.05..=1.5).contains(&grid),
+                "rejilla de las gráficas: {grid}"
+            );
+            // El marco y los ejes se ven más que la rejilla, sin llegar a un trazo.
+            let axis = contrast_ratio(p.chart_axis, p.chart_bg);
+            assert!(axis > grid && axis < 3.0, "ejes de las gráficas: {axis}");
         }
     }
 

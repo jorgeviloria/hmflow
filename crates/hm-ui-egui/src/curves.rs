@@ -3,10 +3,10 @@
 
 use eframe::egui;
 use egui::Color32;
-use egui_plot::{Line, PlotPoint, PlotPoints, Polygon, Text, VLine};
+use egui_plot::{Line, PlotPoint, PlotPoints, Points, Polygon, Text, VLine};
 use hm_engine::PREFERRED_OPERATING_REGION;
 
-use crate::chart::{self, AxisTitle, Conv, Series, Style};
+use crate::chart::{self, AxisTitle, Conv, Series, ShowChart, Style};
 use crate::chart_export::{self, Exportable};
 use crate::model::Outcome;
 use crate::settings::UnitPrefs;
@@ -78,34 +78,36 @@ pub(super) fn performance_series(
         .and_then(|mech| mech.motor_rating)
         .map(|rating| rating / 1000.0);
 
-    let mut npsh = vec![Series::new(
-        "NPSHr",
-        column(&|i| column_unit.show(curve[i].npshr.si)),
-        palette.npsh_r,
-    )];
+    let mut npsh = vec![
+        Series::new(
+            "NPSHr",
+            column(&|i| column_unit.show(curve[i].npshr.si)),
+            palette.npsh_r,
+        )
+        .filled(0.0),
+    ];
     if let Some(value) = npsha {
         npsh.push(flat("NPSHa", q_range, value, palette.npsh_a));
     }
-    let mut power = vec![Series::new(
-        "P eje",
-        column(&|i| curve[i].p_shaft.si / 1000.0),
-        palette.power,
-    )];
+    let mut power = vec![
+        Series::new(
+            "P eje",
+            column(&|i| curve[i].p_shaft.si / 1000.0),
+            palette.power,
+        )
+        .filled(0.0),
+    ];
     if let Some(value) = motor {
         power.push(flat("Motor IEC", q_range, value, palette.motor_limit));
     }
     Performance {
-        head: vec![Series::new(
-            "H",
-            column(&|i| head.show(curve[i].h.si)),
-            palette.head,
-        )],
+        head: vec![
+            Series::new("H", column(&|i| head.show(curve[i].h.si)), palette.head).filled(0.0),
+        ],
         npsh,
-        eta: vec![Series::new(
-            "η",
-            column(&|i| curve[i].eta * 100.0),
-            palette.efficiency,
-        )],
+        eta: vec![
+            Series::new("η", column(&|i| curve[i].eta * 100.0), palette.efficiency).filled(0.0),
+        ],
         power,
         design: [flow.show(outcome.input.q.si), head.show(outcome.input.h.si)],
         q_title: AxisTitle {
@@ -199,7 +201,8 @@ pub(super) fn curves(ui: &mut egui::Ui, outcome: &Outcome) {
         100.0,
         top_of(&perf.power, 1.2),
     ];
-    let qd_color = ui.visuals().strong_text_color();
+    // Qd y el cursor forzado: un trazo fino y gris, no negro.
+    let qd_color = palette.text_weak;
     let onset = outcome.result.recirculation_onset * q_design;
     // Región preferente, Qd y recirculación; solo la primera gráfica los nombra.
     let marks = |plot_ui: &mut egui_plot::PlotUi, top: f64, named: bool| {
@@ -216,7 +219,7 @@ pub(super) fn curves(ui: &mut egui::Ui, outcome: &Outcome) {
             .fill_color(palette.preferred_region)
             .stroke(egui::Stroke::new(0.0, palette.ok)),
         );
-        plot_ui.vline(VLine::new("", q_design).color(qd_color).width(1.5));
+        plot_ui.vline(VLine::new("", q_design).color(qd_color).width(1.2));
         plot_ui.vline(
             VLine::new("", onset)
                 .color(palette.recirculation)
@@ -292,7 +295,7 @@ pub(super) fn curves(ui: &mut egui::Ui, outcome: &Outcome) {
             .link_axis(group, [true, false])
             .link_cursor(group, [true, false])
             .include_y(0.0)
-            .show(ui, |plot_ui| {
+            .show_chart(ui, |plot_ui| {
                 marks(plot_ui, tops[index], index == 0);
                 chart::draw_series(plot_ui, series);
                 if index == 0 {
@@ -307,6 +310,19 @@ pub(super) fn curves(ui: &mut egui::Ui, outcome: &Outcome) {
                             perf.h_title.unit
                         ),
                         palette.head,
+                    );
+                }
+                // En las otras tres, el punto de la curva en Qd (sin rótulo: el
+                // valor está en la franja de arriba).
+                if index > 0
+                    && let Some(first) = series.first()
+                    && let Some(y) =
+                        chart::reading_at(std::slice::from_ref(first), perf.design[0])[0].1
+                {
+                    plot_ui.points(
+                        Points::new("", vec![[perf.design[0], y]])
+                            .radius(4.5)
+                            .color(first.color),
                     );
                 }
                 if let Some(x) = forced {
@@ -461,6 +477,16 @@ mod tests {
         // La franja usa las mismas unidades.
         let text = strip_text(&perf, None);
         assert!(text.contains("gpm") && text.contains(" ft"), "{text}");
+    }
+
+    #[test]
+    fn the_main_curves_are_filled_to_zero_and_the_limits_are_not() {
+        let perf = performance_series(&outcome("15 m"), &LIGHT, &UnitPrefs::default());
+        for group in [&perf.head, &perf.npsh, &perf.eta, &perf.power] {
+            assert_eq!(group[0].fill, Some(0.0), "{}", group[0].name);
+            // NPSHa y el motor son límites: líneas a trazos, sin relleno.
+            assert!(group[1..].iter().all(|s| s.fill.is_none() && s.dashed));
+        }
     }
 
     #[test]

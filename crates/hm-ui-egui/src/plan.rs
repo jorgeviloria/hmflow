@@ -8,7 +8,7 @@ use hm_design::blade_setup::BladeShape;
 use hm_design::plan::PlanModel;
 
 use crate::blade_inlet::camber_of;
-use crate::chart::{self, AxisTitle, Series, Style};
+use crate::chart::{self, AxisTitle, Series, ShowChart, Style};
 use crate::chart_export::{self, Exportable};
 use crate::model::Outcome;
 use crate::theme::{self, Palette};
@@ -133,7 +133,7 @@ pub(super) fn plan_view(ui: &mut egui::Ui, outcome: &Outcome) {
         .allow_zoom(true)
         .allow_drag(true)
         .allow_double_click_reset(true)
-        .show(ui, |plot_ui| chart::draw_series(plot_ui, &series));
+        .show_chart(ui, |plot_ui| chart::draw_series(plot_ui, &series));
     // Sin títulos de columna por curva: el CSV usa el nombre de cada una.
     chart_export::context_menu(&shown.response, || Exportable {
         title: "Planta".into(),

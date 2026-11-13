@@ -359,8 +359,13 @@ impl eframe::App for App {
             ui.ctx()
                 .send_viewport_cmd(egui::ViewportCommand::Title(title));
         }
-        if let Some(step) = step_rail::rail(ui, self) {
-            self.workspace.select_step(step);
+        match step_rail::rail(ui, self) {
+            Some(step_rail::RailAction::Step(step)) => self.workspace.select_step(step),
+            Some(step_rail::RailAction::Pane(pane)) => self.workspace.select_pane(pane),
+            Some(step_rail::RailAction::ToggleSide) => {
+                self.view3d.panel_open = !self.view3d.panel_open;
+            }
+            None => {}
         }
         // El visor en su ventana aparte se sincroniza siempre: se ve aunque la
         // pestaña activa sea otra.
@@ -386,19 +391,20 @@ impl eframe::App for App {
                 area.min,
                 egui::pos2(edge.unwrap_or(area.max.x).min(area.max.x), area.max.y),
             );
-            if !hide_pill
-                && let Some(pane) =
-                    step_rail::pane_pill(ui, step, self.workspace.pane(), side, pill_area)
-            {
-                self.workspace.select_pane(pane);
-            }
+            // La píldora de pestañas solo flota sobre el visor 3D, para volver a
+            // las demás vistas; en el resto no hay fila de pestañas: se cambian
+            // desde el carril de pasos.
             let pane = self.workspace.pane();
-            // Solo el visor 3D y el meridiano ocupan todo el hueco con la píldora
-            // flotando encima: son lienzos sin texto arriba. El resto (datos,
-            // valores, gráficas con su explicación, lecturas…) deja libre la
-            // franja de arriba para no quedar tapado.
-            if !matches!(pane, Pane::Model3d | Pane::Meridian) {
-                ui.add_space(step_rail::PILL_RESERVED);
+            if pane == Pane::Model3d
+                && !hide_pill
+                && let Some(picked) = step_rail::pane_pill(ui, step, pane, side, pill_area)
+            {
+                self.workspace.select_pane(picked);
+            }
+            if pane != Pane::Model3d {
+                // Sin píldora, su rectángulo del fotograma anterior no debe
+                // seguir bloqueando clics en el visor del panel lateral.
+                ui.data_mut(|data| data.remove::<egui::Rect>(step_rail::pill_id()));
             }
             // Los datos se escriben aunque no haya diseño: es donde se corrige.
             if pane == Pane::Data {

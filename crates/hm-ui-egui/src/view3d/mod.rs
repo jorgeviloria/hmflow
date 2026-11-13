@@ -4,6 +4,7 @@
 pub(crate) mod camera;
 pub(crate) mod cube;
 pub(crate) mod input;
+pub(crate) mod pick;
 pub(crate) mod pieces;
 pub(crate) mod renderer;
 pub(crate) mod tools;
@@ -208,6 +209,14 @@ pub(crate) struct View3d {
     colours: pieces::PieceColors,
     /// La lista de piezas está desplegada.
     pub(crate) pieces_open: bool,
+    /// Medir: la herramienta encendida y los puntos marcados.
+    measuring: bool,
+    measure: pick::Measure,
+    /// Dónde se pulsó por última vez el botón principal (para distinguir un
+    /// clic de un arrastre al soltar).
+    press_at: Option<egui::Pos2>,
+    /// Solo para las capturas: marcar dos puntos de la escena al primer dibujo.
+    pub(crate) demo_measure: bool,
 }
 
 impl View3d {
@@ -235,6 +244,10 @@ impl View3d {
             white_background: false,
             colours: pieces::PieceColors::default(),
             pieces_open: false,
+            measuring: false,
+            measure: pick::Measure::default(),
+            press_at: None,
+            demo_measure: false,
         }
     }
 
@@ -257,6 +270,8 @@ impl View3d {
             return;
         }
         self.builds += 1;
+        // Con un diseño nuevo los puntos medirían un rodete que ya no existe.
+        self.measure.clear();
         self.built_from = Some((outcome.inputs.clone(), tolerance));
         match scene_of(outcome, tolerance) {
             Ok(scene) => {
@@ -400,6 +415,67 @@ impl View3d {
             )
             .on_hover_text(cube::label_of(cube::view_of(hit)));
         }
+        // Medir: un clic (no un arrastre) sobre el lienzo, fuera de la barra, el
+        // gizmo, las pestañas y la lista, marca el punto de la superficie visible.
+        if ui.input(|input| input.pointer.primary_pressed()) {
+            self.press_at = ui.input(|input| input.pointer.interact_pos());
+        }
+        if self.measuring {
+            if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+                self.measure.clear();
+            }
+            if response.hovered()
+                && ui
+                    .input(|input| input.pointer.hover_pos())
+                    .is_some_and(|at| !over_overlay(ui, at))
+            {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+            }
+            if response.clicked()
+                && let Some(at) = response.interact_pointer_pos()
+                && self.press_at.is_some_and(|press| pick::is_click(press, at))
+                && !over_overlay(ui, at)
+                && let Some(scene) = &self.scene
+            {
+                let (origin, direction) = self
+                    .camera
+                    .ray([at.x - rect.min.x, at.y - rect.min.y], viewport);
+                let solid = has_solid(scene);
+                if let Some(point) = pick::pick(
+                    scene,
+                    &|id| self.visibility.shows(id, solid),
+                    origin,
+                    direction,
+                    None,
+                ) {
+                    self.measure.mark(point);
+                    ui.ctx().request_repaint();
+                }
+            }
+        }
+        // Solo para las capturas: dos puntos de la superficie en el primer dibujo.
+        if self.demo_measure && self.scene.is_some() {
+            self.demo_measure = false;
+            self.measuring = true;
+            if let Some(scene) = &self.scene {
+                let solid = has_solid(scene);
+                for (x, y) in [(0.38, 0.60), (0.62, 0.44)] {
+                    let (origin, direction) = self
+                        .camera
+                        .ray([x * rect.width(), y * rect.height()], viewport);
+                    if let Some(point) = pick::pick(
+                        scene,
+                        &|id| self.visibility.shows(id, solid),
+                        origin,
+                        direction,
+                        None,
+                    ) {
+                        self.measure.mark(point);
+                    }
+                }
+            }
+        }
+        paint_measure(ui.painter(), rect, &self.camera, &self.measure, palette);
         // Un clic (no un arrastre) que empieza y acaba en el gizmo. egui borra
         // el origen del clic al soltar, así que se usa la posición del clic.
         if let Some(view) = cube::clicked_view(&response, placed.cube, &self.camera) {
@@ -410,7 +486,7 @@ impl View3d {
             has_scene: self.scene.is_some(),
             perspective: self.camera.projection == Projection::Perspective,
             cut_on: false,
-            measuring: false,
+            measuring: self.measuring,
             window_available: false,
         };
         match tools::icon_column(ui, column, &tools::tools(&state)) {
@@ -424,6 +500,13 @@ impl View3d {
                 } else {
                     Projection::Perspective
                 };
+                ui.ctx().request_repaint();
+            }
+            Some(tools::Tool::Measure) => {
+                self.measuring = !self.measuring;
+                if !self.measuring {
+                    self.measure.clear();
+                }
                 ui.ctx().request_repaint();
             }
             _ => {}
@@ -473,6 +556,65 @@ impl View3d {
             let at = rect.left_top() + egui::vec2(8.0, 8.0);
             ui.painter().galley(at, galley, colour);
         }
+    }
+}
+
+/// ¿`at` cae bajo la barra de iconos, el gizmo, la píldora de pestañas o la
+/// lista de piezas? Ahí un clic no es del lienzo.
+fn over_overlay(ui: &egui::Ui, at: egui::Pos2) -> bool {
+    let rects: [Option<egui::Rect>; 4] = [
+        ui.data(|data| data.get_temp(tools::column_id())),
+        ui.data(|data| data.get_temp(pieces::list_id())),
+        ui.data(|data| data.get_temp(cube::cube_id())),
+        ui.data(|data| data.get_temp(crate::step_rail::pill_id())),
+    ];
+    rects
+        .into_iter()
+        .any(|rect| crate::icons::blocked_by_column(at, rect))
+}
+
+/// Los puntos marcados, la línea entre ellos y, junto a ella, la distancia.
+fn paint_measure(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    camera: &Camera,
+    measure: &pick::Measure,
+    palette: &theme::Palette,
+) {
+    let viewport = [rect.width(), rect.height()];
+    let screen: Vec<egui::Pos2> = measure
+        .points()
+        .iter()
+        .filter_map(|point| camera.project(*point, viewport))
+        .map(|pixel| rect.min + egui::vec2(pixel[0], pixel[1]))
+        .collect();
+    if let [first, second] = screen[..] {
+        painter.line_segment([first, second], egui::Stroke::new(2.0, palette.accent));
+    }
+    for point in &screen {
+        painter.circle(
+            *point,
+            5.0,
+            palette.accent,
+            egui::Stroke::new(1.5, palette.paper),
+        );
+    }
+    if let (Some(readout), [first, second]) = (measure.readout(), &screen[..]) {
+        let galley = painter.layout_no_wrap(
+            readout.text(),
+            egui::FontId::proportional(12.0),
+            palette.text,
+        );
+        let middle = first.lerp(*second, 0.5) + egui::vec2(10.0, -10.0 - galley.size().y);
+        let frame = egui::Rect::from_min_size(middle, galley.size()).expand(5.0);
+        painter.rect(
+            frame,
+            4.0,
+            palette.paper.gamma_multiply(0.92),
+            egui::Stroke::new(1.0, palette.text_weak),
+            egui::StrokeKind::Inside,
+        );
+        painter.galley(middle, galley, palette.text);
     }
 }
 
@@ -744,6 +886,23 @@ mod tests {
         changed.inputs.meridian.edge_shroud = "0.1".to_string();
         view.sync(&changed, false);
         assert_eq!(view.builds, 2);
+    }
+
+    #[test]
+    fn a_rebuilt_scene_clears_the_measure() {
+        let mut view = View3d::new(None);
+        let outcome = outcome();
+        view.sync(&outcome, false);
+        view.measure.mark(glam::Vec3::ZERO);
+        view.measure.mark(glam::Vec3::X);
+        assert!(view.measure.readout().is_some());
+        // Sin cambiar las entradas la medida se conserva.
+        view.sync(&outcome, false);
+        assert!(view.measure.readout().is_some());
+        let mut changed = outcome.clone();
+        changed.inputs.meridian.edge_shroud = "0.1".to_string();
+        view.sync(&changed, false);
+        assert!(view.measure.points().is_empty());
     }
 
     #[test]

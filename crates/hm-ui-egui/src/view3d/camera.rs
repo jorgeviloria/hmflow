@@ -188,6 +188,46 @@ impl Camera {
         }
     }
 
+    /// El rayo que sale del píxel `pixel` (y hacia abajo) de un cuadro de
+    /// `viewport_px`: origen y dirección unitaria, en las dos proyecciones.
+    /// Se calcula con los ejes de la cámara, no invirtiendo la matriz: con
+    /// metros de profundidad la inversa en f32 pierde milímetros.
+    pub(crate) fn ray(&self, pixel: [f32; 2], viewport_px: [f32; 2]) -> (Vec3, Vec3) {
+        let [width, height] = sized(viewport_px);
+        let aspect = width / height;
+        let ndc_x = 2.0 * pixel[0] / width - 1.0;
+        let ndc_y = 1.0 - 2.0 * pixel[1] / height;
+        let (forward, right, up) = (self.forward(), self.right(), self.up());
+        match self.projection {
+            Projection::Orthographic => {
+                let on_plane = self.pivot
+                    + right * (ndc_x * self.half_height * aspect)
+                    + up * (ndc_y * self.half_height);
+                (on_plane - forward * SCENE_DEPTH_MM, forward)
+            }
+            Projection::Perspective => {
+                let half_fov = 0.5 * PERSPECTIVE_FOV_DEG.to_radians();
+                let tangent = half_fov.tan();
+                let eye = self.pivot - forward * (self.half_height / tangent);
+                let direction =
+                    forward + right * (ndc_x * tangent * aspect) + up * (ndc_y * tangent);
+                (eye, direction.normalize())
+            }
+        }
+    }
+
+    /// El píxel (y hacia abajo) donde cae `point`; `None` si queda detrás del
+    /// ojo o no es finito.
+    pub(crate) fn project(&self, point: Vec3, viewport_px: [f32; 2]) -> Option<[f32; 2]> {
+        let [width, height] = sized(viewport_px);
+        let clip = self.view_proj([width, height]) * point.extend(1.0);
+        if !(clip.is_finite() && clip.w > 0.0) {
+            return None;
+        }
+        let ndc = clip / clip.w;
+        Some([(ndc.x + 1.0) * 0.5 * width, (1.0 - ndc.y) * 0.5 * height])
+    }
+
     /// Milímetros por píxel en el plano del pivote.
     fn mm_per_px(&self, viewport_px: [f32; 2]) -> f32 {
         2.0 * self.half_height / sized(viewport_px)[1]
@@ -416,6 +456,67 @@ mod tests {
                 assert!(finite(&camera), "{projection:?} {viewport:?}");
             }
         }
+    }
+
+    /// Distancia del punto `p` a la recta `origin + t·direction`.
+    fn distance_to_ray(p: Vec3, ray: (Vec3, Vec3)) -> f32 {
+        let (origin, direction) = ray;
+        (p - origin).cross(direction).length()
+    }
+
+    #[test]
+    fn a_ray_through_the_centre_looks_along_forward() {
+        for projection in [Projection::Orthographic, Projection::Perspective] {
+            let mut camera = Camera::looking(StandardView::Isometric);
+            camera.pivot = Vec3::new(10.0, -5.0, 30.0);
+            camera.projection = projection;
+            let (origin, direction) = camera.ray([0.5 * VIEWPORT[0], 0.5 * VIEWPORT[1]], VIEWPORT);
+            close(
+                direction,
+                camera.forward(),
+                &format!("{projection:?} dirección"),
+            );
+            // El rayo pasa por el pivote.
+            assert!(
+                distance_to_ray(camera.pivot, (origin, direction)) < 1e-3,
+                "{projection:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_ray_through_a_pixel_reaches_the_point_projected_there() {
+        for projection in [Projection::Orthographic, Projection::Perspective] {
+            let mut camera = Camera::looking(StandardView::Isometric);
+            camera.pivot = Vec3::new(5.0, 5.0, 5.0);
+            camera.half_height = 90.0;
+            camera.projection = projection;
+            for point in [
+                Vec3::new(20.0, 10.0, 5.0),
+                Vec3::new(-30.0, 40.0, 12.0),
+                Vec3::new(0.0, 0.0, 60.0),
+            ] {
+                let pixel = to_pixel(&camera, point, VIEWPORT);
+                let ray = camera.ray(pixel, VIEWPORT);
+                assert!(
+                    distance_to_ray(point, ray) < 1e-2,
+                    "{projection:?} {point}: {}",
+                    distance_to_ray(point, ray)
+                );
+                // Y la proyección de vuelta cae en el mismo píxel.
+                let back = camera.project(point, VIEWPORT).expect("delante del ojo");
+                assert!((back[0] - pixel[0]).abs() < 1e-2 && (back[1] - pixel[1]).abs() < 1e-2);
+            }
+        }
+    }
+
+    #[test]
+    fn a_point_behind_the_eye_does_not_project() {
+        let mut camera = Camera::looking(StandardView::Lateral);
+        camera.projection = Projection::Perspective;
+        let behind = camera.pivot - camera.forward() * 100_000.0;
+        assert_eq!(camera.project(behind, VIEWPORT), None);
+        assert_eq!(camera.project(Vec3::NAN, VIEWPORT), None);
     }
 
     #[test]

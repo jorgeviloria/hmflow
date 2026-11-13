@@ -47,13 +47,14 @@ impl Tool {
         match self {
             Tool::Fit => "Encuadrar las piezas visibles",
             Tool::Perspective => "Perspectiva o vista ortográfica",
-            Tool::Cut | Tool::Measure | Tool::Image | Tool::Window => LATER,
+            Tool::Measure => "Medir la distancia entre dos puntos de la superficie (Esc borra)",
+            Tool::Cut | Tool::Image | Tool::Window => LATER,
         }
     }
 
     /// Si la herramienta ya está implementada (se irán activando una a una).
     fn implemented(self) -> bool {
-        matches!(self, Tool::Fit | Tool::Perspective)
+        matches!(self, Tool::Fit | Tool::Perspective | Tool::Measure)
     }
 }
 

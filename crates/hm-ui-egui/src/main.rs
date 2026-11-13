@@ -9,6 +9,7 @@ mod blade_development;
 mod blade_edges;
 mod blade_inlet;
 mod blade_thickness;
+mod blade_tools;
 mod chart;
 mod chart_export;
 mod curves;

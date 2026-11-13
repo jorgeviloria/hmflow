@@ -1,0 +1,204 @@
+//! Las herramientas de los pasos del álabe: una columna de iconos que flota
+//! sobre la gráfica, como la del meridiano. Aquí vive qué herramientas hay y
+//! cuándo están habilitadas; pintarlas es de `icons::tool_column`.
+
+use eframe::egui;
+
+use crate::icons::{self, ToolSpec};
+
+/// Lo que ocupan las etiquetas del eje vertical, a la izquierda del lienzo.
+pub(crate) const AXIS_LABELS: f32 = 48.0;
+
+/// Lo que se reserva debajo del trazado de β (estado, lectura y desviaciones)
+/// mientras esas líneas no pasan al lienzo.
+pub(crate) const BELOW_BETA: f32 = 120.0;
+
+/// El alto mínimo de un trazado.
+const MIN_PLOT_HEIGHT: f32 = 160.0;
+
+/// La parte del ancho de la gráfica que se deja libre por la izquierda para
+/// que la columna no tape la primera manija.
+const LEFT_ROOM: f64 = 0.10;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BladeTool {
+    Undo,
+    Redo,
+    Straighten,
+    Shape,
+    Help,
+}
+
+impl BladeTool {
+    fn icon(self) -> &'static str {
+        match self {
+            BladeTool::Undo => icons::UNDO,
+            BladeTool::Redo => icons::REDO,
+            BladeTool::Straighten => icons::STRAIGHTEN,
+            BladeTool::Shape => icons::SHAPE,
+            BladeTool::Help => icons::HELP,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            BladeTool::Undo => "Deshacer",
+            BladeTool::Redo => "Rehacer",
+            BladeTool::Straighten => "Volver a recta",
+            BladeTool::Shape => "Forma y líneas de corriente",
+            BladeTool::Help => "Ayuda",
+        }
+    }
+
+    fn help(self) -> &'static str {
+        match self {
+            BladeTool::Undo => "Deshacer (Ctrl+Z)",
+            BladeTool::Redo => "Rehacer (Mayús+Ctrl+Z)",
+            BladeTool::Straighten => {
+                "Volver a recta: pone a cero las desviaciones; los extremos no se tocan."
+            }
+            BladeTool::Shape => {
+                "Forma y líneas de corriente: llega en el siguiente paso de esta etapa"
+            }
+            BladeTool::Help => "Ayuda de la gráfica: llega en un paso posterior de esta etapa",
+        }
+    }
+}
+
+/// Las herramientas de la pestaña β(r), con su estado.
+pub(crate) fn beta_tools(
+    can_undo: bool,
+    can_redo: bool,
+    has_bow: bool,
+) -> Vec<(BladeTool, ToolSpec)> {
+    [
+        (BladeTool::Undo, can_undo),
+        (BladeTool::Redo, can_redo),
+        (BladeTool::Straighten, has_bow),
+        // Se encienden en las tareas que les dan su modal y su texto.
+        (BladeTool::Shape, false),
+        (BladeTool::Help, false),
+    ]
+    .into_iter()
+    .map(|(tool, enabled)| {
+        (
+            tool,
+            ToolSpec {
+                icon: tool.icon(),
+                label: tool.label(),
+                help: tool.help(),
+                enabled,
+                selected: false,
+            },
+        )
+    })
+    .collect()
+}
+
+/// El alto del trazado: lo que queda, menos lo que se reserva debajo, con un
+/// mínimo.
+pub(crate) fn plot_height(available: f32, reserved: f32) -> f32 {
+    (available - reserved).max(MIN_PLOT_HEIGHT)
+}
+
+/// Dónde guarda egui, por fotograma, el rectángulo de la columna, para que un
+/// arrastre que empieza bajo ella no agarre una manija.
+pub(crate) fn column_id() -> egui::Id {
+    egui::Id::unique("blade_icon_column")
+}
+
+/// El límite izquierdo de una gráfica con sitio para la columna.
+pub(crate) fn with_left_room(x0: f64, x1: f64) -> f64 {
+    let span = (x1 - x0).abs();
+    if span.is_finite() && span > 0.0 {
+        x0.min(x1) - LEFT_ROOM * span
+    } else {
+        x0
+    }
+}
+
+/// Pinta la columna sobre el trazado que empieza en `origin` y ocupa `size`, y
+/// devuelve la herramienta pulsada.
+pub(crate) fn paint_column(
+    ui: &mut egui::Ui,
+    origin: egui::Pos2,
+    size: egui::Vec2,
+    tools: &[(BladeTool, ToolSpec)],
+) -> Option<BladeTool> {
+    let area = egui::Rect::from_min_size(origin, size);
+    let rect = icons::tool_column_rect(area, tools.len(), AXIS_LABELS);
+    ui.data_mut(|data| data.insert_temp(column_id(), rect));
+    let specs: Vec<ToolSpec> = tools.iter().map(|(_, spec)| *spec).collect();
+    icons::tool_column(ui, rect, &specs).map(|index| tools[index].0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn enabled(tools: &[(BladeTool, ToolSpec)]) -> Vec<(BladeTool, bool)> {
+        tools
+            .iter()
+            .map(|(tool, spec)| (*tool, spec.enabled))
+            .collect()
+    }
+
+    #[test]
+    fn beta_tools_enable_follows_history_and_bows() {
+        let none = beta_tools(false, false, false);
+        assert_eq!(
+            enabled(&none)[..3],
+            [
+                (BladeTool::Undo, false),
+                (BladeTool::Redo, false),
+                (BladeTool::Straighten, false)
+            ]
+        );
+        let all = beta_tools(true, true, true);
+        assert!(enabled(&all)[..3].iter().all(|(_, on)| *on));
+        let undo_only = beta_tools(true, false, false);
+        assert_eq!(
+            enabled(&undo_only)[..3],
+            [
+                (BladeTool::Undo, true),
+                (BladeTool::Redo, false),
+                (BladeTool::Straighten, false)
+            ]
+        );
+    }
+
+    #[test]
+    fn beta_tools_have_distinct_icons_and_labels() {
+        let tools = beta_tools(true, true, true);
+        for (index, (_, spec)) in tools.iter().enumerate() {
+            assert!(!spec.icon.is_empty() && !spec.help.is_empty());
+            for (_, other) in &tools[..index] {
+                assert_ne!(spec.icon, other.icon);
+                assert_ne!(spec.label, other.label);
+            }
+        }
+    }
+
+    #[test]
+    fn plot_height_never_goes_under_the_minimum() {
+        assert_eq!(plot_height(100.0, 120.0), MIN_PLOT_HEIGHT);
+        assert_eq!(plot_height(f32::NAN, 120.0), MIN_PLOT_HEIGHT);
+    }
+
+    #[test]
+    fn plot_height_of_a_huge_window_is_what_is_left() {
+        assert_eq!(plot_height(1000.0, 120.0), 880.0);
+    }
+
+    #[test]
+    fn left_room_leaves_a_tenth_of_the_span() {
+        assert!((with_left_room(0.0, 1.0) - -0.1).abs() < 1e-12);
+        assert!((with_left_room(40.0, 105.0) - 33.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn left_room_of_a_degenerate_range_is_the_start() {
+        assert_eq!(with_left_room(5.0, 5.0), 5.0);
+        assert_eq!(with_left_room(5.0, f64::NAN), 5.0);
+    }
+}

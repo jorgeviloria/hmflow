@@ -406,6 +406,25 @@ pub(crate) fn plot(
     plot
 }
 
+/// El rótulo de una marca de eje con los decimales que pide su paso: 0,5 sale
+/// «0.5» y no «0» (el de egui_plot redondea el paso).
+pub(crate) fn step_text(value: f64, step: f64) -> String {
+    let decimals = if step.is_finite() && step > 0.0 {
+        (-step.log10()).ceil().clamp(0.0, 6.0) as usize
+    } else {
+        0
+    };
+    format!("{value:.decimals$}")
+}
+
+/// Para `Plot::x_axis_formatter` y `y_axis_formatter`.
+pub(crate) fn step_formatter(
+    mark: egui_plot::GridMark,
+    _range: &std::ops::RangeInclusive<f64>,
+) -> String {
+    step_text(mark.value, mark.step_size)
+}
+
 /// Pinta una `Plot` con el fondo, el marco y los ejes de las gráficas: se
 /// ajustan en un ámbito del `Ui` para no tocar el resto de la aplicación.
 pub(crate) trait ShowChart<'a> {
@@ -657,6 +676,17 @@ mod tests {
         assert!(placed[1] - placed[0] >= 14.0 - 1e-3);
         assert!(placed[2] - placed[1] >= 14.0 - 1e-3);
         assert!(placed[0] < placed[1] && placed[1] < placed[2]);
+    }
+
+    #[test]
+    fn marks_use_the_decimals_of_their_step() {
+        assert_eq!(step_text(0.5, 0.5), "0.5");
+        assert_eq!(step_text(0.2, 0.2), "0.2");
+        assert_eq!(step_text(1.0, 1.0), "1");
+        assert_eq!(step_text(50.0, 50.0), "50");
+        assert_eq!(step_text(0.25, 0.05), "0.25");
+        assert_eq!(step_text(3.0, f64::NAN), "3");
+        assert_eq!(step_text(3.0, 0.0), "3");
     }
 
     #[test]

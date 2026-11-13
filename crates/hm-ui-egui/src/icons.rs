@@ -24,6 +24,9 @@ pub(crate) const STREAMLINES: &str = regular::WAVES;
 pub(crate) const EDIT_COTAS: &str = regular::SLIDERS_HORIZONTAL;
 pub(crate) const GRAPHS: &str = regular::CHART_LINE;
 pub(crate) const RESET_ALL: &str = regular::ERASER;
+pub(crate) const STRAIGHTEN: &str = regular::LINE_SEGMENT;
+pub(crate) const SHAPE: &str = regular::SHAPES;
+pub(crate) const HELP: &str = regular::QUESTION;
 pub(crate) const CUT: &str = regular::SCISSORS;
 pub(crate) const MEASURE: &str = regular::RULER;
 pub(crate) const PERSPECTIVE: &str = regular::CUBE;
@@ -49,6 +52,58 @@ pub(crate) fn column_height(count: usize) -> f32 {
 /// debe llegar al dibujo de debajo.
 pub(crate) fn blocked_by_column(pointer: egui::Pos2, column: Option<egui::Rect>) -> bool {
     column.is_some_and(|rect| rect.contains(pointer))
+}
+
+/// Una herramienta de una columna de iconos: lo que se pinta y su estado.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct ToolSpec {
+    pub icon: &'static str,
+    pub label: &'static str,
+    pub help: &'static str,
+    pub enabled: bool,
+    pub selected: bool,
+}
+
+/// Dónde cae una columna de `count` iconos dentro de `area`: arriba a la
+/// izquierda, `left_inset` por dentro (lo que ocupan las etiquetas del eje) y
+/// con el margen de las columnas flotantes.
+pub(crate) fn tool_column_rect(area: egui::Rect, count: usize, left_inset: f32) -> egui::Rect {
+    egui::Rect::from_min_size(
+        area.min + egui::vec2(left_inset + COLUMN_MARGIN, COLUMN_MARGIN),
+        egui::vec2(TOOL_SIZE + 2.0 * COLUMN_PAD, column_height(count)),
+    )
+}
+
+/// Pinta la columna de iconos en `rect` y devuelve el índice del pulsado.
+pub(crate) fn tool_column(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    tools: &[ToolSpec],
+) -> Option<usize> {
+    let mut pressed = None;
+    // Un hijo suelto: no mueve el cursor del `Ui` que la contiene.
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+    {
+        let ui = &mut child;
+        egui::Frame::NONE
+            .fill(ui.visuals().window_fill)
+            .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
+            .corner_radius(6.0)
+            .inner_margin(COLUMN_PAD)
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = TOOL_GAP;
+                for (index, tool) in tools.iter().enumerate() {
+                    let button = icon_button(ui, tool.icon, tool.label, ToolbarStyle::IconsOnly)
+                        .min_size(egui::vec2(TOOL_SIZE, TOOL_SIZE))
+                        .selected(tool.selected);
+                    let response = ui.add_enabled(tool.enabled, button);
+                    if response.on_hover_text(tool.help).clicked() {
+                        pressed = Some(index);
+                    }
+                }
+            });
+    }
+    pressed
 }
 
 /// Por debajo de este ancho de barra, los botones pasan solos a solo icono.
@@ -114,11 +169,34 @@ mod tests {
             EDIT_COTAS,
             GRAPHS,
             RESET_ALL,
+            STRAIGHTEN,
+            SHAPE,
+            HELP,
         ];
         for (index, icon) in all.iter().enumerate() {
             assert!(!icon.is_empty());
             assert!(!all[..index].contains(icon), "icono repetido: {icon:?}");
         }
+    }
+
+    #[test]
+    fn tool_column_rect_has_the_height_of_its_icons() {
+        let area = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 500.0));
+        for count in [1, 3, 5] {
+            let rect = tool_column_rect(area, count, 48.0);
+            assert_eq!(rect.height(), column_height(count));
+            assert_eq!(rect.width(), TOOL_SIZE + 2.0 * COLUMN_PAD);
+        }
+    }
+
+    #[test]
+    fn tool_column_rect_keeps_the_left_inset() {
+        let area = egui::Rect::from_min_size(egui::pos2(100.0, 40.0), egui::vec2(800.0, 500.0));
+        let rect = tool_column_rect(area, 5, 48.0);
+        assert_eq!(
+            rect.min,
+            egui::pos2(100.0 + 48.0 + COLUMN_MARGIN, 40.0 + COLUMN_MARGIN)
+        );
     }
 
     #[test]

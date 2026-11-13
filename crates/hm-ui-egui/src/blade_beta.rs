@@ -488,45 +488,32 @@ pub(super) fn blade_beta_view(
     let camber = crate::blade_inlet::camber_of(outcome);
     let three_d = inputs.blade.shape.family() == BladeFamily::ThreeD;
     let is_beta = charts.contains(&crate::blade_development::BladeChart::Beta);
-    ui.horizontal(|ui| {
-        let undo = ui.add_enabled(history.can_undo(), egui::Button::new("Deshacer"));
-        let redo = ui.add_enabled(history.can_redo(), egui::Button::new("Rehacer"));
-        let has_bow = if three_d {
-            inputs.blade.bows != CamberBows::default()
-        } else {
-            !inputs.beta_bow1.trim().is_empty() || !inputs.beta_bow2.trim().is_empty()
-        };
-        let flat = ui
-            .add_enabled(has_bow, egui::Button::new("Volver a recta"))
-            .on_hover_text(if three_d {
-                "Pone a cero las cuatro manijas de cubo y tapa; los extremos no se tocan."
-            } else {
-                "Vacía las dos desviaciones; los extremos no se tocan."
-            });
-        if undo.clicked() || undo_key {
-            let current = BetaSnapshot::of(inputs);
-            if let Some(previous) = history.undo(&current) {
-                previous.apply(inputs);
-                edited = true;
-            }
-        }
-        if redo.clicked() || redo_keys {
-            let current = BetaSnapshot::of(inputs);
-            if let Some(next) = history.redo(&current) {
-                next.apply(inputs);
-                edited = true;
-            }
-        }
-        if flat.clicked() {
-            if three_d {
-                straighten_3d(inputs);
-            } else {
-                straighten(inputs);
-            }
-            history.record(&BetaSnapshot::of(inputs), ui.input(|input| input.time));
-            edited = true;
-        }
-    });
+    let has_bow = if three_d {
+        inputs.blade.bows != CamberBows::default()
+    } else {
+        !inputs.beta_bow1.trim().is_empty() || !inputs.beta_bow2.trim().is_empty()
+    };
+    // En β(r) las herramientas van en la columna sobre la gráfica; las demás
+    // pestañas conservan por ahora la fila de botones.
+    let tools = crate::blade_tools::beta_tools(history.can_undo(), history.can_redo(), has_bow);
+    let mut pressed: Option<crate::blade_tools::BladeTool> = None;
+    let (mut undo_req, mut redo_req, mut flat_req) = (undo_key, redo_keys, false);
+    if !is_beta {
+        ui.horizontal(|ui| {
+            let undo = ui.add_enabled(history.can_undo(), egui::Button::new("Deshacer"));
+            let redo = ui.add_enabled(history.can_redo(), egui::Button::new("Rehacer"));
+            let flat = ui
+                .add_enabled(has_bow, egui::Button::new("Volver a recta"))
+                .on_hover_text(if three_d {
+                    "Pone a cero las cuatro manijas de cubo y tapa; los extremos no se tocan."
+                } else {
+                    "Vacía las dos desviaciones; los extremos no se tocan."
+                });
+            undo_req |= undo.clicked();
+            redo_req |= redo.clicked();
+            flat_req |= flat.clicked();
+        });
+    }
     match &camber {
         Ok(Some(camber)) => {
             // Una vez por fotograma: la vista «Perfil» y el panel comparten el
@@ -550,7 +537,8 @@ pub(super) fn blade_beta_view(
             }
             match chart {
                 crate::blade_development::BladeChart::Beta => {
-                    edited |= beta_3d_plot(ui, outcome, inputs, history, camber);
+                    edited |=
+                        beta_3d_plot(ui, outcome, inputs, history, camber, &tools, &mut pressed);
                 }
                 crate::blade_development::BladeChart::Thickness => {
                     edited |= crate::blade_thickness::thickness_view(
@@ -587,6 +575,9 @@ pub(super) fn blade_beta_view(
         Err(message) => {
             ui.label(format!("Sin línea media 3D: {message}."));
             if is_beta {
+                let origin = ui.cursor().min;
+                let size = egui::vec2(ui.available_width(), crate::blade_tools::BELOW_BETA);
+                pressed = crate::blade_tools::paint_column(ui, origin, size, &tools).or(pressed);
                 edited |= bow_fields(ui, inputs, history);
             }
         }
@@ -605,8 +596,38 @@ pub(super) fn blade_beta_view(
             // no se tocan.
             edited |= crate::blade_edges::leading_row(ui, outcome, inputs, history, None);
             edited |= crate::blade_edges::trailing_row(ui, outcome, inputs, history, None);
-            edited |= beta_2d_plot(ui, outcome, inputs, history);
+            edited |= beta_2d_plot(ui, outcome, inputs, history, &tools, &mut pressed);
         }
+    }
+    use crate::blade_tools::BladeTool;
+    match pressed {
+        Some(BladeTool::Undo) => undo_req = true,
+        Some(BladeTool::Redo) => redo_req = true,
+        Some(BladeTool::Straighten) => flat_req = true,
+        Some(BladeTool::Shape | BladeTool::Help) | None => {}
+    }
+    if undo_req {
+        let current = BetaSnapshot::of(inputs);
+        if let Some(previous) = history.undo(&current) {
+            previous.apply(inputs);
+            edited = true;
+        }
+    }
+    if redo_req {
+        let current = BetaSnapshot::of(inputs);
+        if let Some(next) = history.redo(&current) {
+            next.apply(inputs);
+            edited = true;
+        }
+    }
+    if flat_req {
+        if three_d {
+            straighten_3d(inputs);
+        } else {
+            straighten(inputs);
+        }
+        history.record(&BetaSnapshot::of(inputs), ui.input(|input| input.time));
+        edited = true;
     }
     edited
 }
@@ -740,6 +761,8 @@ fn beta_3d_plot(
     inputs: &mut Inputs,
     history: &mut BetaHistory,
     camber: &BladeCamber,
+    tools: &[(crate::blade_tools::BladeTool, crate::icons::ToolSpec)],
+    pressed: &mut Option<crate::blade_tools::BladeTool>,
 ) -> bool {
     let graph = BetaGraph3d::of(outcome, camber);
     ui.label(
@@ -755,8 +778,14 @@ fn beta_3d_plot(
     let palette = crate::theme::palette(ui.ctx());
     let mut edited = false;
     let style = Style::new(BETA_3D_X, BETA_AXIS);
+    let origin = ui.cursor().min;
+    let height =
+        crate::blade_tools::plot_height(ui.available_height(), crate::blade_tools::BELOW_BETA);
+    let [first, last] = graph.wall(Wall::Hub).straight();
     let shown = chart::plot("blade_beta_3d", &style, palette)
-        .height(190.0)
+        .height(height)
+        .include_x(crate::blade_tools::with_left_room(first[0], last[0]))
+        .x_axis_formatter(chart::step_formatter)
         .show_chart(ui, |plot_ui| {
             chart::draw_series(plot_ui, &beta_3d_series(&graph, palette));
             for wall in [Wall::Hub, Wall::Shroud] {
@@ -790,6 +819,8 @@ fn beta_3d_plot(
                 edited |= drag.written;
             }
         });
+    let size = egui::vec2(shown.response.rect.right() - origin.x, height);
+    *pressed = crate::blade_tools::paint_column(ui, origin, size, tools).or(*pressed);
     chart_export::context_menu(&shown.response, || {
         let series = beta_3d_series(&graph, palette);
         Exportable {
@@ -832,6 +863,8 @@ fn beta_2d_plot(
     outcome: &Outcome,
     inputs: &mut Inputs,
     history: &mut BetaHistory,
+    tools: &[(crate::blade_tools::BladeTool, crate::icons::ToolSpec)],
+    pressed: &mut Option<crate::blade_tools::BladeTool>,
 ) -> bool {
     let graph = graph_of(outcome);
     let mut edited = false;
@@ -848,8 +881,14 @@ fn beta_2d_plot(
     let mut dragged = false;
     let palette = crate::theme::palette(ui.ctx());
     let style = Style::new(BETA_2D_X, BETA_AXIS);
+    let origin = ui.cursor().min;
+    let height =
+        crate::blade_tools::plot_height(ui.available_height(), crate::blade_tools::BELOW_BETA);
+    let [first, last] = graph.straight();
     let shown = chart::plot("blade_beta", &style, palette)
-        .height(190.0)
+        .height(height)
+        .include_x(crate::blade_tools::with_left_room(first[0], last[0]))
+        .x_axis_formatter(chart::step_formatter)
         .show_chart(ui, |plot_ui| {
             chart::draw_series(plot_ui, &beta_series(&graph, palette));
             let [a, b] = graph.straight();
@@ -880,6 +919,8 @@ fn beta_2d_plot(
                 }
             }
         });
+    let size = egui::vec2(shown.response.rect.right() - origin.x, height);
+    *pressed = crate::blade_tools::paint_column(ui, origin, size, tools).or(*pressed);
     chart_export::context_menu(&shown.response, || {
         let series = beta_series(&graph, palette);
         Exportable {
@@ -954,10 +995,14 @@ fn drag_handles(
     inputs: &mut Inputs,
 ) -> Option<Drag> {
     let id = egui::Id::unique("blade_beta_dragged");
+    let column: Option<egui::Rect> = plot_ui
+        .ctx()
+        .data(|data| data.get_temp(crate::blade_tools::column_id()));
     let response = plot_ui.response().clone();
     let pointer = plot_ui.pointer_coordinate()?;
     if response.drag_started() {
         let at = plot_ui.screen_from_plot(pointer);
+        let under_column = crate::icons::blocked_by_column(egui::pos2(at.x, at.y), column);
         let [interior_a, interior_b] = graph.handles();
         let [end_a, end_b] = graph.ends();
         let grabbed = [interior_a, interior_b, end_a, end_b]
@@ -969,7 +1014,8 @@ fn drag_handles(
             })
             .filter(|(_, distance)| *distance <= GRAB_PIXELS)
             .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(index, _)| index);
+            .map(|(index, _)| index)
+            .filter(|_| !under_column);
         plot_ui.ctx().data_mut(|data| data.insert_temp(id, grabbed));
     }
     let grabbed: Option<usize> = plot_ui.ctx().data(|data| data.get_temp(id)).flatten();
@@ -1033,6 +1079,9 @@ fn drag_handles_3d(
     inputs: &mut Inputs,
 ) -> Option<Drag> {
     let id = egui::Id::unique("blade_beta_dragged_3d");
+    let column: Option<egui::Rect> = plot_ui
+        .ctx()
+        .data(|data| data.get_temp(crate::blade_tools::column_id()));
     let response = plot_ui.response().clone();
     let pointer = plot_ui.pointer_coordinate()?;
     let points: Vec<[f64; 2]> = {
@@ -1043,6 +1092,7 @@ fn drag_handles_3d(
     };
     if response.drag_started() {
         let at = plot_ui.screen_from_plot(pointer);
+        let under_column = crate::icons::blocked_by_column(egui::pos2(at.x, at.y), column);
         let grabbed = points
             .iter()
             .enumerate()
@@ -1052,7 +1102,8 @@ fn drag_handles_3d(
             })
             .filter(|(_, distance)| *distance <= GRAB_PIXELS)
             .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(index, _)| index);
+            .map(|(index, _)| index)
+            .filter(|_| !under_column);
         plot_ui.ctx().data_mut(|data| data.insert_temp(id, grabbed));
     }
     let grabbed: Option<usize> = plot_ui.ctx().data(|data| data.get_temp(id)).flatten();

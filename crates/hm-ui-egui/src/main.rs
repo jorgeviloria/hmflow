@@ -4,6 +4,7 @@
 //! Ejecutar con `cargo run --manifest-path crates/hm-ui-egui/Cargo.toml`.
 
 mod bar;
+mod bar_results;
 mod blade_beta;
 mod blade_development;
 mod blade_edges;

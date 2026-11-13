@@ -43,6 +43,8 @@ pub(super) fn top_bar(ui: &mut egui::Ui, app: &mut App) {
     let label = app.session.bar_label();
     let dirty = app.session.dirty;
     let state = status(app);
+    let fichas = crate::bar_results::fichas(app.outcome.as_ref(), app.stale());
+    let mut goto_step = None;
     egui::Panel::top("top")
         .frame(frame)
         .exact_size(crate::theme::BAR_HEIGHT)
@@ -56,8 +58,10 @@ pub(super) fn top_bar(ui: &mut egui::Ui, app: &mut App) {
                     label: label.as_deref(),
                     dirty,
                     status: state,
+                    fichas: &fichas,
                 },
             );
+            goto_step = goto_step.or(menu.goto_step);
             new_design |= menu.new_design;
             open |= menu.open;
             save_file |= menu.save;
@@ -80,6 +84,9 @@ pub(super) fn top_bar(ui: &mut egui::Ui, app: &mut App) {
             .show(ui.ctx(), |ui| {
                 bar_chip(ui, notice, BarState::Error);
             });
+    }
+    if let Some(step) = goto_step {
+        app.workspace.select_step(step);
     }
     if open_settings {
         app.settings_open = true;
@@ -164,6 +171,7 @@ fn pressed_once(ctx: &egui::Context, shortcut: egui::KeyboardShortcut) -> bool {
 }
 
 struct MenuChoice {
+    goto_step: Option<crate::steps::Step>,
     new_design: bool,
     open: bool,
     save: bool,
@@ -183,6 +191,7 @@ struct BarInfo<'a> {
     label: Option<&'a str>,
     dirty: bool,
     status: (&'static str, BarState),
+    fichas: &'a [crate::bar_results::Ficha],
 }
 
 /// La fila única: marca, menú ☰ (Archivo y Ver juntos), iconos de Nuevo,
@@ -191,6 +200,7 @@ struct BarInfo<'a> {
 /// en el tooltip.
 fn file_menu(ui: &mut egui::Ui, settings: &mut Settings, info: &BarInfo) -> MenuChoice {
     let mut choice = MenuChoice {
+        goto_step: None,
         new_design: false,
         open: false,
         save: false,
@@ -247,6 +257,11 @@ fn file_menu(ui: &mut egui::Ui, settings: &mut Settings, info: &BarInfo) -> Menu
             ui.separator();
             if status_icon(ui, info.badge, info.status).clicked() {
                 choice.open_warnings = true;
+            }
+            ui.add_space(14.0);
+            let room = ui.available_width() - 8.0;
+            if let Some(step) = crate::bar_results::show(ui, info.fichas, room) {
+                choice.goto_step = Some(step);
             }
         });
     });
@@ -573,6 +588,7 @@ mod tests {
                         label: Some("a.hmf"),
                         dirty: true,
                         status: ("SIN AVISOS", BarState::Ok),
+                        fichas: &[],
                     };
                     let before = ui.min_rect().height();
                     file_menu(ui, &mut settings, &info);

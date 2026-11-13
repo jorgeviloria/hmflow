@@ -1,5 +1,5 @@
-//! Modales provisionales de avisos y de fórmulas: el cuerpo de los paneles de
-//! hoy dentro de un `egui::Modal`, hasta que E8 los rehaga con pestañas.
+//! La envoltura común de los modales de consulta y el modal provisional de
+//! fórmulas (E8 lo rehace en la Tarea 4).
 
 use eframe::egui;
 
@@ -23,15 +23,16 @@ pub(crate) fn warnings_badge(warnings: usize, errors: usize) -> (String, bool) {
 
 /// Un modal con título, cierre con Esc o con el botón, y el cuerpo con
 /// desplazamiento propio. Devuelve «cerrar».
-fn modal(
+pub(crate) fn modal(
     ctx: &egui::Context,
     id: &'static str,
     title: &str,
+    width: f32,
     body: impl FnOnce(&mut egui::Ui),
 ) -> bool {
     let mut close = false;
     let response = egui::Modal::new(egui::Id::unique(id)).show(ctx, |ui| {
-        ui.set_width(WIDTH);
+        ui.set_width(width.min(ctx.content_rect().width() - 80.0));
         ui.set_max_height(ctx.content_rect().height() * 0.7);
         ui.horizontal(|ui| {
             ui.heading(title);
@@ -48,17 +49,12 @@ fn modal(
     close || response.should_close()
 }
 
-pub(crate) fn warnings_modal(ctx: &egui::Context, app: &App) -> bool {
-    modal(ctx, "warnings_modal", "Avisos", |ui| {
-        crate::diagnostics::diagnostics_body(ui, app);
-    })
-}
-
 pub(crate) fn formulas_modal(ctx: &egui::Context, app: &App) -> bool {
     modal(
         ctx,
         "formulas_modal",
         "Fórmulas y fuentes (provisional)",
+        WIDTH,
         |ui| crate::inspector::inspector_body(ui, app),
     )
 }

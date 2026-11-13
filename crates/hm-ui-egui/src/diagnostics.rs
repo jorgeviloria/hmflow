@@ -1,8 +1,6 @@
-//! Avisos del diseño: el cuerpo del modal provisional de avisos y los
-//! recuentos de la barra.
+//! Avisos del diseño: los vigentes, los recuentos de la barra y las notas que
+//! acompañan al modal de avisos.
 
-use eframe::egui;
-use egui::RichText;
 use hm_core::{Diagnostic, Severity};
 
 use crate::App;
@@ -44,75 +42,59 @@ pub(super) fn counts(app: &App) -> (usize, usize) {
     )
 }
 
-/// Las notas del archivo y de la sesión: no son avisos del cálculo, pero el
-/// usuario tiene que verlas.
-fn notices(ui: &mut egui::Ui, app: &App) {
-    if let Some(note) = app.session.migration_note() {
-        ui.label(RichText::new(note).color(ui.visuals().warn_fg_color));
+/// Una nota que no es un diagnóstico del cálculo (archivo, sesión, módulo
+/// ausente) pero que el usuario tiene que ver. `error` la pinta como error.
+pub(crate) struct Note {
+    pub(crate) text: String,
+    pub(crate) error: bool,
+}
+
+/// Las notas del archivo y de la sesión, el aviso de «Reelegir» y los módulos
+/// del cálculo que no están disponibles (solo si los avisos no vienen de un
+/// archivo: entonces esos módulos no se han calculado).
+pub(super) fn notes(app: &App) -> Vec<Note> {
+    let mut out = Vec::new();
+    if let Some(text) = app.session.migration_note() {
+        out.push(Note { text, error: false });
     }
-    if let Some(notice) = app.session.panel_notice() {
-        ui.label(RichText::new(notice).color(ui.visuals().error_fg_color));
+    if let Some(text) = app.session.panel_notice() {
+        out.push(Note {
+            text: text.to_string(),
+            error: true,
+        });
     }
-}
-
-fn counts_label(ui: &mut egui::Ui, diagnostics: &[Diagnostic]) {
-    let errors = count(diagnostics, Severity::Error) + count(diagnostics, Severity::Blocking);
-    let text = RichText::new(format!(
-        "{errors} errores · {} avisos · {} informativos",
-        count(diagnostics, Severity::Warning),
-        count(diagnostics, Severity::Info)
-    ));
-    ui.label(if errors > 0 {
-        text.color(ui.visuals().error_fg_color)
-    } else {
-        text
-    });
-}
-
-fn list(ui: &mut egui::Ui, outcome: &Outcome, diagnostics: &[Diagnostic], from_file: bool) {
-    egui::ScrollArea::vertical().show(ui, |ui| {
-        if !from_file {
-            for (name, error) in [
-                ("geometría", outcome.geometry.as_ref().err()),
-                ("mecánica", outcome.mechanics.as_ref().err()),
-                ("viscosidad", outcome.viscous.as_ref().err()),
-            ] {
-                if let Some(error) = error {
-                    ui.label(
-                        RichText::new(format!("{name} no disponible: {error}"))
-                            .color(ui.visuals().warn_fg_color),
-                    );
-                }
-            }
-        }
-        for diagnostic in diagnostics {
-            let color = match diagnostic.severity {
-                Severity::Error | Severity::Blocking => ui.visuals().error_fg_color,
-                Severity::Warning => ui.visuals().warn_fg_color,
-                Severity::Info => ui.visuals().weak_text_color(),
-            };
-            ui.label(
-                RichText::new(format!("{}  {}", diagnostic.code, diagnostic.message)).color(color),
-            );
-            if let Some(hint) = &diagnostic.hint {
-                ui.label(RichText::new(format!("    → {hint}")).small().weak());
-            }
-        }
-    });
-}
-
-/// Todo el contenido de los avisos, siempre desplegado, para el modal.
-pub(super) fn diagnostics_body(ui: &mut egui::Ui, app: &App) {
-    notices(ui, app);
     let Some(outcome) = &app.outcome else {
-        ui.label("Sin diseño todavía: corrige las entradas.");
-        return;
+        return out;
     };
     if outcome.reselect_hint {
-        ui.label(RichText::new(model::RESELECT_HINT).color(ui.visuals().warn_fg_color));
+        out.push(Note {
+            text: model::RESELECT_HINT.to_string(),
+            error: false,
+        });
     }
-    let (diagnostics, from_file) = shown(app, outcome);
-    counts_label(ui, diagnostics);
-    ui.separator();
-    list(ui, outcome, diagnostics, from_file);
+    if !shown(app, outcome).1 {
+        for (name, error) in [
+            ("geometría", outcome.geometry.as_ref().err()),
+            ("mecánica", outcome.mechanics.as_ref().err()),
+            ("viscosidad", outcome.viscous.as_ref().err()),
+        ] {
+            if let Some(error) = error {
+                out.push(Note {
+                    text: format!("{name} no disponible: {error}"),
+                    error: false,
+                });
+            }
+        }
+    }
+    out
+}
+
+/// Lo que el modal de avisos necesita del diseño.
+pub(super) fn content(app: &App) -> crate::warnings::Content<'_> {
+    crate::warnings::Content {
+        has_design: app.outcome.is_some(),
+        diagnostics: current(app),
+        notes: notes(app),
+        status: crate::steps::Step::ALL.map(|step| crate::step_rail::status_of(app, step)),
+    }
 }

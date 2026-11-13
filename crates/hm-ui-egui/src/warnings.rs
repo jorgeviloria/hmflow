@@ -1,9 +1,16 @@
 //! Los avisos del diseño para el modal «Avisos»: pestañas por gravedad y filas
 //! ordenadas por paso. Todo aquí es lógica pura, sin pintar.
 
+use eframe::egui;
+use egui::RichText;
 use hm_core::{Diagnostic, Severity};
 
+use crate::diagnostics::Note;
 use crate::steps::{Step, step_of_code};
+use crate::theme;
+use crate::workspace::{Status, Workspace};
+
+const WIDTH: f32 = 760.0;
 
 /// Las pestañas del modal, de menos a más grave.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,6 +80,153 @@ pub(crate) fn default_tab(diagnostics: &[Diagnostic]) -> Tab {
         Tab::Info
     } else {
         Tab::Warnings
+    }
+}
+
+/// Lo que el modal necesita saber del diseño, sin depender de `App`.
+pub(crate) struct Content<'a> {
+    /// `false` sin resultado (entradas inválidas o aún sin calcular).
+    pub(crate) has_design: bool,
+    pub(crate) diagnostics: &'a [Diagnostic],
+    pub(crate) notes: Vec<Note>,
+    /// El estado de cada paso, en el orden de `Step::ALL`.
+    pub(crate) status: [Status; 8],
+}
+
+/// La pestaña elegida; `None` hasta que el modal elige la más grave. Solo
+/// vive mientras el modal está abierto.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct State {
+    pub(crate) tab: Option<Tab>,
+}
+
+impl State {
+    /// Solo para las capturas: `HMF_AVISOS=info|errors` abre esa pestaña.
+    pub(crate) fn from_env(text: Option<&str>) -> Self {
+        let tab = match text {
+            Some("info") => Some(Tab::Info),
+            Some("errors") => Some(Tab::Errors),
+            Some("warnings") => Some(Tab::Warnings),
+            _ => None,
+        };
+        Self { tab }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Outcome {
+    Open,
+    Close,
+    /// «Ir al paso»: cambia de paso y cierra.
+    Goto(Step),
+}
+
+/// Lo que dice una pestaña sin filas, para que no quede un hueco.
+pub(crate) fn empty_text(tab: Tab) -> &'static str {
+    match tab {
+        Tab::Warnings => "Sin avisos",
+        Tab::Info => "Sin informativos",
+        Tab::Errors => "Sin errores",
+    }
+}
+
+/// Aplica lo que devolvió el modal: «Ir al paso» cambia el paso y lo cierra.
+pub(crate) fn apply(outcome: Outcome, workspace: &mut Workspace, open: &mut bool) {
+    match outcome {
+        Outcome::Open => {}
+        Outcome::Close => *open = false,
+        Outcome::Goto(step) => {
+            workspace.select_step(step);
+            *open = false;
+        }
+    }
+}
+
+fn row_ui(ui: &mut egui::Ui, row: &Row<'_>, status: Status, goto: &mut Option<Step>) {
+    let palette = theme::palette(ui.ctx());
+    ui.horizontal(|ui| {
+        // El estado se dice con icono y texto, no solo con color.
+        let color = crate::step_rail::status_color(palette, status);
+        ui.label(RichText::new(crate::step_rail::status_icon(status)).color(color));
+        ui.label(RichText::new(format!("{} · {}", row.step.number(), row.step.title())).strong());
+        ui.label(RichText::new(row.code).small().color(palette.text_weak));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.button("Ir al paso").clicked() {
+                *goto = Some(row.step);
+            }
+        });
+    });
+    ui.label(row.message);
+    if let Some(hint) = row.hint {
+        ui.label(RichText::new(format!("→ {hint}")).color(palette.text_weak));
+    }
+    ui.separator();
+}
+
+fn notes_ui(ui: &mut egui::Ui, notes: &[Note]) {
+    let palette = theme::palette(ui.ctx());
+    for note in notes {
+        let color = if note.error {
+            palette.error
+        } else {
+            palette.warn
+        };
+        ui.label(RichText::new(&note.text).color(color));
+    }
+    if !notes.is_empty() {
+        ui.separator();
+    }
+}
+
+/// El modal «Avisos»: pestañas por gravedad y, por fila, el paso, qué pasa,
+/// qué hacer y un botón que lleva al paso.
+pub(crate) fn warnings_modal(
+    ctx: &egui::Context,
+    content: &Content<'_>,
+    state: &mut State,
+) -> Outcome {
+    let mut tab = state
+        .tab
+        .unwrap_or_else(|| default_tab(content.diagnostics));
+    let mut goto = None;
+    let close = crate::dialogs::modal(ctx, "warnings_modal", "Avisos", WIDTH, |ui| {
+        if !content.has_design {
+            notes_ui(ui, &content.notes);
+            ui.label("Sin diseño todavía: corrige las entradas.");
+            return;
+        }
+        let counts = tab_counts(content.diagnostics);
+        ui.horizontal(|ui| {
+            for (kind, count) in [Tab::Warnings, Tab::Info, Tab::Errors]
+                .into_iter()
+                .zip(counts)
+            {
+                ui.selectable_value(&mut tab, kind, format!("{} {count}", kind.label()));
+            }
+        });
+        ui.separator();
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            if tab == Tab::Warnings {
+                notes_ui(ui, &content.notes);
+            }
+            let found = rows(content.diagnostics, tab);
+            if found.is_empty() {
+                ui.label(RichText::new(empty_text(tab)).weak());
+            }
+            for row in &found {
+                let index = Step::ALL
+                    .iter()
+                    .position(|step| *step == row.step)
+                    .unwrap_or(0);
+                row_ui(ui, row, content.status[index], &mut goto);
+            }
+        });
+    });
+    state.tab = Some(tab);
+    match (goto, close) {
+        (Some(step), _) => Outcome::Goto(step),
+        (None, true) => Outcome::Close,
+        (None, false) => Outcome::Open,
     }
 }
 
@@ -162,5 +316,122 @@ mod tests {
             diagnostic(Severity::Blocking, "HM-DES-002", None),
         ];
         assert_eq!(tab_counts(&all), [1, 2, 2]);
+    }
+
+    fn context() -> egui::Context {
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx, crate::settings::Typeface::Plex);
+        theme::install(&ctx, crate::settings::TextSize::Normal);
+        ctx
+    }
+
+    fn frame(
+        ctx: &egui::Context,
+        events: Vec<egui::Event>,
+        content: &Content<'_>,
+        state: &mut State,
+    ) -> Outcome {
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1000.0, 800.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let mut outcome = Outcome::Open;
+        let _ = ctx.run_ui(raw, |ui| {
+            outcome = warnings_modal(ui.ctx(), content, state);
+        });
+        outcome
+    }
+
+    fn escape() -> egui::Event {
+        egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    fn content(has_design: bool, diagnostics: &[Diagnostic]) -> Content<'_> {
+        Content {
+            has_design,
+            diagnostics,
+            notes: vec![],
+            status: [Status::Done; 8],
+        }
+    }
+
+    #[test]
+    fn the_modal_opens_in_each_tab_without_a_result() {
+        let ctx = context();
+        for tab in [Tab::Warnings, Tab::Info, Tab::Errors] {
+            let mut state = State { tab: Some(tab) };
+            for _ in 0..3 {
+                assert_eq!(
+                    frame(&ctx, vec![], &content(false, &[]), &mut state),
+                    Outcome::Open
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_modal_paints_every_row_without_panic() {
+        let ctx = context();
+        let all = [
+            diagnostic(Severity::Warning, "HM-DES-035", Some("sube β1B")),
+            diagnostic(Severity::Info, "HM-DES-017", None),
+            diagnostic(Severity::Error, "HM-XXX-999", None),
+        ];
+        let mut state = State::default();
+        for _ in 0..3 {
+            assert_eq!(
+                frame(&ctx, vec![], &content(true, &all), &mut state),
+                Outcome::Open
+            );
+        }
+        // Abre sola en la pestaña más grave.
+        assert_eq!(state.tab, Some(Tab::Errors));
+    }
+
+    #[test]
+    fn escape_closes_the_modal() {
+        let ctx = context();
+        let mut state = State::default();
+        frame(&ctx, vec![], &content(true, &[]), &mut state);
+        assert_eq!(
+            frame(&ctx, vec![escape()], &content(true, &[]), &mut state),
+            Outcome::Close
+        );
+    }
+
+    #[test]
+    fn an_empty_tab_says_so() {
+        assert_eq!(empty_text(Tab::Errors), "Sin errores");
+        assert_eq!(empty_text(Tab::Warnings), "Sin avisos");
+        assert_eq!(empty_text(Tab::Info), "Sin informativos");
+    }
+
+    #[test]
+    fn goto_closes_and_selects_the_step() {
+        use crate::steps::Pane;
+        let mut workspace = Workspace::new((Step::Main, Pane::Values));
+        let mut open = true;
+        apply(Outcome::Open, &mut workspace, &mut open);
+        assert!(open);
+        apply(Outcome::Goto(Step::BladeAngles), &mut workspace, &mut open);
+        assert_eq!(workspace.step(), Step::BladeAngles);
+        assert!(!open);
+    }
+
+    #[test]
+    fn the_env_picks_the_tab() {
+        assert_eq!(State::from_env(Some("info")).tab, Some(Tab::Info));
+        assert_eq!(State::from_env(Some("errors")).tab, Some(Tab::Errors));
+        assert_eq!(State::from_env(None).tab, None);
     }
 }

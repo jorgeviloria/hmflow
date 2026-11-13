@@ -39,7 +39,6 @@ mod symbols;
 mod theme;
 mod unit_field;
 mod view3d;
-#[allow(dead_code)] // lo usa el modal de avisos (Tarea 2)
 mod warnings;
 mod workspace;
 
@@ -120,6 +119,7 @@ struct App {
     /// Los modales provisionales de avisos y de fórmulas (los rehace E8).
     /// `HMF_MODAL=warnings|formulas` los abre al arrancar, para capturas.
     warnings_open: bool,
+    warnings_state: warnings::State,
     formulas_open: bool,
     /// Paso abierto, pestaña por paso y marcas «por revisar».
     workspace: workspace::Workspace,
@@ -191,6 +191,7 @@ impl App {
             settings_error: None,
             settings_open: std::env::var("HMF_MODAL").as_deref() == Ok("settings"),
             warnings_open: std::env::var("HMF_MODAL").as_deref() == Ok("warnings"),
+            warnings_state: warnings::State::from_env(std::env::var("HMF_AVISOS").ok().as_deref()),
             formulas_open: std::env::var("HMF_MODAL").as_deref() == Ok("formulas"),
             workspace: workspace::Workspace::new(steps::with_chart(
                 steps::start_from_env(
@@ -513,8 +514,17 @@ impl eframe::App for App {
         if goto_readings {
             self.workspace.select_pane(Pane::Readings);
         }
-        if self.warnings_open && dialogs::warnings_modal(ui.ctx(), self) {
-            self.warnings_open = false;
+        if self.warnings_open {
+            let mut state = self.warnings_state;
+            let outcome = {
+                let content = diagnostics::content(self);
+                warnings::warnings_modal(ui.ctx(), &content, &mut state)
+            };
+            self.warnings_state = state;
+            warnings::apply(outcome, &mut self.workspace, &mut self.warnings_open);
+            if !self.warnings_open {
+                self.warnings_state = warnings::State::default();
+            }
         }
         if self.formulas_open && dialogs::formulas_modal(ui.ctx(), self) {
             self.formulas_open = false;

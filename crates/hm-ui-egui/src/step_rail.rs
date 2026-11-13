@@ -54,7 +54,7 @@ pub(crate) fn status_label(status: Status) -> &'static str {
     }
 }
 
-fn status_color(p: &Palette, status: Status) -> Color32 {
+pub(crate) fn status_color(p: &Palette, status: Status) -> Color32 {
     match status {
         Status::Done => p.status_done,
         Status::Review => p.status_review,
@@ -70,7 +70,7 @@ pub(super) fn health(app: &App, step: Step) -> Health {
     steps::step_health(step, live, &app.errors, diagnostics::current(app))
 }
 
-fn status_of(app: &App, step: Step) -> Status {
+pub(crate) fn status_of(app: &App, step: Step) -> Status {
     app.workspace.status(step, health(app, step))
 }
 

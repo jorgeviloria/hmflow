@@ -33,7 +33,7 @@ impl Frame {
             height: width * 0.75,
             left: width * 0.14,
             right: width * 0.03,
-            top: width * 0.05,
+            top: width * 0.08,
             bottom: width * 0.13,
         }
     }

@@ -12,7 +12,7 @@ use crate::chart_geom::{self, Frame};
 use crate::fonts::{self, Weight};
 use crate::formulas;
 use crate::model::Outcome;
-use crate::report_doc::{self, Block, ChartSpec, Doc, NoteRow, Selection};
+use crate::report_doc::{self, Block, ChartSpec, Doc, NoteRow, Row, Selection, pair_rows};
 use crate::settings::UnitPrefs;
 use crate::theme::{self, Palette};
 
@@ -83,39 +83,6 @@ pub(crate) fn build_doc(
         &theme::LIGHT,
         prefs,
     )
-}
-
-/// Una fila de la hoja: un bloque solo o dos que comparten el ancho.
-#[derive(Debug, PartialEq)]
-pub(crate) enum Row<'a> {
-    One(&'a Block),
-    Pair(&'a Block, &'a Block),
-}
-
-/// Las tablas seguidas y las gráficas seguidas se juntan de dos en dos; lo
-/// demás ocupa el ancho entero.
-pub(crate) fn pair_rows(blocks: &[Block]) -> Vec<Row<'_>> {
-    let same_kind = |a: &Block, b: &Block| {
-        matches!(
-            (a, b),
-            (Block::Facts { .. }, Block::Facts { .. }) | (Block::Chart(_), Block::Chart(_))
-        )
-    };
-    let mut rows = Vec::new();
-    let mut index = 0;
-    while index < blocks.len() {
-        match blocks.get(index + 1) {
-            Some(next) if same_kind(&blocks[index], next) => {
-                rows.push(Row::Pair(&blocks[index], next));
-                index += 2;
-            }
-            _ => {
-                rows.push(Row::One(&blocks[index]));
-                index += 1;
-            }
-        }
-    }
-    rows
 }
 
 /// La hoja compuesta: formas relativas a su esquina y su alto.
@@ -389,19 +356,89 @@ fn source_line(sheet: &formulas::Sheet) -> String {
     format!("Fuente: {}", sheet.source)
 }
 
-/// Compone la hoja entera a `width` puntos de ancho. No pinta: devuelve las
-/// formas para pintarlas donde convenga.
-pub(crate) fn compose(painter: &egui::Painter, doc: &Doc, width: f32) -> Sheet {
-    let p = &theme::LIGHT;
-    let mut c = Composer {
+/// Separación vertical entre filas de la hoja.
+const ROW_GAP: f32 = 12.0;
+/// Ancho de la columna de miniaturas y de cada miniatura.
+const THUMB_COLUMN: f32 = 88.0;
+const THUMB_WIDTH: f32 = 56.0;
+
+/// Una página A4 vertical al ancho dado.
+pub(crate) fn page_height(width: f32) -> f32 {
+    width * 297.0 / 210.0
+}
+
+/// Qué es un bloque, para dibujar su barra en la miniatura.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Heading,
+    Table,
+    Chart,
+    Text,
+}
+
+fn kind_of(block: &Block) -> Kind {
+    match block {
+        Block::Heading(_) => Kind::Heading,
+        Block::Facts { .. } => Kind::Table,
+        Block::Chart(_) => Kind::Chart,
+        Block::Notes(_) | Block::Formula(_) | Block::Bibliography => Kind::Text,
+    }
+}
+
+/// La hoja repartida en páginas, medida con el ancho con que se va a pintar.
+pub(crate) struct Paged {
+    pub width: f32,
+    /// Rangos de bloques de cada página.
+    pub ranges: Vec<std::ops::Range<usize>>,
+    /// Para las miniaturas: clase y alto de cada fila de cada página.
+    pub thumbs: Vec<Vec<(Kind, f32)>>,
+}
+
+fn scratch<'a>(painter: &'a egui::Painter) -> Composer<'a> {
+    Composer {
         painter,
         shapes: Vec::new(),
-        palette: p,
-    };
-    // El papel va primero; su alto se conoce al final.
-    c.shapes.push(Shape::Noop);
+        palette: &theme::LIGHT,
+    }
+}
+
+/// Dibuja una fila con su esquina superior izquierda en `(PAD, y)`; devuelve
+/// su alto.
+fn draw_row(c: &mut Composer<'_>, y: f32, row: &Row<'_>, inner: f32) -> f32 {
+    let half = (inner - COLUMN_GAP) / 2.0;
+    match row {
+        Row::One(block) => c.block(PAD, y, inner, block),
+        Row::Pair(left, right) => {
+            let a = c.block(PAD, y, half, left);
+            let b = c.block(PAD + half + COLUMN_GAP, y, half, right);
+            a.max(b)
+        }
+    }
+}
+
+/// El alto de una fila sin dejar nada pintado.
+fn row_height(painter: &egui::Painter, row: &Row<'_>, inner: f32) -> f32 {
+    draw_row(&mut scratch(painter), 0.0, row, inner)
+}
+
+/// La cabecera: completa en la primera página, una línea en las demás.
+/// Devuelve dónde empieza el contenido.
+fn header(c: &mut Composer<'_>, doc: &Doc, width: f32, first: bool) -> f32 {
+    let p = c.palette;
     let inner = (width - 2.0 * PAD).max(1.0);
     let mut y = PAD;
+    if !first {
+        c.text(
+            pos2(PAD, y),
+            inner,
+            &format!("HidroMac Flow · {} · {}", doc.title, doc.project),
+            font(10.0),
+            p.text_weak,
+        );
+        c.text_right(width - PAD, y, &doc.date, font(10.0), p.text_weak);
+        c.rule(PAD, width - PAD, y + 16.0, p.chart_axis);
+        return y + 30.0;
+    }
     c.text(
         pos2(PAD, y),
         inner,
@@ -422,20 +459,71 @@ pub(crate) fn compose(painter: &egui::Painter, doc: &Doc, width: f32) -> Sheet {
         y += c.text(pos2(PAD, y), inner, status, strong(12.0), p.error) + 4.0;
     }
     c.rule(PAD, width - PAD, y + 4.0, p.chart_axis);
-    y += 14.0;
-    let half = (inner - COLUMN_GAP) / 2.0;
-    for row in pair_rows(&doc.blocks) {
-        let height = match row {
-            Row::One(block) => c.block(PAD, y, inner, block),
-            Row::Pair(left, right) => {
-                let a = c.block(PAD, y, half, left);
-                let b = c.block(PAD + half + COLUMN_GAP, y, half, right);
-                a.max(b)
-            }
-        };
-        y += height + 12.0;
+    y + 14.0
+}
+
+/// Mide y reparte la hoja en páginas A4 al ancho `width`.
+pub(crate) fn paginate_doc(painter: &egui::Painter, doc: &Doc, width: f32) -> Paged {
+    let inner = (width - 2.0 * PAD).max(1.0);
+    let page = page_height(width);
+    let first_top = header(&mut scratch(painter), doc, width, true);
+    let other_top = header(&mut scratch(painter), doc, width, false);
+    let ranges = report_doc::paginate(
+        &doc.blocks,
+        page - first_top - PAD,
+        page - other_top - PAD,
+        ROW_GAP,
+        &|row| row_height(painter, row, inner),
+    );
+    let thumbs = ranges
+        .iter()
+        .map(|range| {
+            pair_rows(&doc.blocks[range.clone()])
+                .iter()
+                .map(|row| {
+                    let first = match row {
+                        Row::One(block) | Row::Pair(block, _) => block,
+                    };
+                    (kind_of(first), row_height(painter, row, inner))
+                })
+                .collect()
+        })
+        .collect();
+    Paged {
+        width,
+        ranges,
+        thumbs,
     }
-    let height = y + PAD - 12.0;
+}
+
+/// Compone una página: papel A4 (más alto si una fila no cabe en una), la
+/// cabecera, sus filas y el «Página n/N» al pie. No pinta: devuelve las
+/// formas para pintarlas donde convenga.
+pub(crate) fn compose_page(
+    painter: &egui::Painter,
+    doc: &Doc,
+    paged: &Paged,
+    page: usize,
+) -> Sheet {
+    let p = &theme::LIGHT;
+    let width = paged.width;
+    let inner = (width - 2.0 * PAD).max(1.0);
+    let mut c = scratch(painter);
+    // El papel va primero; su alto se conoce al final.
+    c.shapes.push(Shape::Noop);
+    let mut y = header(&mut c, doc, width, page == 0);
+    let range = paged.ranges.get(page).cloned().unwrap_or(0..0);
+    for row in pair_rows(&doc.blocks[range]) {
+        y += draw_row(&mut c, y, &row, inner) + ROW_GAP;
+    }
+    let height = page_height(width).max(y + PAD - ROW_GAP);
+    c.text_centered(
+        width / 2.0,
+        height - 22.0,
+        &format!("Página {}/{}", page + 1, paged.ranges.len()),
+        font(10.0),
+        p.text_weak,
+    );
     c.shapes[0] = Shape::Rect(egui::epaint::RectShape::new(
         egui::Rect::from_min_size(Pos2::ZERO, vec2(width, height)),
         0.0,
@@ -458,27 +546,116 @@ fn paint(painter: &egui::Painter, origin: Pos2, sheet: Sheet) {
     }));
 }
 
-/// La vista del paso 8: la hoja centrada, o el motivo por el que no hay.
-pub(crate) fn show(ui: &mut egui::Ui, doc: Option<&Doc>, empty_reason: &str, _state: &mut State) {
+/// La página tras pulsar una tecla (`delta` -1 o +1), sin salirse.
+pub(crate) fn step_page(page: usize, pages: usize, delta: i32) -> usize {
+    let last = pages.saturating_sub(1);
+    (page as i64 + i64::from(delta)).clamp(0, last as i64) as usize
+}
+
+/// La columna de miniaturas; devuelve la página pulsada.
+fn thumbnails(ui: &mut egui::Ui, paged: &Paged, open: usize) -> Option<usize> {
+    let p = &theme::LIGHT;
+    let scale = THUMB_WIDTH / paged.width;
+    let mut picked = None;
+    egui::ScrollArea::vertical()
+        .id_salt("report_thumbs")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            ui.add_space(MARGIN);
+            for (index, rows) in paged.thumbs.iter().enumerate() {
+                let size = vec2(THUMB_WIDTH, page_height(THUMB_WIDTH));
+                let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+                let painter = ui.painter();
+                painter.rect_filled(rect, 0.0, p.paper);
+                let selected = index == open;
+                let border = if selected {
+                    Stroke::new(2.0, p.accent)
+                } else {
+                    Stroke::new(1.0, p.chart_axis)
+                };
+                painter.rect_stroke(rect, 0.0, border, StrokeKind::Inside);
+                let mut y = rect.min.y + PAD * scale;
+                let (x0, x1) = (rect.min.x + PAD * scale, rect.max.x - PAD * scale);
+                for (kind, height) in rows {
+                    let bar = (height * scale).max(2.0);
+                    let (color, bar) = match kind {
+                        Kind::Heading => (p.accent_soft, bar.min(3.0)),
+                        Kind::Table => (p.grid, bar),
+                        Kind::Chart => (p.chart_grid, bar),
+                        Kind::Text => (p.grid, bar),
+                    };
+                    let bar_rect = egui::Rect::from_min_max(pos2(x0, y), pos2(x1, y + bar));
+                    painter.rect_filled(bar_rect.intersect(rect), 0.0, color);
+                    y += bar + ROW_GAP * scale;
+                }
+                ui.add_space(2.0);
+                ui.label(egui::RichText::new((index + 1).to_string()).small().weak());
+                ui.add_space(6.0);
+                if response.clicked() {
+                    picked = Some(index);
+                }
+            }
+        });
+    picked
+}
+
+impl State {
+    /// Deja la página abierta dentro de `pages` (al quitar secciones puede
+    /// haber menos que antes).
+    pub(crate) fn clamp(&mut self, pages: usize) {
+        self.page = self.page.min(pages.saturating_sub(1));
+    }
+}
+
+/// La vista del paso 8: miniaturas a la izquierda, la página abierta a la
+/// derecha, o el motivo por el que no hay hoja.
+pub(crate) fn show(ui: &mut egui::Ui, doc: Option<&Doc>, empty_reason: &str, state: &mut State) {
     let Some(doc) = doc else {
         ui.label(empty_reason);
         return;
     };
-    let available = ui.available_width();
-    let width = sheet_scale(available - 2.0 * MARGIN);
-    let sheet = compose(ui.painter(), doc, width);
-    egui::ScrollArea::vertical()
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            ui.add_space(MARGIN);
-            let (rect, _) = ui.allocate_exact_size(
-                vec2(available.max(width), sheet.height),
-                egui::Sense::hover(),
-            );
-            let left = ((rect.width() - width) / 2.0).max(0.0);
-            paint(ui.painter(), pos2(rect.min.x + left, rect.min.y), sheet);
-            ui.add_space(MARGIN);
+    let full = ui.available_rect_before_wrap();
+    let thumbs_rect = egui::Rect::from_min_size(full.min, vec2(THUMB_COLUMN, full.height()));
+    let sheet_rect =
+        egui::Rect::from_min_max(pos2(full.min.x + THUMB_COLUMN, full.min.y), full.max);
+    let width = sheet_scale(sheet_rect.width() - 2.0 * MARGIN);
+    let paged = paginate_doc(ui.painter(), doc, width);
+    state.clamp(paged.ranges.len());
+    if ui.rect_contains_pointer(sheet_rect) {
+        let delta = ui.input(|input| {
+            i32::from(
+                input.key_pressed(egui::Key::PageDown) || input.key_pressed(egui::Key::ArrowDown),
+            ) - i32::from(
+                input.key_pressed(egui::Key::PageUp) || input.key_pressed(egui::Key::ArrowUp),
+            )
         });
+        state.page = step_page(state.page, paged.ranges.len(), delta);
+    }
+    let open = state.page;
+    let mut picked = None;
+    ui.scope_builder(egui::UiBuilder::new().max_rect(thumbs_rect), |ui| {
+        picked = thumbnails(ui, &paged, open);
+    });
+    if let Some(page) = picked {
+        state.page = page;
+    }
+    let page = state.page;
+    ui.scope_builder(egui::UiBuilder::new().max_rect(sheet_rect), |ui| {
+        let sheet = compose_page(ui.painter(), doc, &paged, page);
+        egui::ScrollArea::vertical()
+            .id_salt(("report_page", page))
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.add_space(MARGIN);
+                let (rect, _) = ui.allocate_exact_size(
+                    vec2(sheet_rect.width().max(width), sheet.height),
+                    egui::Sense::hover(),
+                );
+                let left = ((rect.width() - width) / 2.0).max(0.0);
+                paint(ui.painter(), pos2(rect.min.x + left, rect.min.y), sheet);
+                ui.add_space(MARGIN);
+            });
+    });
 }
 
 #[cfg(test)]
@@ -556,9 +733,14 @@ mod tests {
         let ctx = context();
         let doc = doc();
         run(&ctx, vec2(1000.0, 800.0), |ui| {
-            let sheet = compose(ui.painter(), &doc, 700.0);
-            assert!(sheet.height > 400.0, "{}", sheet.height);
-            assert!(sheet.shapes.len() > 100, "{}", sheet.shapes.len());
+            let paged = paginate_doc(ui.painter(), &doc, 700.0);
+            let sheet = compose_page(ui.painter(), &doc, &paged, 0);
+            assert!(
+                sheet.height >= page_height(700.0) - 0.01,
+                "{}",
+                sheet.height
+            );
+            assert!(sheet.shapes.len() > 20, "{}", sheet.shapes.len());
         });
     }
 
@@ -568,7 +750,8 @@ mod tests {
         ctx.set_theme(egui::Theme::Dark);
         let doc = doc();
         run(&ctx, vec2(1000.0, 800.0), |ui| {
-            let sheet = compose(ui.painter(), &doc, 700.0);
+            let paged = paginate_doc(ui.painter(), &doc, 700.0);
+            let sheet = compose_page(ui.painter(), &doc, &paged, 0);
             let Shape::Rect(paper) = &sheet.shapes[0] else {
                 panic!("el papel va primero");
             };
@@ -578,7 +761,7 @@ mod tests {
     }
 
     #[test]
-    fn a_sheet_with_only_the_warnings_section_is_shorter() {
+    fn the_full_sheet_has_several_pages_and_the_warnings_alone_have_one() {
         let ctx = context();
         let outcome = compute(&Inputs::default(), &Basis::default()).unwrap();
         let mut only_warnings = Selection::default();
@@ -595,52 +778,90 @@ mod tests {
         .unwrap();
         let full = doc();
         run(&ctx, vec2(1000.0, 800.0), |ui| {
-            let a = compose(ui.painter(), &short, 700.0).height;
-            let b = compose(ui.painter(), &full, 700.0).height;
-            assert!(a < b / 2.0, "{a} vs {b}");
+            let a = paginate_doc(ui.painter(), &short, 700.0);
+            let b = paginate_doc(ui.painter(), &full, 700.0);
+            assert_eq!(a.ranges.len(), 1);
+            assert!(b.ranges.len() >= 3, "{}", b.ranges.len());
+            // Las páginas cubren todos los bloques, sin huecos.
+            assert_eq!(b.ranges[0].start, 0);
+            assert_eq!(b.ranges.last().unwrap().end, full.blocks.len());
         });
     }
 
     #[test]
-    fn consecutive_tables_and_charts_are_paired() {
-        let facts = |n: usize| Block::Facts {
-            title: format!("t{n}"),
-            rows: vec![],
+    fn every_page_is_a4_unless_a_row_does_not_fit() {
+        let ctx = context();
+        let doc = doc();
+        run(&ctx, vec2(1000.0, 800.0), |ui| {
+            let paged = paginate_doc(ui.painter(), &doc, 700.0);
+            for page in 0..paged.ranges.len() {
+                let sheet = compose_page(ui.painter(), &doc, &paged, page);
+                assert!(sheet.height >= page_height(700.0) - 0.01);
+                assert!(
+                    sheet.height < page_height(700.0) * 1.3,
+                    "la página {page} se sale: {}",
+                    sheet.height
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn thumbnails_describe_every_row_of_every_page() {
+        let ctx = context();
+        let doc = doc();
+        run(&ctx, vec2(1000.0, 800.0), |ui| {
+            let paged = paginate_doc(ui.painter(), &doc, 700.0);
+            assert_eq!(paged.thumbs.len(), paged.ranges.len());
+            assert!(paged.thumbs.iter().all(|rows| !rows.is_empty()));
+            assert!(paged.thumbs.iter().flatten().all(|(_, h)| *h > 0.0));
+            assert!(
+                paged
+                    .thumbs
+                    .iter()
+                    .flatten()
+                    .any(|(kind, _)| *kind == Kind::Chart)
+            );
+        });
+    }
+
+    #[test]
+    fn the_open_page_is_clamped_when_the_selection_shrinks() {
+        let mut state = State {
+            page: 2,
+            ..State::default()
         };
-        let chart = || {
-            Block::Chart(ChartSpec {
-                title: "H".into(),
-                x: crate::chart::AxisTitle {
-                    symbol: "Q",
-                    unit: "",
-                },
-                y: crate::chart::AxisTitle {
-                    symbol: "H",
-                    unit: "",
-                },
-                series: vec![],
-                design_point: None,
-            })
-        };
-        let blocks = vec![
-            Block::Heading("R".into()),
-            facts(1),
-            facts(2),
-            facts(3),
-            Block::Heading("C".into()),
-            chart(),
-            chart(),
-            chart(),
-            chart(),
-        ];
-        let rows = pair_rows(&blocks);
-        assert_eq!(rows.len(), 6);
-        assert!(matches!(rows[0], Row::One(_)));
-        assert!(matches!(rows[1], Row::Pair(..)));
-        assert!(matches!(rows[2], Row::One(Block::Facts { .. })));
-        assert!(matches!(rows[3], Row::One(Block::Heading(_))));
-        assert!(matches!(rows[4], Row::Pair(..)));
-        assert!(matches!(rows[5], Row::Pair(..)));
+        state.clamp(1);
+        assert_eq!(state.page, 0);
+        state.page = 5;
+        state.clamp(3);
+        assert_eq!(state.page, 2);
+        state.clamp(0);
+        assert_eq!(state.page, 0);
+    }
+
+    #[test]
+    fn step_page_stays_inside_the_pages() {
+        assert_eq!(step_page(0, 3, -1), 0);
+        assert_eq!(step_page(2, 3, 1), 2);
+        assert_eq!(step_page(1, 3, 1), 2);
+        assert_eq!(step_page(1, 3, -1), 0);
+        assert_eq!(step_page(0, 0, 1), 0);
+    }
+
+    #[test]
+    fn show_a_later_page_and_a_page_past_the_end_do_not_panic() {
+        let ctx = context();
+        let doc = doc();
+        for page in [1, 99] {
+            let mut state = State {
+                page,
+                ..State::default()
+            };
+            run(&ctx, vec2(900.0, 600.0), |ui| {
+                show(ui, Some(&doc), "", &mut state);
+            });
+        }
     }
 
     #[test]

@@ -151,15 +151,18 @@ pub(crate) fn build(
     }
     if selection.contains(Section::Results) {
         blocks.push(Block::Heading(Section::Results.label().to_string()));
-        blocks.extend(summary::rows(outcome).into_iter().map(|(title, rows)| {
-            Block::Facts {
-                title: title.to_string(),
-                rows: rows
-                    .into_iter()
-                    .map(|row| (row.label.into_owned(), row.value))
-                    .collect(),
-            }
-        }));
+        blocks.extend(
+            summary::rows(outcome)
+                .into_iter()
+                .filter(|(_, rows)| !rows.is_empty())
+                .map(|(title, rows)| Block::Facts {
+                    title: title.to_string(),
+                    rows: rows
+                        .into_iter()
+                        .map(|row| (row.label.into_owned(), row.value))
+                        .collect(),
+                }),
+        );
     }
     if selection.contains(Section::Curves) {
         blocks.push(Block::Heading(Section::Curves.label().to_string()));
@@ -271,6 +274,97 @@ fn note_rows(outcome: &Outcome) -> Vec<NoteRow> {
             })
     })
     .collect()
+}
+
+/// Una fila de la hoja: un bloque solo o dos que comparten el ancho.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Row<'a> {
+    One(&'a Block),
+    Pair(&'a Block, &'a Block),
+}
+
+impl Row<'_> {
+    /// Cuántos bloques ocupa.
+    pub(crate) fn len(&self) -> usize {
+        match self {
+            Row::One(_) => 1,
+            Row::Pair(..) => 2,
+        }
+    }
+
+    fn is_heading(&self) -> bool {
+        matches!(self, Row::One(Block::Heading(_)))
+    }
+}
+
+/// Las tablas seguidas y las gráficas seguidas se juntan de dos en dos; lo
+/// demás ocupa el ancho entero.
+pub(crate) fn pair_rows(blocks: &[Block]) -> Vec<Row<'_>> {
+    let same_kind = |a: &Block, b: &Block| {
+        matches!(
+            (a, b),
+            (Block::Facts { .. }, Block::Facts { .. }) | (Block::Chart(_), Block::Chart(_))
+        )
+    };
+    let mut rows = Vec::new();
+    let mut index = 0;
+    while index < blocks.len() {
+        match blocks.get(index + 1) {
+            Some(next) if same_kind(&blocks[index], next) => {
+                rows.push(Row::Pair(&blocks[index], next));
+                index += 2;
+            }
+            _ => {
+                rows.push(Row::One(&blocks[index]));
+                index += 1;
+            }
+        }
+    }
+    rows
+}
+
+/// Reparte los bloques en páginas: rangos consecutivos de índices de bloque.
+/// `row_height` da el alto de una fila; la primera página tiene
+/// `first_capacity` de sitio y las demás `capacity`, con `row_gap` entre
+/// filas. Una fila nunca se parte, una más alta que la página va sola, un
+/// título no se queda solo al pie (viaja con la fila que le sigue, aunque
+/// esa no quepa en una página entera) y sin
+/// bloques hay una sola página vacía.
+pub(crate) fn paginate(
+    blocks: &[Block],
+    first_capacity: f32,
+    capacity: f32,
+    row_gap: f32,
+    row_height: &dyn Fn(&Row<'_>) -> f32,
+) -> Vec<std::ops::Range<usize>> {
+    let rows = pair_rows(blocks);
+    let mut pages = Vec::new();
+    let (mut start, mut cursor, mut used, mut room) = (0, 0, 0.0_f32, first_capacity);
+    let mut index = 0;
+    while index < rows.len() {
+        let height = row_height(&rows[index]);
+        let need = match rows.get(index + 1) {
+            Some(next) if rows[index].is_heading() => height + row_gap + row_height(next),
+            _ => height,
+        };
+        let gap = if cursor > start { row_gap } else { 0.0 };
+        if cursor > start && used + gap + need > room {
+            pages.push(start..cursor);
+            (start, used, room) = (cursor, 0.0, capacity);
+            continue;
+        }
+        used += gap + height;
+        cursor += rows[index].len();
+        index += 1;
+        // Título y fila no caben ni en una página entera: van juntos igual.
+        if need > room && rows[index - 1].is_heading() && index < rows.len() {
+            used += row_gap + row_height(&rows[index]);
+            cursor += rows[index].len();
+            index += 1;
+        }
+    }
+    pages.push(start..cursor);
+    pages
 }
 
 /// «13-nov-2026» a partir de segundos Unix (UTC), sin dependencias.
@@ -394,6 +488,7 @@ mod tests {
             .collect();
         let expected: Vec<&str> = summary::rows(&outcome)
             .into_iter()
+            .filter(|(_, rows)| !rows.is_empty())
             .map(|(title, _)| title)
             .collect();
         assert_eq!(titles, expected);
@@ -407,6 +502,23 @@ mod tests {
             panic!("faltan las tablas");
         };
         assert_eq!(rows[0], (first.label.into_owned(), first.value));
+    }
+
+    #[test]
+    fn results_section_leaves_out_groups_without_rows() {
+        let outcome = outcome();
+        let doc = doc_of(Some(&outcome), &only(Section::Results)).unwrap();
+        assert!(doc.blocks.iter().all(|block| match block {
+            Block::Facts { rows, .. } => !rows.is_empty(),
+            _ => true,
+        }));
+        // Este diseño no trae carcasa: su grupo existe en el resumen, vacío.
+        let empty: Vec<&str> = summary::rows(&outcome)
+            .into_iter()
+            .filter(|(_, rows)| rows.is_empty())
+            .map(|(title, _)| title)
+            .collect();
+        assert!(empty.contains(&"Carcasa"));
     }
 
     #[test]
@@ -599,5 +711,131 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    fn facts(n: usize) -> Block {
+        Block::Facts {
+            title: format!("t{n}"),
+            rows: vec![],
+        }
+    }
+
+    fn chart() -> Block {
+        Block::Chart(ChartSpec {
+            title: "H".into(),
+            x: AxisTitle {
+                symbol: "Q",
+                unit: "",
+            },
+            y: AxisTitle {
+                symbol: "H",
+                unit: "",
+            },
+            series: vec![],
+            design_point: None,
+        })
+    }
+
+    /// Cada fila mide 40, salvo los títulos, que miden 10.
+    fn height(row: &Row<'_>) -> f32 {
+        if row.is_heading() { 10.0 } else { 40.0 }
+    }
+
+    #[test]
+    fn consecutive_tables_and_charts_are_paired() {
+        let blocks = vec![
+            Block::Heading("R".into()),
+            facts(1),
+            facts(2),
+            facts(3),
+            Block::Heading("C".into()),
+            chart(),
+            chart(),
+            chart(),
+            chart(),
+        ];
+        let rows = pair_rows(&blocks);
+        assert_eq!(rows.len(), 6);
+        assert!(matches!(rows[0], Row::One(_)));
+        assert!(matches!(rows[1], Row::Pair(..)));
+        assert!(matches!(rows[2], Row::One(Block::Facts { .. })));
+        assert!(matches!(rows[3], Row::One(Block::Heading(_))));
+        assert!(matches!(rows[4], Row::Pair(..)));
+        assert!(matches!(rows[5], Row::Pair(..)));
+    }
+
+    #[test]
+    fn paginate_never_splits_a_block_and_covers_all_blocks() {
+        let blocks: Vec<Block> = (0..9).map(facts).chain([chart(), chart()]).collect();
+        let pages = paginate(&blocks, 100.0, 120.0, 5.0, &height);
+        assert!(pages.len() > 1);
+        assert_eq!(pages[0].start, 0);
+        assert_eq!(pages.last().unwrap().end, blocks.len());
+        for pair in pages.windows(2) {
+            assert_eq!(pair[0].end, pair[1].start);
+        }
+        // Un par nunca queda partido entre dos páginas.
+        let rows = pair_rows(&blocks);
+        let mut boundary = 0;
+        let mut boundaries = Vec::new();
+        for row in &rows {
+            boundary += row.len();
+            boundaries.push(boundary);
+        }
+        for page in &pages {
+            assert!(boundaries.contains(&page.end), "{page:?} parte una fila");
+        }
+    }
+
+    #[test]
+    fn a_block_taller_than_a_page_gets_its_own_page() {
+        let blocks = vec![
+            Block::Notes(vec![]),
+            Block::Heading("x".into()),
+            Block::Notes(vec![]),
+        ];
+        let pages = paginate(&blocks, 100.0, 100.0, 5.0, &|row| {
+            if row.is_heading() { 10.0 } else { 500.0 }
+        });
+        assert_eq!(pages, vec![0..1, 1..3]);
+    }
+
+    #[test]
+    fn no_blocks_give_one_empty_page() {
+        assert_eq!(paginate(&[], 100.0, 100.0, 5.0, &height), vec![0..0]);
+    }
+
+    #[test]
+    fn a_heading_travels_with_the_row_that_follows() {
+        // 40 + 5 + 10 = 55 caben en 100; el título no cabe con su fila (10 + 5 + 40)
+        // detrás de 40 + 5 más: va a la página siguiente.
+        let blocks = vec![
+            Block::Notes(vec![]),
+            Block::Heading("x".into()),
+            Block::Notes(vec![]),
+        ];
+        let pages = paginate(&blocks, 70.0, 70.0, 5.0, &height);
+        assert_eq!(pages, vec![0..1, 1..3]);
+    }
+
+    #[test]
+    fn pages_do_not_depend_on_the_date() {
+        let outcome = outcome();
+        let make = |date: &str| {
+            build(
+                Some(&outcome),
+                &Selection::default(),
+                "p",
+                "m",
+                date,
+                &Registry::all(),
+                &LIGHT,
+                &UnitPrefs::default(),
+            )
+            .unwrap()
+        };
+        let a = paginate(&make("01-ene-2026").blocks, 300.0, 400.0, 8.0, &height);
+        let b = paginate(&make("31-dic-2026").blocks, 300.0, 400.0, 8.0, &height);
+        assert_eq!(a, b);
     }
 }

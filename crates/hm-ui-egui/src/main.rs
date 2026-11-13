@@ -39,6 +39,8 @@ mod symbols;
 mod theme;
 mod unit_field;
 mod view3d;
+#[allow(dead_code)] // lo usa el modal de avisos (Tarea 2)
+mod warnings;
 mod workspace;
 
 use eframe::egui;

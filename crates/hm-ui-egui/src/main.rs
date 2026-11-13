@@ -17,6 +17,8 @@ mod curves;
 mod diagnostics;
 mod dialogs;
 mod fonts;
+#[allow(dead_code)] // lo usa el modal de fórmulas (Tarea 4)
+mod formulas;
 mod icons;
 mod inputs;
 mod inspector;

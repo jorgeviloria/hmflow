@@ -169,6 +169,51 @@ pub(super) fn back_to_gulich(inputs: &mut Inputs, history: &mut BetaHistory, tim
     history.record(&BetaSnapshot::of(inputs), time);
 }
 
+/// Enciende o apaga «cubo = tapa» (la curva de espesor y los bordes) como un
+/// solo paso del deshacer. Devuelve si cambió algo.
+pub(super) fn apply_same(
+    inputs: &mut Inputs,
+    history: &mut BetaHistory,
+    curves: &hm_design::blade_thickness::ThicknessCurves,
+    same: bool,
+    time: f64,
+) -> bool {
+    if inputs.blade.thickness.same == same {
+        return false;
+    }
+    inputs.blade = crate::blade_edges::switch_same(&inputs.blade, curves, same);
+    history.record(&BetaSnapshot::of(inputs), time);
+    true
+}
+
+/// La casilla «cubo = tapa» y el estado del espesor («Gülich» o «editada»).
+/// Devuelve si escribió `inputs`.
+pub(super) fn same_switch(
+    ui: &mut egui::Ui,
+    inputs: &mut Inputs,
+    history: &mut BetaHistory,
+    graph: &ThicknessGraph,
+) -> bool {
+    let time = ui.input(|input| input.time);
+    let mut edited = false;
+    ui.horizontal(|ui| {
+        let mut same = graph.setup.same;
+        if ui
+            .checkbox(&mut same, "cubo = tapa")
+            .on_hover_text(
+                "Encendido, una sola curva vale para cubo y tapa. Apagado, la tapa arranca \
+                 como copia del cubo.",
+            )
+            .changed()
+        {
+            edited |= apply_same(inputs, history, &graph.curves, same, time);
+        }
+        ui.add_space(8.0);
+        ui.label(format!("Espesor: {}", state_label(&graph.setup)));
+    });
+    edited
+}
+
 /// La gráfica, el interruptor y el estado. Devuelve `true` si se escribió
 /// `inputs` y hay que recalcular.
 pub(super) fn thickness_view(
@@ -187,25 +232,6 @@ pub(super) fn thickness_view(
         }
     };
     let mut edited = false;
-    let time = ui.input(|input| input.time);
-    ui.horizontal(|ui| {
-        let mut same = graph.setup.same;
-        if ui
-            .checkbox(&mut same, "cubo = tapa")
-            .on_hover_text(
-                "Encendido, una sola curva vale para cubo y tapa. Apagado, la tapa arranca \
-                 como copia del cubo.",
-            )
-            .changed()
-        {
-            // Un solo interruptor gobierna el espesor y los bordes.
-            inputs.blade = crate::blade_edges::switch_same(&inputs.blade, &graph.curves, same);
-            history.record(&BetaSnapshot::of(inputs), time);
-            edited = true;
-        }
-        ui.add_space(8.0);
-        ui.label(format!("Espesor: {}", state_label(&graph.setup)));
-    });
     ui.label(
         egui::RichText::new(
             "e(x) en mm; x es la fracción de la longitud meridional del álabe. Arrastra los \
@@ -1696,5 +1722,36 @@ mod tests {
         let previous = history.undo(&current).expect("un paso que deshacer");
         previous.apply(&mut inputs);
         assert!(inputs.blade.thickness.is_edited());
+    }
+
+    #[test]
+    fn cube_equals_shroud_switches_both_walls_in_one_step() {
+        let (outcome, camber) = b1_3d();
+        let graph = ThicknessGraph::of(&outcome, &camber).unwrap();
+        let mut inputs = outcome.inputs.clone();
+        assert!(inputs.blade.thickness.same);
+        let mut history = BetaHistory::default();
+        history.follow(&BetaSnapshot::of(&inputs));
+        assert!(apply_same(
+            &mut inputs,
+            &mut history,
+            &graph.curves,
+            false,
+            1.0
+        ));
+        assert!(!inputs.blade.thickness.same);
+        // Pedir lo que ya hay no escribe ni anota nada.
+        assert!(!apply_same(
+            &mut inputs,
+            &mut history,
+            &graph.curves,
+            false,
+            2.0
+        ));
+        let current = BetaSnapshot::of(&inputs);
+        let previous = history.undo(&current).expect("un paso que deshacer");
+        previous.apply(&mut inputs);
+        assert!(inputs.blade.thickness.same);
+        assert!(history.undo(&BetaSnapshot::of(&inputs)).is_none());
     }
 }

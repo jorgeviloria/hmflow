@@ -540,15 +540,6 @@ pub(super) fn blade_beta_view(
                     );
                 }
                 crate::blade_development::BladeChart::Profile => {
-                    edited |=
-                        crate::blade_edges::leading_row(ui, outcome, inputs, history, Some(camber));
-                    edited |= crate::blade_edges::trailing_row(
-                        ui,
-                        outcome,
-                        inputs,
-                        history,
-                        Some(camber),
-                    );
                     edited |= crate::blade_development::profile_view(
                         ui,
                         outcome,
@@ -583,10 +574,6 @@ pub(super) fn blade_beta_view(
                 );
                 return edited;
             }
-            // La misma fila de entrada y salida, desactivada: las cotas guardadas
-            // no se tocan.
-            edited |= crate::blade_edges::leading_row(ui, outcome, inputs, history, None);
-            edited |= crate::blade_edges::trailing_row(ui, outcome, inputs, history, None);
             edited |= beta_2d_plot(ui, outcome, inputs, history, &mut column);
         }
     }
@@ -600,7 +587,16 @@ pub(super) fn blade_beta_view(
             crate::blade_thickness::back_to_gulich(inputs, history, ui.input(|input| input.time));
             edited = true;
         }
-        Some(BladeTool::Help | BladeTool::Edges) | None => {}
+        Some(BladeTool::Edges) => *modal = Some(crate::blade_modals::BladeModal::Edges),
+        Some(BladeTool::Help) | None => {}
+    }
+    if !is_beta && *modal == Some(crate::blade_modals::BladeModal::Edges) {
+        let (outcome_of_modal, wrote) =
+            crate::blade_modals::edges_modal(ui.ctx(), outcome, inputs, history, &camber);
+        if outcome_of_modal == crate::blade_modals::ModalOutcome::Close {
+            *modal = None;
+        }
+        edited |= wrote;
     }
     if is_beta && *modal == Some(crate::blade_modals::BladeModal::Shape) {
         let (outcome, wrote) = crate::blade_modals::shape_modal(ui.ctx(), inputs, history);

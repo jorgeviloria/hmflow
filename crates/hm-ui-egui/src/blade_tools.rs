@@ -72,7 +72,8 @@ impl BladeTool {
                 "Volver a Gülich: borra los nodos guardados; la curva vuelve a seguir al diseño."
             }
             BladeTool::Edges => {
-                "Espesor, entrada y salida: llega en el siguiente paso de esta etapa"
+                "Espesor, entrada y salida: «cubo = tapa» y la forma de los bordes, en una \
+                 ventana"
             }
         }
     }
@@ -121,8 +122,8 @@ pub(crate) fn edge_tools(
         (BladeTool::Undo, can_undo),
         (BladeTool::Redo, can_redo),
         (BladeTool::BackToGulich, thickness_edited),
-        // Se encienden en las tareas que les dan su modal y su texto.
-        (BladeTool::Edges, false),
+        // La ayuda se enciende en la tarea que le da su texto.
+        (BladeTool::Edges, true),
         (BladeTool::Help, false),
     ])
 }

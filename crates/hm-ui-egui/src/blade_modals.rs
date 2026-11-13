@@ -6,7 +6,8 @@ use eframe::egui;
 
 use crate::blade_beta::{BetaHistory, BetaSnapshot, bow_fields};
 use crate::blade_inlet::blade_setup_controls;
-use crate::model::Inputs;
+use crate::model::{Inputs, Outcome};
+use hm_design::blade_camber::BladeCamber;
 use hm_design::blade_setup::{BladeFamily, BladeSetup};
 
 /// El modal abierto en los pasos del álabe, si hay uno.
@@ -14,6 +15,8 @@ use hm_design::blade_setup::{BladeFamily, BladeSetup};
 pub(crate) enum BladeModal {
     /// «Forma y líneas de corriente» (paso 4).
     Shape,
+    /// «Espesor, entrada, salida» (paso 5).
+    Edges,
 }
 
 impl BladeModal {
@@ -21,6 +24,7 @@ impl BladeModal {
     pub(crate) fn from_env(text: Option<&str>) -> Option<Self> {
         match text {
             Some("shape") => Some(BladeModal::Shape),
+            Some("edges") => Some(BladeModal::Edges),
             _ => None,
         }
     }
@@ -92,6 +96,81 @@ pub(crate) fn shape_modal(
         outcome = ModalOutcome::Close;
     }
     (outcome, wrote)
+}
+
+/// Lo que el modal de los bordes dice en vez de sus controles: una forma 2D
+/// no tiene espesor todavía y una línea media que falla no deja calcularlo.
+pub(crate) fn edges_notice(camber: &Result<Option<BladeCamber>, String>) -> Option<String> {
+    match camber {
+        Ok(Some(_)) => None,
+        Ok(None) => {
+            Some("El espesor y los bordes de las formas 2D llegan en la etapa 3.".to_string())
+        }
+        Err(message) => Some(format!("Sin línea media 3D: {message}.")),
+    }
+}
+
+/// «Espesor, entrada, salida»: «cubo = tapa» y el estado del espesor, la
+/// forma de la entrada y de la salida con sus cotas en mm. Devuelve si salió y
+/// si escribió `inputs`.
+pub(crate) fn edges_modal(
+    ctx: &egui::Context,
+    outcome: &Outcome,
+    inputs: &mut Inputs,
+    history: &mut BetaHistory,
+    camber: &Result<Option<BladeCamber>, String>,
+) -> (ModalOutcome, bool) {
+    let mut outcome_of_modal = ModalOutcome::Open;
+    let mut wrote = false;
+    let response = egui::Modal::new(egui::Id::unique("blade_edges_modal")).show(ctx, |ui| {
+        ui.set_width(WIDTH);
+        ui.heading("Espesor, entrada, salida");
+        ui.add_space(8.0);
+        match (edges_notice(camber), camber) {
+            (Some(text), _) => {
+                ui.label(egui::RichText::new(text).weak());
+            }
+            (None, Ok(Some(camber))) => {
+                egui::ScrollArea::vertical()
+                    .max_height((ctx.content_rect().height() - 200.0).max(160.0))
+                    .show(ui, |ui| {
+                        if let Ok(graph) =
+                            crate::blade_thickness::ThicknessGraph::of(outcome, camber)
+                        {
+                            wrote |=
+                                crate::blade_thickness::same_switch(ui, inputs, history, &graph);
+                        }
+                        ui.add_space(6.0);
+                        wrote |= crate::blade_edges::leading_row(
+                            ui,
+                            outcome,
+                            inputs,
+                            history,
+                            Some(camber),
+                        );
+                        ui.add_space(6.0);
+                        wrote |= crate::blade_edges::trailing_row(
+                            ui,
+                            outcome,
+                            inputs,
+                            history,
+                            Some(camber),
+                        );
+                    });
+            }
+            (None, _) => {}
+        }
+        ui.add_space(8.0);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.button("Cerrar").clicked() {
+                outcome_of_modal = ModalOutcome::Close;
+            }
+        });
+    });
+    if outcome_of_modal == ModalOutcome::Open && response.should_close() {
+        outcome_of_modal = ModalOutcome::Close;
+    }
+    (outcome_of_modal, wrote)
 }
 
 #[cfg(test)]
@@ -227,5 +306,93 @@ mod tests {
         assert_eq!(BladeModal::from_env(Some("shape")), Some(BladeModal::Shape));
         assert_eq!(BladeModal::from_env(Some("settings")), None);
         assert_eq!(BladeModal::from_env(None), None);
+    }
+
+    fn outcome_of(shape: BladeShape) -> Outcome {
+        let mut inputs = Inputs::default();
+        inputs.blade.shape = shape;
+        crate::model::compute(&inputs, &crate::model::Basis::default()).unwrap()
+    }
+
+    fn edges_frame(
+        ctx: &egui::Context,
+        events: Vec<egui::Event>,
+        outcome: &Outcome,
+        history: &mut BetaHistory,
+    ) -> ModalOutcome {
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1000.0, 800.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let camber = crate::blade_inlet::camber_of(outcome);
+        let mut inputs = outcome.inputs.clone();
+        let mut result = ModalOutcome::Open;
+        let _ = ctx.run_ui(raw, |ui| {
+            result = edges_modal(ui.ctx(), outcome, &mut inputs, history, &camber).0;
+        });
+        result
+    }
+
+    #[test]
+    fn the_edges_modal_opens_with_a_3d_camber() {
+        let ctx = context();
+        for shape in [BladeShape::Free3D, BladeShape::Ruled3D] {
+            let outcome = outcome_of(shape);
+            let mut history = BetaHistory::default();
+            for _ in 0..3 {
+                assert_eq!(
+                    edges_frame(&ctx, vec![], &outcome, &mut history),
+                    ModalOutcome::Open,
+                    "{shape:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_edges_modal_with_a_2d_shape_says_it_arrives_in_stage_3() {
+        let outcome = outcome_of(BladeShape::Free2D);
+        let camber = crate::blade_inlet::camber_of(&outcome);
+        let notice = edges_notice(&camber).expect("la forma 2D no tiene espesor");
+        assert!(notice.contains("etapa 3"), "{notice}");
+        let ctx = context();
+        let mut history = BetaHistory::default();
+        assert_eq!(
+            edges_frame(&ctx, vec![], &outcome, &mut history),
+            ModalOutcome::Open
+        );
+    }
+
+    #[test]
+    fn a_failing_camber_gives_its_message_in_the_edges_modal() {
+        let notice = edges_notice(&Err("sin geometría".to_string())).unwrap();
+        assert!(notice.contains("sin geometría"), "{notice}");
+        assert!(
+            edges_notice(&crate::blade_inlet::camber_of(&outcome_of(
+                BladeShape::Free3D
+            )))
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn esc_closes_the_edges_modal() {
+        let ctx = context();
+        let outcome = outcome_of(BladeShape::Free3D);
+        let mut history = BetaHistory::default();
+        edges_frame(&ctx, vec![], &outcome, &mut history);
+        assert_eq!(
+            edges_frame(&ctx, vec![escape()], &outcome, &mut history),
+            ModalOutcome::Close
+        );
+    }
+
+    #[test]
+    fn hmf_modal_edges_opens_the_edges_modal() {
+        assert_eq!(BladeModal::from_env(Some("edges")), Some(BladeModal::Edges));
     }
 }

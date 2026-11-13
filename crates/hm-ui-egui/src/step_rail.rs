@@ -17,9 +17,24 @@ use crate::workspace::Status;
 /// Ancho del carril, del spec.
 pub(crate) const RAIL_WIDTH: f32 = 218.0;
 
-/// Ancho de la vista a partir del cual «3D al lado» va a la derecha de las
-/// pestañas; por debajo, a continuación.
-const WIDE: f32 = 560.0;
+/// Alto de un segmento de la píldora de pestañas, con el mismo aire que las
+/// baldosas de la barra del visor.
+const SEGMENT_H: f32 = icons::TOOL_SIZE;
+/// Relleno horizontal de cada segmento, hueco entre ellos y separador antes
+/// de «3D al lado».
+const SEGMENT_PAD: f32 = 12.0;
+const SEGMENT_GAP: f32 = 4.0;
+const SEPARATOR: f32 = 10.0;
+/// Lo que hay que dejar libre arriba para que la píldora no tape el
+/// contenido de una pestaña que no es un lienzo: su alto, el margen de
+/// arriba y un respiro.
+pub(crate) const PILL_RESERVED: f32 =
+    SEGMENT_H + 2.0 * icons::COLUMN_PAD + icons::COLUMN_MARGIN + 6.0;
+
+/// Dónde guarda egui, por fotograma, el rectángulo de la píldora.
+pub(crate) fn pill_id() -> egui::Id {
+    egui::Id::unique("pane_pill")
+}
 
 pub(crate) fn status_icon(status: Status) -> &'static str {
     match status {
@@ -146,52 +161,149 @@ fn row(ui: &mut egui::Ui, app: &App, step: Step, p: &Palette) -> egui::Response 
     response.on_hover_text(tooltip(app, step, status))
 }
 
-/// La fila de pestañas del paso. Con `side_3d` (pasos 3 a 5, fuera de la
-/// pestaña 3D) lleva el botón «3D al lado». Devuelve la pestaña pulsada.
-pub(super) fn pane_row(
-    ui: &mut egui::Ui,
-    step: Step,
-    active: Pane,
-    side_3d: Option<&mut bool>,
-) -> Option<Pane> {
-    let side_3d = side_3d.filter(|_| step.side_3d() && active != Pane::Model3d);
-    let wide = ui.available_width() >= WIDE;
-    let mut picked = None;
-    if wide {
-        ui.horizontal(|ui| tabs(ui, step, active, side_3d, wide, &mut picked));
-    } else {
-        ui.horizontal_wrapped(|ui| tabs(ui, step, active, side_3d, wide, &mut picked));
+/// Dónde caen la píldora y sus segmentos: arriba y centrada en `area`. Los
+/// anchos son los de cada pestaña y, si lo hay, el de «3D al lado».
+fn pill_layout(
+    area: egui::Rect,
+    tab_widths: &[f32],
+    toggle_width: Option<f32>,
+) -> (egui::Rect, Vec<egui::Rect>, Option<egui::Rect>) {
+    let pad = icons::COLUMN_PAD;
+    let mut inner: f32 =
+        tab_widths.iter().sum::<f32>() + SEGMENT_GAP * tab_widths.len().saturating_sub(1) as f32;
+    if let Some(width) = toggle_width {
+        inner += SEPARATOR + SEGMENT_GAP + width;
     }
-    picked
+    let size = egui::vec2(inner + 2.0 * pad, SEGMENT_H + 2.0 * pad);
+    let min = egui::pos2(
+        (area.center().x - 0.5 * size.x).max(area.min.x),
+        area.min.y + icons::COLUMN_MARGIN,
+    );
+    let pill = egui::Rect::from_min_size(min, size);
+    let mut x = pill.min.x + pad;
+    let y = pill.min.y + pad;
+    let segments = tab_widths
+        .iter()
+        .map(|&width| {
+            let rect = egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(width, SEGMENT_H));
+            x += width + SEGMENT_GAP;
+            rect
+        })
+        .collect();
+    let toggle = toggle_width.map(|width| {
+        let left = x + SEPARATOR;
+        egui::Rect::from_min_size(egui::pos2(left, y), egui::vec2(width, SEGMENT_H))
+    });
+    (pill, segments, toggle)
 }
 
-fn tabs(
+/// Un segmento de la píldora; devuelve si se pulsó.
+fn segment(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    label: &str,
+    selected: bool,
+    tip: Option<&str>,
+    p: &Palette,
+) -> bool {
+    let response = ui.interact(
+        rect,
+        ui.scope_id().with(("pane_pill_segment", label)),
+        Sense::click(),
+    );
+    let fill = if selected {
+        p.accent_soft
+    } else if response.hovered() {
+        ui.visuals().widgets.hovered.bg_fill
+    } else {
+        Color32::TRANSPARENT
+    };
+    let ink = if selected { p.accent } else { p.text };
+    ui.painter().rect_filled(rect, 4.0, fill);
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        label,
+        egui::TextStyle::Body.resolve(ui.style()),
+        ink,
+    );
+    let response = match tip {
+        Some(tip) => response.on_hover_text(tip),
+        None => response,
+    };
+    response.clicked()
+}
+
+/// Las pestañas del paso como una píldora flotante arriba y centrada en
+/// `area`, encima del contenido. Con `side_3d` (pasos 3 a 5, fuera de la
+/// pestaña 3D) lleva el botón «3D al lado». Devuelve la pestaña pulsada.
+pub(super) fn pane_pill(
     ui: &mut egui::Ui,
     step: Step,
     active: Pane,
     side_3d: Option<&mut bool>,
-    wide: bool,
-    picked: &mut Option<Pane>,
-) {
-    for &pane in step.panes() {
-        if ui.selectable_label(active == pane, pane.label()).clicked() && pane != active {
-            *picked = Some(pane);
-        }
-    }
-    let Some(open) = side_3d else {
-        return;
+    area: egui::Rect,
+) -> Option<Pane> {
+    let side_3d = side_3d.filter(|_| step.side_3d() && active != Pane::Model3d);
+    let p = theme::palette(ui.ctx());
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let width_of = |ui: &egui::Ui, text: &str| {
+        ui.painter()
+            .layout_no_wrap(text.to_owned(), font.clone(), p.text)
+            .size()
+            .x
+            + 2.0 * SEGMENT_PAD
     };
-    let toggle = |ui: &mut egui::Ui, open: &mut bool| {
-        ui.toggle_value(open, "3D al lado")
-            .on_hover_text("Visor 3D en un panel a la derecha");
-    };
-    if wide {
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            toggle(ui, open);
-        });
-    } else {
-        toggle(ui, open);
-    }
+    let panes = step.panes();
+    let tab_widths: Vec<f32> = panes
+        .iter()
+        .map(|pane| width_of(ui, pane.label()))
+        .collect();
+    let toggle_width = side_3d.as_ref().map(|_| width_of(ui, "3D al lado"));
+    let (pill, segments, toggle) = pill_layout(area, &tab_widths, toggle_width);
+    ui.data_mut(|data| data.insert_temp(pill_id(), pill));
+    let mut picked = None;
+    // En una capa de primer plano: queda encima del visor y recibe los clics
+    // antes que él.
+    let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("pane_pill_layer"));
+    ui.scope_builder(
+        egui::UiBuilder::new().layer_id(layer).max_rect(pill),
+        |ui| {
+            ui.painter().rect(
+                pill,
+                6.0,
+                ui.visuals().window_fill,
+                ui.visuals().widgets.noninteractive.bg_stroke,
+                egui::StrokeKind::Inside,
+            );
+            for (&pane, &rect) in panes.iter().zip(&segments) {
+                if segment(ui, rect, pane.label(), active == pane, None, p) && pane != active {
+                    picked = Some(pane);
+                }
+            }
+            if let (Some(open), Some(rect)) = (side_3d, toggle) {
+                let x = rect.min.x - 0.5 * SEPARATOR - SEGMENT_GAP;
+                ui.painter().line_segment(
+                    [
+                        egui::pos2(x, pill.min.y + icons::COLUMN_PAD + 4.0),
+                        egui::pos2(x, pill.max.y - icons::COLUMN_PAD - 4.0),
+                    ],
+                    ui.visuals().widgets.noninteractive.bg_stroke,
+                );
+                if segment(
+                    ui,
+                    rect,
+                    "3D al lado",
+                    *open,
+                    Some("Visor 3D en un panel a la derecha"),
+                    p,
+                ) {
+                    *open = !*open;
+                }
+            }
+        },
+    );
+    picked
 }
 
 #[cfg(test)]
@@ -215,7 +327,33 @@ mod tests {
         // El centro necesita al menos lo que b70e3ca le da a 900 px con letra
         // Grande: aquí se fija como mínimo la fila de pestañas más larga.
         const { assert!(900.0 - RAIL_WIDTH >= 640.0) };
-        const { assert!(WIDE <= 900.0 - RAIL_WIDTH) };
+    }
+
+    #[test]
+    fn the_pill_is_centred_at_the_top_and_inside_the_area() {
+        for width in [420.0, 700.0, 1200.0] {
+            let area = egui::Rect::from_min_size(egui::pos2(100.0, 50.0), egui::vec2(width, 500.0));
+            let (pill, segments, toggle) =
+                pill_layout(area, &[90.0, 40.0, 140.0, 90.0], Some(100.0));
+            assert_eq!(segments.len(), 4);
+            assert!(pill.min.y > area.min.y && pill.min.y < area.min.y + 20.0);
+            assert!(pill.min.x >= area.min.x);
+            for rect in segments.iter().chain(toggle.iter()) {
+                assert!(pill.contains_rect(*rect), "{width}");
+            }
+            if pill.width() < area.width() {
+                assert!((pill.center().x - area.center().x).abs() < 1.0, "{width}");
+            }
+            let last = segments.last().unwrap();
+            assert!(!last.intersects(toggle.unwrap()));
+        }
+    }
+
+    #[test]
+    fn the_pill_reserve_covers_the_pill() {
+        let area = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(900.0, 500.0));
+        let (pill, _, _) = pill_layout(area, &[100.0], None);
+        assert!(PILL_RESERVED > pill.max.y - area.min.y);
     }
 
     #[test]

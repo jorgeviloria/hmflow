@@ -322,11 +322,26 @@ impl eframe::App for App {
         egui::CentralPanel::default().show(ui, |ui| {
             let step = self.workspace.step();
             let side = step.side_3d().then_some(&mut self.view3d.panel_open);
-            if let Some(pane) = step_rail::pane_row(ui, step, self.workspace.pane(), side) {
+            // Las pestañas flotan arriba y centradas sobre lo que deja libre el
+            // panel lateral (el borde del fotograma anterior).
+            let area = ui.max_rect();
+            let edge_id = egui::Id::unique("pane_pill_edge");
+            let edge: Option<f32> = ui.data(|data| data.get_temp(edge_id));
+            let pill_area = egui::Rect::from_min_max(
+                area.min,
+                egui::pos2(edge.unwrap_or(area.max.x).min(area.max.x), area.max.y),
+            );
+            if let Some(pane) =
+                step_rail::pane_pill(ui, step, self.workspace.pane(), side, pill_area)
+            {
                 self.workspace.select_pane(pane);
             }
-            ui.separator();
             let pane = self.workspace.pane();
+            // El visor 3D ocupa todo el hueco y la píldora flota encima; el resto
+            // deja libre la franja de arriba para no quedar tapado.
+            if pane != Pane::Model3d {
+                ui.add_space(step_rail::PILL_RESERVED);
+            }
             // Los datos se escriben aunque no haya diseño: es donde se corrige.
             if pane == Pane::Data {
                 inputs::inputs_body(ui, self);
@@ -354,6 +369,7 @@ impl eframe::App for App {
                     .show(ui, |ui| self.view3d.show(ui));
                 free.max.x = free.max.x.min(panel.response.rect.min.x);
             }
+            ui.data_mut(|data| data.insert_temp(edge_id, free.max.x));
             // Un hijo con lo que deja libre el panel, recortado: una vista con
             // ancho mínimo mayor que el hueco se corta en vez de pintar encima
             // del panel; el divisor del panel deja ensancharla.

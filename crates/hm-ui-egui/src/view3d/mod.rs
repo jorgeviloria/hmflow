@@ -538,8 +538,9 @@ fn apply_gesture(
     let origin = ui.input(|input| input.pointer.press_origin().or(input.pointer.hover_pos()));
     let list: Option<egui::Rect> = ui.data(|data| data.get_temp(pieces::list_id()));
     let cube: Option<egui::Rect> = ui.data(|data| data.get_temp(cube::cube_id()));
+    let pill: Option<egui::Rect> = ui.data(|data| data.get_temp(crate::step_rail::pill_id()));
     let under_column = origin.is_some_and(|at| {
-        [column, list, cube]
+        [column, list, cube, pill]
             .into_iter()
             .any(|rect| crate::icons::blocked_by_column(at, rect))
     });

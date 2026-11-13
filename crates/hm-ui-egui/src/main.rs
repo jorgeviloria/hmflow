@@ -29,6 +29,7 @@ mod meridian_fillet;
 mod meridian_segments;
 mod model;
 mod plan;
+mod report_doc;
 mod session;
 mod settings;
 mod settings_modal;

@@ -11,11 +11,11 @@ use crate::model::Outcome;
 use crate::symbols::symbol;
 
 /// Fila del resumen: clave para el inspector, etiqueta, valor y fórmula.
-pub(super) struct Row {
-    pub(super) key: &'static str,
-    pub(super) label: Cow<'static, str>,
-    pub(super) value: String,
-    pub(super) formula: Option<&'static str>,
+pub(crate) struct Row {
+    pub(crate) key: &'static str,
+    pub(crate) label: Cow<'static, str>,
+    pub(crate) value: String,
+    pub(crate) formula: Option<&'static str>,
 }
 
 fn format_si(value: f64, unit: &str) -> String {
@@ -35,7 +35,7 @@ fn format_si(value: f64, unit: &str) -> String {
     }
 }
 
-pub(super) fn rows(outcome: &Outcome) -> Vec<(&'static str, Vec<Row>)> {
+pub(crate) fn rows(outcome: &Outcome) -> Vec<(&'static str, Vec<Row>)> {
     let result = &outcome.result;
     let selection = &result.selection;
     let mut design = vec![

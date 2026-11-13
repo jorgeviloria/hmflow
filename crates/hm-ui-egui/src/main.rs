@@ -31,6 +31,7 @@ mod meridian_segments;
 mod model;
 mod plan;
 mod report_doc;
+mod report_preview;
 mod session;
 mod settings;
 mod settings_modal;
@@ -126,6 +127,8 @@ struct App {
     formulas_state: formulas::State,
     /// Paso abierto, pestaña por paso y marcas «por revisar».
     workspace: workspace::Workspace,
+    /// La hoja del paso 8: secciones elegidas y página abierta (`HMF_PAGE`).
+    report: report_preview::State,
 }
 
 /// `HMF_SCREENSHOT=ruta.ppm` guarda la ventana en PPM tras unos fotogramas y
@@ -209,6 +212,7 @@ impl App {
                 std::env::var("HMF_VIEW").ok().as_deref(),
                 std::env::var("HMF_CHART").ok().as_deref(),
             )),
+            report: report_preview::State::from_env(std::env::var("HMF_PAGE").ok().as_deref()),
         };
         // Solo para las capturas: `HMF_MERIDIAN="hub_diameter=0 mm;edge_hub=0.4"`.
         if let Ok(text) = std::env::var("HMF_MERIDIAN") {
@@ -428,7 +432,19 @@ impl eframe::App for App {
                 return;
             }
             if pane == Pane::Preview {
-                ui.label("Disponible en E9.");
+                let prefs = settings::UnitPrefs::current(ui.ctx());
+                let doc = report_preview::build_doc(
+                    self.outcome.as_ref(),
+                    &self.report.selection,
+                    &self.session.project_name(),
+                    &self.registry,
+                    &prefs,
+                );
+                let reason = report_preview::empty_text(
+                    self.outcome.is_some(),
+                    self.report.selection.is_empty(),
+                );
+                report_preview::show(ui, doc.as_ref(), reason, &mut self.report);
                 return;
             }
             let Some(outcome) = &self.outcome else {

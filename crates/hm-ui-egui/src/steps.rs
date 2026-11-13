@@ -257,7 +257,7 @@ pub(crate) fn step_of_code(code: &str) -> Step {
 }
 
 /// Los errores de las cajas cuentan contra el punto de diseño, que es donde
-/// se escriben. `Report` no existe todavía: siempre pendiente.
+/// se escriben. El Reporte está hecho en cuanto hay diseño que reportar.
 pub(crate) fn step_health(
     step: Step,
     outcome: Option<&Outcome>,
@@ -265,7 +265,11 @@ pub(crate) fn step_health(
     diagnostics: &[Diagnostic],
 ) -> Health {
     if step == Step::Report {
-        return Health::Pending;
+        return if outcome.is_some() {
+            Health::Done
+        } else {
+            Health::Pending
+        };
     }
     if outcome.is_none() {
         return if step == Step::Point && !errors.is_empty() {
@@ -306,7 +310,14 @@ pub(crate) fn step_summary(step: Step, inputs: &Inputs, outcome: Option<&Outcome
         return format!("{} · {}", typed(&inputs.q), typed(&inputs.h));
     }
     if step == Step::Report {
-        return "Disponible en E9".to_string();
+        return if outcome.is_some() {
+            format!(
+                "Ficha técnica · {} secciones",
+                crate::report_doc::Selection::default().count()
+            )
+        } else {
+            "—".to_string()
+        };
     }
     let Some(outcome) = outcome else {
         return "—".to_string();
@@ -631,11 +642,11 @@ mod tests {
     }
 
     #[test]
-    fn report_is_always_pending() {
+    fn report_is_done_with_a_design_and_pending_without() {
         let outcome = outcome();
         assert_eq!(
             step_health(Step::Report, Some(&outcome), &vec![], &[]),
-            Health::Pending
+            Health::Done
         );
         assert_eq!(
             step_health(Step::Report, None, &vec![], &[]),
@@ -676,9 +687,15 @@ mod tests {
         ] {
             assert_eq!(step_summary(step, &inputs, None), "—");
         }
+        assert_eq!(step_summary(Step::Report, &inputs, None), "—");
+    }
+
+    #[test]
+    fn the_report_summary_counts_its_sections() {
+        let outcome = outcome();
         assert_eq!(
-            step_summary(Step::Report, &inputs, None),
-            "Disponible en E9"
+            step_summary(Step::Report, &Inputs::default(), Some(&outcome)),
+            "Ficha técnica · 5 secciones"
         );
     }
 

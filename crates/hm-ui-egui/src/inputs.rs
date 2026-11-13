@@ -9,6 +9,7 @@ use crate::model::{
     CASING_BOXES, CasingBoxes, Field, FieldErrors, IntakeMode, LEAKAGE_BOXES, SELECTION_BOXES,
     SUCTION_BOXES, suction_box_error, suction_group_errors,
 };
+use crate::unit_field::{Empty, FieldView, Magnitude, Spec, unit_field};
 
 /// El formulario de «Datos» (paso 1): lo de siempre, a ancho limitado para que
 /// no se estire por toda la vista. E3 lo rehace con el campo con unidad.
@@ -25,31 +26,72 @@ fn inputs_content(ui: &mut egui::Ui, app: &mut App) {
     let mut changed = false;
     let errors = app.errors.clone();
     let eta_m_locked = app.session.basis.eta_m_is_locked();
-    for (field, label, hint) in [
-        (Field::Q, "Caudal Q", "1060 gpm"),
-        (Field::H, "Altura H", "83 m"),
-        (Field::N, "Velocidad n", "1750 rpm"),
-        (Field::Temperature, "Temperatura del agua, °C", "20"),
-        (Field::EtaM, "ηm cojinetes y cierre (vacío: Gülich)", "auto"),
+    let required = |magnitude| Spec {
+        magnitude,
+        empty: Empty::Required,
+    };
+    for (field, label, magnitude, hint, text) in [
+        (
+            Field::Q,
+            "Caudal Q",
+            Magnitude::Flow,
+            "1060",
+            &mut app.session.inputs.q,
+        ),
+        (
+            Field::H,
+            "Altura H",
+            Magnitude::Head,
+            "83",
+            &mut app.session.inputs.h,
+        ),
+        (
+            Field::N,
+            "Velocidad n",
+            Magnitude::Speed,
+            "1750",
+            &mut app.session.inputs.n,
+        ),
+        (
+            Field::Temperature,
+            "Temperatura del agua",
+            Magnitude::Temperature,
+            "20",
+            &mut app.session.inputs.temperature_c,
+        ),
     ] {
-        let value = match field {
-            Field::Q => &mut app.session.inputs.q,
-            Field::H => &mut app.session.inputs.h,
-            Field::N => &mut app.session.inputs.n,
-            Field::Temperature => &mut app.session.inputs.temperature_c,
-            Field::EtaM => &mut app.session.inputs.eta_m,
-            Field::Npsha
-            | Field::Suction
-            | Field::Casing(_)
-            | Field::Selection(_)
-            | Field::General => continue,
+        let view = FieldView {
+            label,
+            spec: required(magnitude),
+            hint,
+            help: None,
+            error: error_of(&errors, field),
+            auto_text: None,
+            enabled: true,
         };
-        // ηm en `locked` manda el archivo: escribir aquí no haría nada.
-        let enabled = field != Field::EtaM || !eta_m_locked;
-        ui.add_enabled_ui(enabled, |ui| {
-            changed |= text_box(ui, label, value, hint, error_of(&errors, field), label);
-        });
+        changed |= unit_field(ui, label, &view, text);
     }
+    // ηm: vacío es «el motor usa Gülich»; con el resultado se enseña ese valor.
+    // En `locked` manda el archivo: escribir aquí no haría nada.
+    let eta_m_text = &mut app.session.inputs.eta_m;
+    let eta_m_auto = app
+        .outcome
+        .as_ref()
+        .filter(|_| eta_m_text.trim().is_empty())
+        .map(|outcome| format!("{:.3}", outcome.input.eta_m));
+    let view = FieldView {
+        label: "ηm cojinetes y cierre",
+        spec: Spec {
+            magnitude: Magnitude::Fraction,
+            empty: Empty::Auto,
+        },
+        hint: "auto",
+        help: Some("Vacío («auto»): el motor usa la estimación de Gülich."),
+        error: error_of(&errors, Field::EtaM),
+        auto_text: eta_m_auto,
+        enabled: !eta_m_locked,
+    };
+    changed |= unit_field(ui, "eta_m", &view, eta_m_text);
 
     ui.label("NPSH disponible");
     ui.horizontal(|ui| {
@@ -70,14 +112,19 @@ fn inputs_content(ui: &mut egui::Ui, app: &mut App) {
     });
     match app.session.inputs.intake {
         IntakeMode::Written => {
-            changed |= text_box(
-                ui,
-                "NPSHa (opcional)",
-                &mut app.session.inputs.npsha,
-                "vacío si no se conoce",
-                error_of(&errors, Field::Npsha),
-                "npsha",
-            );
+            let view = FieldView {
+                label: "NPSHa (opcional)",
+                spec: Spec {
+                    magnitude: Magnitude::Column,
+                    empty: Empty::Meaning("no se conoce"),
+                },
+                hint: "no se conoce",
+                help: None,
+                error: error_of(&errors, Field::Npsha),
+                auto_text: None,
+                enabled: true,
+            };
+            changed |= unit_field(ui, "npsha", &view, &mut app.session.inputs.npsha);
         }
         IntakeMode::Installation => {
             let boxes = [

@@ -5,8 +5,7 @@
 //! unidad para mostrarlo en dos sitios, y se vuelve a juntar al editar. Nada de
 //! esto toca el formato del proyecto.
 
-#![allow(dead_code)] // hasta que el widget (Tarea 3) lo use
-
+use eframe::egui;
 use hm_units::{Unit, parse_unit};
 
 /// Una unidad que ofrece el selector.
@@ -23,6 +22,8 @@ const fn unit(symbol: &'static str, label: &'static str) -> UnitChoice {
 }
 
 /// Qué mide un campo. De ahí salen las unidades que ofrece.
+// Solo las usa el punto de diseño; el resto las construyen las Tareas 4 y 5.
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Magnitude {
     Flow,
@@ -245,6 +246,203 @@ pub(crate) fn fix_auto(auto_text: &str, unit: &str, spec: &Spec) -> String {
     }
 }
 
+/// Lo que el widget necesita saber de un campo.
+pub(crate) struct FieldView<'a> {
+    pub label: &'a str,
+    pub spec: Spec,
+    /// Lo que dice la caja vacía cuando no es «auto» (sin unidad dentro).
+    pub hint: &'a str,
+    /// Tooltip del rótulo.
+    pub help: Option<&'a str>,
+    /// Error del motor, bajo la caja y en rojo.
+    pub error: Option<&'a str>,
+    /// Valor calculado con su unidad («57.39 mm»), si el resultado lo trae.
+    pub auto_text: Option<String>,
+    pub enabled: bool,
+}
+
+/// Lo que enseña la caja numérica. Con valor escrito, su número; vacío con
+/// casilla «auto», el valor calculado en la unidad del selector (o «auto» si aún
+/// no hay); vacío sin casilla, la pista.
+pub(crate) fn auto_display(view: &FieldView, text: &str, unit: &str) -> String {
+    if !is_auto(text) {
+        return split(text).number;
+    }
+    if view.spec.empty != Empty::Auto {
+        return view.hint.to_string();
+    }
+    let Some(auto_text) = &view.auto_text else {
+        return "auto".into();
+    };
+    let calculated = split(auto_text);
+    match calculated.unit.as_deref() {
+        Some(from) if view.spec.magnitude.writes_unit() && !unit.is_empty() && from != unit => {
+            convert(&calculated.number, from, unit).unwrap_or(calculated.number)
+        }
+        _ => calculated.number,
+    }
+}
+
+/// Un campo: rótulo arriba; debajo, caja con solo el número (a la derecha),
+/// selector de unidad y, si el motor puede decidir, casilla «auto». Devuelve si
+/// `text` cambió por una acción de quien usa la interfaz.
+///
+/// La unidad se guarda en el propio texto («1060 gpm»); con la caja vacía la
+/// recuerda `ui.data` bajo `id`. Lo que no se reconoce se muestra tal cual y no
+/// se reescribe.
+pub(crate) fn unit_field(
+    ui: &mut egui::Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    view: &FieldView,
+    text: &mut String,
+) -> bool {
+    let id = ui.make_persistent_id(id);
+    let spec = view.spec;
+    let list = spec.magnitude.units();
+    let parts = split(text);
+    let remembered: Option<String> = ui.data(|d| d.get_temp(id));
+    let unit: String = if list.is_empty() {
+        String::new()
+    } else {
+        parts
+            .unit
+            .clone()
+            .or(remembered)
+            .unwrap_or_else(|| list[0].symbol.to_string())
+    };
+    let message_id = id.with("message");
+    let typing_error: Option<String> = ui.data(|d| d.get_temp(message_id));
+    let mut changed = false;
+
+    let label = ui.label(view.label);
+    if let Some(help) = view.help {
+        label.on_hover_text(help);
+    }
+    ui.add_enabled_ui(view.enabled, |ui| {
+        ui.horizontal(|ui| {
+            // Mientras se teclea en la caja, vaciarla no la pasa a «auto»: dejaría de
+            // aceptar teclas a mitad de escribir. Vuelve a «auto» al perder el foco.
+            let box_id = id.with("number");
+            let editing = ui.memory(|m| m.has_focus(box_id));
+            let auto = spec.empty == Empty::Auto && is_auto(text) && !editing;
+            // Vacío sin casilla: caja vacía con la pista; `auto_display` es solo para «auto».
+            let mut shown = if is_auto(text) && !auto {
+                String::new()
+            } else {
+                auto_display(view, text, &unit)
+            };
+            let mut edit = egui::TextEdit::singleline(&mut shown)
+                .id(box_id)
+                .align(egui::Align2::RIGHT_CENTER)
+                .desired_width(110.0);
+            if auto {
+                // Gris de texto tenue (ya con contraste en `theme`) y sin foco.
+                edit = edit
+                    .interactive(false)
+                    .text_color(ui.visuals().weak_text_color());
+            } else if is_auto(text) {
+                edit = edit.hint_text(view.hint);
+            }
+            if view.error.is_some() {
+                edit = edit.text_color(ui.visuals().error_fg_color);
+            }
+            if ui.add(edit).changed() && !auto {
+                match normalize_number(&shown) {
+                    Ok(number) => {
+                        *text = join(&number, Some(&unit), &spec);
+                        ui.data_mut(|d| {
+                            d.insert_temp(id, unit.clone());
+                            d.remove::<String>(message_id);
+                        });
+                        changed = true;
+                    }
+                    Err(message) => {
+                        ui.data_mut(|d| d.insert_temp(message_id, message));
+                    }
+                }
+            }
+            if spec.magnitude == Magnitude::Temperature {
+                ui.label("°C");
+            }
+            if !list.is_empty() {
+                let label_of = |symbol: &str| {
+                    list.iter()
+                        .find(|c| c.symbol == symbol)
+                        .map_or_else(|| symbol.to_string(), |c| c.label.to_string())
+                };
+                let mut chosen = unit.clone();
+                egui::ComboBox::from_id_salt(id.with("unit"))
+                    .selected_text(label_of(&unit))
+                    .width(64.0)
+                    .show_ui(ui, |ui| {
+                        // Una unidad fuera de la lista se conserva como entrada extra.
+                        if !list.iter().any(|c| c.symbol == unit) {
+                            ui.selectable_value(&mut chosen, unit.clone(), unit.as_str());
+                        }
+                        for choice in list {
+                            ui.selectable_value(
+                                &mut chosen,
+                                choice.symbol.to_string(),
+                                choice.label,
+                            );
+                        }
+                    })
+                    .response
+                    .on_hover_text(
+                        "Cambiar la unidad convierte el número (misma cantidad, con \
+                         un redondeo de ~1e-6).",
+                    );
+                if chosen != unit {
+                    if is_auto(text) {
+                        ui.data_mut(|d| d.insert_temp(id, chosen));
+                    } else if let Some(number) = convert(&parts.number, &unit, &chosen) {
+                        *text = join(&number, Some(&chosen), &spec);
+                        ui.data_mut(|d| d.insert_temp(id, chosen));
+                        changed = true;
+                    }
+                    // Si el número no se lee, el texto se queda como está.
+                }
+            }
+            if spec.empty == Empty::Auto {
+                let mut checked = auto;
+                let can_toggle = !auto || view.auto_text.is_some();
+                let response =
+                    ui.add_enabled(can_toggle, egui::Checkbox::new(&mut checked, "auto"));
+                let response = if can_toggle {
+                    response.on_hover_text(
+                        "Marcada: el motor calcula el valor. Desmarcada: queda fijado el \
+                         valor mostrado.",
+                    )
+                } else {
+                    response.on_disabled_hover_text(
+                        "Sin valor calculado todavía: corrige las entradas.",
+                    )
+                };
+                if response.changed() {
+                    ui.data_mut(|d| d.insert_temp(id, unit.clone()));
+                    *text = if checked {
+                        String::new()
+                    } else {
+                        fix_auto(view.auto_text.as_deref().unwrap_or(""), &unit, &spec)
+                    };
+                    changed = true;
+                }
+            }
+        });
+    });
+    let red = ui.visuals().error_fg_color;
+    for message in view
+        .error
+        .map(str::to_string)
+        .into_iter()
+        .chain(typing_error)
+    {
+        ui.label(egui::RichText::new(message).small().color(red));
+    }
+    ui.add_space(4.0);
+    changed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -412,5 +610,270 @@ mod tests {
         assert!(is_auto(""));
         assert!(is_auto("  "));
         assert!(!is_auto("0"));
+    }
+
+    fn view_with<'a>(spec: Spec, auto_text: Option<&str>) -> FieldView<'a> {
+        FieldView {
+            label: "Campo",
+            spec,
+            hint: "pista",
+            help: None,
+            error: None,
+            auto_text: auto_text.map(Into::into),
+            enabled: true,
+        }
+    }
+
+    #[test]
+    fn auto_display_shows_the_calculated_value_in_the_chosen_unit() {
+        let view = view_with(spec(Magnitude::Length, Empty::Auto), Some("57.39 mm"));
+        assert_eq!(auto_display(&view, "", "cm"), "5.739");
+        assert_eq!(auto_display(&view, "", "mm"), "57.39");
+    }
+
+    #[test]
+    fn auto_display_shows_the_fixed_value_when_there_is_one() {
+        let view = view_with(spec(Magnitude::Length, Empty::Auto), Some("57.39 mm"));
+        assert_eq!(auto_display(&view, "12 mm", "mm"), "12");
+    }
+
+    #[test]
+    fn auto_display_without_a_calculated_value_says_auto_or_the_hint() {
+        let none = view_with(spec(Magnitude::Length, Empty::Auto), None);
+        assert_eq!(auto_display(&none, "", "mm"), "auto");
+        let meaning = view_with(
+            spec(Magnitude::Column, Empty::Meaning("no se conoce")),
+            None,
+        );
+        assert_eq!(auto_display(&meaning, "", "m"), "pista");
+    }
+
+    #[test]
+    fn auto_display_of_a_bare_magnitude_has_no_unit() {
+        let view = view_with(spec(Magnitude::Fraction, Empty::Auto), Some("0.9"));
+        assert_eq!(auto_display(&view, "", ""), "0.9");
+    }
+}
+
+#[cfg(test)]
+/// Pruebas de interacción: pulsan y teclean sobre el widget real (los widgets se
+/// localizan por AccessKit).
+mod interaction {
+    use super::*;
+    use eframe::egui::{Event, PointerButton, Pos2, RawInput, Rect, Vec2};
+
+    pub struct H {
+        pub ctx: egui::Context,
+        pub t: u32,
+        pub nodes: Vec<(String, String, Rect)>,
+    }
+    impl H {
+        pub fn new() -> Self {
+            let ctx = egui::Context::default();
+            ctx.enable_accesskit();
+            Self {
+                ctx,
+                t: 0,
+                nodes: vec![],
+            }
+        }
+        pub fn frame(&mut self, events: Vec<Event>, ui_fn: &mut dyn FnMut(&mut egui::Ui)) {
+            self.t += 1;
+            let raw = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(600.0, 800.0))),
+                time: Some(f64::from(self.t) * 0.1),
+                events,
+                ..Default::default()
+            };
+            let out = self.ctx.run_ui(raw, |ui| ui_fn(ui));
+            if let Some(update) = out.platform_output.accesskit_update {
+                self.nodes = update
+                    .nodes
+                    .iter()
+                    .filter_map(|(_, n)| {
+                        let b = n.bounds()?;
+                        Some((
+                            format!("{:?}", n.role()),
+                            format!("{}|{}", n.label().unwrap_or(""), n.value().unwrap_or("")),
+                            Rect::from_min_max(
+                                Pos2::new(b.x0 as f32, b.y0 as f32),
+                                Pos2::new(b.x1 as f32, b.y1 as f32),
+                            ),
+                        ))
+                    })
+                    .collect();
+            }
+        }
+        pub fn click(&mut self, at: Pos2, ui_fn: &mut dyn FnMut(&mut egui::Ui)) {
+            let m = Event::PointerMoved(at);
+            let d = Event::PointerButton {
+                pos: at,
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers: Default::default(),
+            };
+            let u = Event::PointerButton {
+                pos: at,
+                button: PointerButton::Primary,
+                pressed: false,
+                modifiers: Default::default(),
+            };
+            self.frame(vec![m], ui_fn);
+            self.frame(vec![d], ui_fn);
+            self.frame(vec![u], ui_fn);
+            self.frame(vec![], ui_fn);
+            self.frame(vec![], ui_fn);
+        }
+    }
+
+    fn center(h: &H, role: &str, label: &str) -> Pos2 {
+        h.nodes
+            .iter()
+            .find(|(r, l, _)| r == role && l.contains(label))
+            .unwrap_or_else(|| panic!("sin {role} {label}: {:?}", h.nodes))
+            .2
+            .center()
+    }
+    fn typed(h: &mut H, text: &str, f: &mut dyn FnMut(&mut egui::Ui)) {
+        use eframe::egui::{Key, Modifiers};
+        let at = center(h, "TextInput", "");
+        h.click(at, f);
+        let key = |k, m| Event::Key {
+            key: k,
+            physical_key: Some(k),
+            pressed: true,
+            repeat: false,
+            modifiers: m,
+        };
+        h.frame(vec![key(Key::A, Modifiers::COMMAND)], f);
+        h.frame(vec![key(Key::Delete, Modifiers::NONE)], f);
+        if !text.is_empty() {
+            h.frame(vec![Event::Text(text.into())], f);
+        }
+        h.frame(vec![], f);
+    }
+    fn view(magnitude: Magnitude, empty: Empty, auto_text: Option<&str>) -> FieldView<'static> {
+        FieldView {
+            label: "Campo",
+            spec: Spec { magnitude, empty },
+            hint: "x",
+            help: None,
+            error: None,
+            auto_text: auto_text.map(Into::into),
+            enabled: true,
+        }
+    }
+
+    #[test]
+    fn the_design_point_fields_behave_when_used() {
+        // 1. vaciar Q
+        let mut h = H::new();
+        let mut q = "1060 gpm".to_string();
+        let v = view(Magnitude::Flow, Empty::Required, None);
+        let mut f = |ui: &mut egui::Ui| {
+            unit_field(ui, "q", &v, &mut q);
+        };
+        h.frame(vec![], &mut f);
+        h.frame(vec![], &mut f);
+        typed(&mut h, "", &mut f);
+        drop(f);
+        assert_eq!(q, "");
+
+        // 2. 1,5 en H
+        let mut h = H::new();
+        let mut t = "83 m".to_string();
+        let v = view(Magnitude::Head, Empty::Required, None);
+        let mut f = |ui: &mut egui::Ui| {
+            unit_field(ui, "h", &v, &mut t);
+        };
+        h.frame(vec![], &mut f);
+        h.frame(vec![], &mut f);
+        typed(&mut h, "1,5", &mut f);
+        drop(f);
+        assert_eq!(t, "1.5 m");
+
+        // 3. 1060 gpm -> m3/h
+        let mut h = H::new();
+        let mut t = "1060 gpm".to_string();
+        let v = view(Magnitude::Flow, Empty::Required, None);
+        let mut f = |ui: &mut egui::Ui| {
+            unit_field(ui, "q", &v, &mut t);
+        };
+        h.frame(vec![], &mut f);
+        h.frame(vec![], &mut f);
+        let at = center(&h, "ComboBox", "");
+        h.click(at, &mut f);
+        let at = center(&h, "Button", "m³/h");
+        h.click(at, &mut f);
+        drop(f);
+        let (a, b) = (
+            hm_units::parse_quantity("1060 gpm").unwrap().si,
+            hm_units::parse_quantity(&t).unwrap().si,
+        );
+        assert!(((a - b) / a).abs() < 1e-5);
+
+        // 4. 83 m en Q
+        let mut h = H::new();
+        let mut t = "83 m".to_string();
+        let v = view(Magnitude::Flow, Empty::Required, None);
+        let mut f = |ui: &mut egui::Ui| {
+            unit_field(ui, "q", &v, &mut t);
+        };
+        h.frame(vec![], &mut f);
+        h.frame(vec![], &mut f);
+        let at = center(&h, "ComboBox", "");
+        h.click(at, &mut f);
+        let at = center(&h, "Button", "m³/h");
+        h.click(at, &mut f);
+        drop(f);
+        assert_eq!(t, "83 m");
+
+        // 5. ηm 1.5
+        let mut h = H::new();
+        let mut t = String::new();
+        let v = view(Magnitude::Fraction, Empty::Auto, Some("0.987"));
+        let mut f = |ui: &mut egui::Ui| {
+            unit_field(ui, "eta", &v, &mut t);
+        };
+        h.frame(vec![], &mut f);
+        h.frame(vec![], &mut f);
+        // 6a. desmarcar auto
+        let at = center(&h, "CheckBox", "");
+        h.click(at, &mut f);
+        let shown = h
+            .nodes
+            .iter()
+            .find(|n| n.0 == "TextInput")
+            .map(|n| n.1.clone());
+        drop(f);
+        assert_eq!(shown.as_deref(), Some("|0.987"));
+        assert_eq!(t, "0.987");
+        let mut f = |ui: &mut egui::Ui| {
+            unit_field(ui, "eta", &v, &mut t);
+        };
+        typed(&mut h, "1.5", &mut f);
+        drop(f);
+        assert_eq!(t, "1.5");
+        let mut f = |ui: &mut egui::Ui| {
+            unit_field(ui, "eta", &v, &mut t);
+        };
+        let at = center(&h, "CheckBox", "");
+        h.click(at, &mut f);
+        drop(f);
+        assert_eq!(t, "");
+
+        // 6b. sin valor calculado: casilla deshabilitada
+        let mut h = H::new();
+        let mut t = String::new();
+        let v = view(Magnitude::Fraction, Empty::Auto, None);
+        let mut f = |ui: &mut egui::Ui| {
+            unit_field(ui, "eta", &v, &mut t);
+        };
+        h.frame(vec![], &mut f);
+        h.frame(vec![], &mut f);
+        let at = center(&h, "CheckBox", "");
+        h.click(at, &mut f);
+        drop(f);
+        assert_eq!(t, "");
     }
 }

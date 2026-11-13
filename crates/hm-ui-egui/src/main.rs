@@ -38,6 +38,7 @@ mod report_preview;
 mod session;
 mod settings;
 mod settings_modal;
+mod status_bar;
 mod step_rail;
 mod steps;
 mod summary;
@@ -429,6 +430,7 @@ impl eframe::App for App {
             ui.ctx()
                 .send_viewport_cmd(egui::ViewportCommand::Title(title));
         }
+        status_bar::show(ui, self);
         match step_rail::rail(ui, self) {
             Some(step_rail::RailAction::Step(step)) => self.workspace.select_step(step),
             Some(step_rail::RailAction::Pane(pane)) => self.workspace.select_pane(pane),

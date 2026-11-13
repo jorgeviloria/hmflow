@@ -1,4 +1,4 @@
-//! Ventana de HidroMac Flow con egui: abre, edita el punto, guarda y exporta.
+//! Ventana de hmflow con egui: abre, edita el punto, guarda y exporta.
 //!
 //! Vive en su propio workspace, con su job `ui-egui` en el CI.
 //! Ejecutar con `cargo run --manifest-path crates/hm-ui-egui/Cargo.toml`.
@@ -70,7 +70,7 @@ fn main() -> eframe::Result {
     let window = window_from_env(std::env::var("HMF_WINDOW").ok().as_deref());
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("HidroMac Flow")
+            .with_title("hmflow")
             .with_inner_size(window.unwrap_or([1360.0, 860.0]))
             .with_min_inner_size([900.0, 600.0]),
         // El visor 3D dibuja con wgpu; se escribe aquí para que no dependa
@@ -79,7 +79,7 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
     eframe::run_native(
-        "HidroMac Flow",
+        "hmflow",
         options,
         Box::new(|cc| {
             let (settings, settings_path) =

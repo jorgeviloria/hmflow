@@ -11,6 +11,7 @@ pub(crate) const SAVE: &str = regular::FLOPPY_DISK;
 pub(crate) const EXPORT: &str = regular::EXPORT;
 pub(crate) const SECTIONS: &str = regular::LIST_CHECKS;
 pub(crate) const SETTINGS: &str = regular::GEAR;
+pub(crate) const MENU: &str = regular::LIST;
 pub(crate) const CLOSE: &str = regular::X;
 pub(crate) const WARNINGS: &str = regular::WARNING;
 pub(crate) const ERRORS: &str = regular::WARNING_OCTAGON;

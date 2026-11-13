@@ -437,7 +437,7 @@ fn header(c: &mut Composer<'_>, doc: &Doc, width: f32, first: bool) -> f32 {
         c.text(
             pos2(PAD, y),
             inner,
-            &format!("HidroMac Flow · {} · {}", doc.title, doc.project),
+            &format!("hmflow · {} · {}", doc.title, doc.project),
             font(10.0),
             p.text_weak,
         );
@@ -448,7 +448,7 @@ fn header(c: &mut Composer<'_>, doc: &Doc, width: f32, first: bool) -> f32 {
     c.text(
         pos2(PAD, y),
         inner,
-        &format!("HidroMac Flow · {}", doc.title),
+        &format!("hmflow · {}", doc.title),
         strong(20.0),
         p.accent,
     );

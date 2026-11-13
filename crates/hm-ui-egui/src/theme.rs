@@ -250,6 +250,9 @@ pub(crate) fn bar_visuals(theme: egui::Theme) -> egui::Visuals {
     v
 }
 
+/// Alto de la barra superior de una fila, en puntos.
+pub(crate) const BAR_HEIGHT: f32 = 40.0;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BarState {
     Ok,

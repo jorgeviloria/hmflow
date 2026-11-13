@@ -362,7 +362,7 @@ impl View3d {
             let reason = self.gpu_error.as_deref().unwrap_or("motivo desconocido");
             ui.label(format!(
                 "El visor 3D no ha podido iniciar el motor gráfico: {reason}. \
-                 El resto de HidroMac Flow funciona igual."
+                 El resto de hmflow funciona igual."
             ));
             return;
         };

@@ -80,8 +80,8 @@ impl Session {
     /// Título de la ventana.
     pub fn title(&self) -> String {
         match self.file_name() {
-            Some(name) => format!("HidroMac Flow — {name}"),
-            None => "HidroMac Flow".to_string(),
+            Some(name) => format!("hmflow — {name}"),
+            None => "hmflow".to_string(),
         }
     }
 
@@ -489,19 +489,19 @@ mod tests {
         assert!(!session.dirty);
         assert!(session.notice.is_none());
         assert!(session.opened_diagnostics.is_some());
-        assert_eq!(session.title(), "HidroMac Flow — end_suction_v0.9.hmf");
+        assert_eq!(session.title(), "hmflow — end_suction_v0.9.hmf");
     }
 
     #[test]
     fn the_title_is_sent_only_when_it_changes() {
         let mut session = Session::default();
-        assert_eq!(session.title_change().as_deref(), Some("HidroMac Flow"));
+        assert_eq!(session.title_change().as_deref(), Some("hmflow"));
         assert_eq!(session.title_change(), None);
 
         assert!(session.open_path(&fixture("end_suction_v0.9.hmf")));
         assert_eq!(
             session.title_change().as_deref(),
-            Some("HidroMac Flow — end_suction_v0.9.hmf")
+            Some("hmflow — end_suction_v0.9.hmf")
         );
         assert_eq!(session.title_change(), None);
     }
@@ -651,7 +651,7 @@ mod tests {
         assert_eq!(session.request(Command::Open), Gate::Armed);
         assert_eq!(
             session.title_change().as_deref(),
-            Some("HidroMac Flow — end_suction_v0.9.hmf")
+            Some("hmflow — end_suction_v0.9.hmf")
         );
 
         session.new_design();
@@ -665,8 +665,8 @@ mod tests {
         assert!(session.notice.is_none());
         assert!(session.opened_diagnostics.is_none());
         assert!(session.bar_label().is_none());
-        assert_eq!(session.title(), "HidroMac Flow");
-        assert_eq!(session.title_change().as_deref(), Some("HidroMac Flow"));
+        assert_eq!(session.title(), "hmflow");
+        assert_eq!(session.title_change().as_deref(), Some("hmflow"));
         assert_eq!(session.request(Command::New), Gate::Proceed);
     }
 

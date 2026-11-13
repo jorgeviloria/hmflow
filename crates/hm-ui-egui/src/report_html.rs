@@ -87,7 +87,7 @@ pub(crate) fn render(doc: &Doc) -> String {
     );
     let _ = writeln!(
         out,
-        "<header>\n<h1>HidroMac Flow · {}</h1>\n<p class=\"meta\">{} · método {} · {}</p>",
+        "<header>\n<h1>hmflow · {}</h1>\n<p class=\"meta\">{} · método {} · {}</p>",
         escape(&doc.title),
         escape(&doc.project),
         escape(&doc.method),

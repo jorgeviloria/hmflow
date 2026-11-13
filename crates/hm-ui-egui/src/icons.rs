@@ -28,6 +28,7 @@ pub(crate) const MEASURE: &str = regular::RULER;
 pub(crate) const PERSPECTIVE: &str = regular::CUBE;
 pub(crate) const IMAGE: &str = regular::CAMERA;
 pub(crate) const WINDOW: &str = regular::APP_WINDOW;
+pub(crate) const PIECES: &str = regular::STACK;
 pub(crate) const EYE: &str = regular::EYE;
 pub(crate) const EYE_SLASH: &str = regular::EYE_SLASH;
 

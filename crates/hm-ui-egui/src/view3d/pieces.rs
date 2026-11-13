@@ -178,6 +178,17 @@ pub(crate) fn piece_list(
         .iter()
         .filter(|group| visibility.shown(**group))
         .count();
+    // Plegada es un botón con icono, como los de la columna; desplegada, el
+    // panel entero con el mismo botón de cabecera.
+    let side = icons::TOOL_SIZE + 2.0 * icons::COLUMN_PAD;
+    let area = if *open {
+        area
+    } else {
+        egui::Rect::from_min_size(
+            egui::pos2(area.max.x - side, area.min.y),
+            egui::vec2(side, side),
+        )
+    };
     let mut drawn = area;
     ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
         let response = egui::Frame::NONE
@@ -187,19 +198,20 @@ pub(crate) fn piece_list(
             .inner_margin(icons::COLUMN_PAD)
             .show(ui, |ui| {
                 ui.set_width(area.width() - 2.0 * icons::COLUMN_PAD);
-                let caret = if *open {
-                    egui_phosphor::regular::CARET_DOWN
-                } else {
-                    egui_phosphor::regular::CARET_RIGHT
-                };
-                let title = format!("{caret}  Piezas ({shown}/{})", groups.len());
-                if ui
-                    .add(egui::Button::new(title).frame(false))
-                    .on_hover_text("Mostrar u ocultar la lista de piezas")
-                    .clicked()
-                {
-                    *open = !*open;
-                }
+                let title = format!("Piezas ({shown}/{})", groups.len());
+                ui.horizontal(|ui| {
+                    let button =
+                        icons::icon_button(ui, icons::PIECES, "Piezas", ToolbarStyle::IconsOnly)
+                            .min_size(egui::vec2(icons::TOOL_SIZE, icons::TOOL_SIZE))
+                            .selected(*open);
+                    let tip = format!("Piezas visibles: {shown} de {}", groups.len());
+                    if ui.add(button).on_hover_text(tip).clicked() {
+                        *open = !*open;
+                    }
+                    if *open {
+                        ui.label(title);
+                    }
+                });
                 if !*open {
                     return;
                 }

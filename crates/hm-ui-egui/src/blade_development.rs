@@ -899,16 +899,6 @@ pub(super) fn profile_view(
                 .color(palette.error),
         );
     }
-    ui.label(
-        egui::RichText::new(
-            "Perfil: el álabe con su espesor en el plano conforme, donde los ángulos son los \
-             verdaderos. A trazos, la línea media. Con nariz, arrastra Lp en la línea de unión y, \
-             en el afilado, la punta y la asimetría; con la salida con forma, su longitud y, en \
-             el limado, el espesor final. Clic derecho sobre la nariz o la salida cambia el tipo.",
-        )
-        .small()
-        .weak(),
-    );
     written
 }
 

@@ -4,14 +4,16 @@
 
 use eframe::egui;
 
+use crate::blade_development::BladeChart;
 use crate::icons::{self, ToolSpec};
+use hm_design::blade_setup::{BladeFamily, BladeShape};
 
 /// Lo que ocupan las etiquetas del eje vertical, a la izquierda del lienzo.
 pub(crate) const AXIS_LABELS: f32 = 48.0;
 
 /// Lo que se reserva debajo del trazado de β (estado, lectura y desviaciones)
 /// mientras esas líneas no pasan al lienzo.
-pub(crate) const BELOW_PLOT: f32 = 120.0;
+pub(crate) const BELOW_PLOT: f32 = 100.0;
 
 /// El alto mínimo de un trazado.
 const MIN_PLOT_HEIGHT: f32 = 160.0;
@@ -67,7 +69,7 @@ impl BladeTool {
                 "Forma y líneas de corriente: la forma del álabe, cuántas líneas y las \
                  desviaciones, en una ventana"
             }
-            BladeTool::Help => "Ayuda de la gráfica: llega en un paso posterior de esta etapa",
+            BladeTool::Help => "Ayuda de la gráfica",
             BladeTool::BackToGulich => {
                 "Volver a Gülich: borra los nodos guardados; la curva vuelve a seguir al diseño."
             }
@@ -107,7 +109,7 @@ pub(crate) fn beta_tools(
         (BladeTool::Redo, can_redo),
         (BladeTool::Straighten, has_bow),
         (BladeTool::Shape, true),
-        // Se enciende en la tarea que le da su texto.
+        // `with_help` la enciende con el texto de la pestaña.
         (BladeTool::Help, false),
     ])
 }
@@ -122,7 +124,7 @@ pub(crate) fn edge_tools(
         (BladeTool::Undo, can_undo),
         (BladeTool::Redo, can_redo),
         (BladeTool::BackToGulich, thickness_edited),
-        // La ayuda se enciende en la tarea que le da su texto.
+        // `with_help` enciende la ayuda con el texto de la pestaña.
         (BladeTool::Edges, true),
         (BladeTool::Help, false),
     ])
@@ -155,6 +157,8 @@ pub(crate) fn with_left_room(x0: f64, x1: f64) -> f64 {
 pub(crate) struct Column<'a> {
     tools: &'a [(BladeTool, ToolSpec)],
     pressed: &'a mut Option<BladeTool>,
+    /// El texto de ayuda fijado sobre el lienzo, si se pidió.
+    help: Option<&'static str>,
 }
 
 impl<'a> Column<'a> {
@@ -162,13 +166,124 @@ impl<'a> Column<'a> {
         tools: &'a [(BladeTool, ToolSpec)],
         pressed: &'a mut Option<BladeTool>,
     ) -> Self {
-        Self { tools, pressed }
+        Self {
+            tools,
+            pressed,
+            help: None,
+        }
+    }
+
+    /// Con la ayuda fijada sobre el lienzo.
+    pub(crate) fn with_help(mut self, help: Option<&'static str>) -> Self {
+        self.help = help;
+        self
     }
 
     /// Pinta la columna sobre el trazado que empieza en `origin` y ocupa
     /// `size`, y anota la herramienta pulsada.
     pub(crate) fn paint(&mut self, ui: &mut egui::Ui, origin: egui::Pos2, size: egui::Vec2) {
         *self.pressed = paint_column(ui, origin, size, self.tools).or(*self.pressed);
+        if let Some(text) = self.help {
+            help_overlay(ui, egui::Rect::from_min_size(origin, size), text);
+        }
+    }
+}
+
+/// El texto de ayuda de la gráfica de cada pestaña. Con una forma 2D, el
+/// espesor y el perfil dicen que llegan en la etapa 3.
+pub(crate) fn help_text(chart: BladeChart, shape: BladeShape) -> &'static str {
+    let three_d = shape.family() == BladeFamily::ThreeD;
+    match (chart, three_d) {
+        (BladeChart::Beta, true) => {
+            "β(x) de cada línea de corriente, en grados; x es la fracción de la longitud \
+             meridional del álabe. Gruesas: cubo y tapa; sus manijas naranjas dan la forma. \
+             Azules: la entrada de la tapa mueve la incidencia y la salida fija β2."
+        }
+        (BladeChart::Beta, false) => {
+            "β(r) del álabe, en grados. Gris: la recta del 1D. Naranjas: dan la forma. \
+             Azules: los extremos; β1 mueve la incidencia y β2 se fija a mano (vacía su \
+             caja para volver a Euler)."
+        }
+        (BladeChart::Thickness, true) => {
+            "e(x) en mm; x es la fracción de la longitud meridional del álabe. Arrastra los \
+             nodos: el espesor no baja del mínimo de fundición, 3 mm (1,5 mm en la salida). \
+             Doble clic en una cota para escribirla; clic derecho para añadir o quitar nodos."
+        }
+        (BladeChart::Profile, true) => {
+            "Perfil: el álabe con su espesor en el plano conforme, donde los ángulos son los \
+             verdaderos. A trazos, la línea media. Con nariz, arrastra Lp en la línea de unión \
+             y, en el afilado, la punta y la asimetría; con la salida con forma, su longitud \
+             y, en el limado, el espesor final. Clic derecho sobre la nariz o la salida cambia \
+             el tipo."
+        }
+        (BladeChart::Thickness | BladeChart::Profile, false) => {
+            "El espesor y el perfil de las formas 2D llegan en la etapa 3."
+        }
+    }
+}
+
+fn help_id() -> egui::Id {
+    egui::Id::unique("blade_help_open")
+}
+
+/// Si la ayuda está fijada sobre el lienzo. Vive en la memoria de egui: no va
+/// al proyecto. `HMF_HELP=1` la abre al arrancar, para capturas.
+pub(crate) fn help_open(ctx: &egui::Context) -> bool {
+    ctx.data(|data| data.get_temp::<bool>(help_id()))
+        .unwrap_or_else(|| std::env::var_os("HMF_HELP").is_some())
+}
+
+pub(crate) fn toggle_help(ctx: &egui::Context) {
+    let open = help_open(ctx);
+    ctx.data_mut(|data| data.insert_temp(help_id(), !open));
+}
+
+/// Enciende la herramienta de ayuda con su texto y su estado.
+pub(crate) fn with_help(tools: &mut [(BladeTool, ToolSpec)], text: &'static str, open: bool) {
+    for (tool, spec) in tools {
+        if *tool == BladeTool::Help {
+            spec.enabled = true;
+            spec.selected = open;
+            spec.help = text;
+        }
+    }
+}
+
+/// El texto de ayuda sobre el lienzo, a la derecha de la columna, sin marco.
+fn help_overlay(ui: &egui::Ui, canvas: egui::Rect, text: &str) {
+    let palette = crate::theme::palette(ui.ctx());
+    let left =
+        AXIS_LABELS + icons::COLUMN_MARGIN + icons::TOOL_SIZE + 2.0 * icons::COLUMN_PAD + 12.0;
+    let width = (canvas.width() - left - 24.0).max(120.0);
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let galley = ui
+        .painter()
+        .layout(text.to_owned(), font, palette.text, width);
+    let at = canvas.min + egui::vec2(left, icons::COLUMN_MARGIN + 6.0);
+    let backing = egui::Rect::from_min_size(at, galley.size()).expand(6.0);
+    ui.painter()
+        .rect_filled(backing, 4.0, palette.chart_bg.gamma_multiply(0.9));
+    ui.painter().galley(at, galley, palette.text);
+}
+
+/// Líneas de lectura sobre el lienzo, abajo a la izquierda, sin marco. Cada
+/// línea lleva su color.
+pub(crate) fn reading_overlay(
+    ui: &egui::Ui,
+    canvas: egui::Rect,
+    lines: &[(String, egui::Color32)],
+) {
+    let font = egui::TextStyle::Small.resolve(ui.style());
+    let mut y = canvas.bottom() - icons::COLUMN_MARGIN;
+    for (text, color) in lines.iter().rev() {
+        let rect = ui.painter().text(
+            egui::pos2(canvas.left() + icons::COLUMN_MARGIN, y),
+            egui::Align2::LEFT_BOTTOM,
+            text,
+            font.clone(),
+            *color,
+        );
+        y = rect.top() - 2.0;
     }
 }
 
@@ -248,6 +363,45 @@ mod tests {
                 assert_ne!(spec.label, other.label);
             }
         }
+    }
+
+    #[test]
+    fn help_text_exists_for_every_chart_and_shape() {
+        for chart in [BladeChart::Beta, BladeChart::Thickness, BladeChart::Profile] {
+            for shape in BladeShape::ALL {
+                assert!(!help_text(chart, shape).is_empty(), "{chart:?} {shape:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn two_d_thickness_and_profile_help_says_stage_3() {
+        for chart in [BladeChart::Thickness, BladeChart::Profile] {
+            assert!(help_text(chart, BladeShape::Free2D).contains("etapa 3"));
+        }
+    }
+
+    #[test]
+    fn help_toggle_is_not_saved_in_the_project() {
+        // Vive en la memoria de egui; los `Inputs` no tienen dónde guardarla.
+        let ctx = egui::Context::default();
+        assert!(!help_open(&ctx));
+        toggle_help(&ctx);
+        assert!(help_open(&ctx));
+        toggle_help(&ctx);
+        assert!(!help_open(&ctx));
+        let before = crate::model::Inputs::default();
+        assert_eq!(before, crate::model::Inputs::default());
+    }
+
+    #[test]
+    fn with_help_turns_on_only_the_help_tool() {
+        let mut tools = beta_tools(false, false, false);
+        assert!(!tools[4].1.enabled);
+        with_help(&mut tools, "texto", true);
+        assert!(tools[4].1.enabled && tools[4].1.selected);
+        assert_eq!(tools[4].1.help, "texto");
+        assert!(!tools[0].1.enabled && !tools[0].1.selected);
     }
 
     #[test]

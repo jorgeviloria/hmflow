@@ -444,6 +444,42 @@ pub(super) fn reading_text(
     )
 }
 
+/// La línea de lectura de un álabe 3D: β1B de cubo y tapa, β2 y envolvimiento.
+fn reading_line_3d(outcome: &Outcome, camber: &BladeCamber) -> String {
+    let beta = |line: Option<&hm_design::blade_camber::CamberLine>| {
+        line.and_then(|line| line.points.first())
+            .map_or(f64::NAN, |point| point.beta.to_degrees())
+    };
+    let wraps = camber.lines.iter().map(|line| line.wrap.to_degrees());
+    let low = wraps.clone().fold(f64::INFINITY, f64::min);
+    let high = wraps.fold(f64::NEG_INFINITY, f64::max);
+    format!(
+        "β1B = {:.1}° (cubo) a {:.1}° (tapa) · β2 = {:.1}° · envolvimiento de {low:.0} a \
+         {high:.0}°",
+        beta(camber.lines.first()),
+        beta(camber.lines.last()),
+        outcome.result.selection.beta2_deg,
+    )
+}
+
+/// La línea de lectura de un álabe 2D y si la carga se pasa de la admisible.
+fn reading_line_2d(outcome: &Outcome) -> (String, bool) {
+    let graph = graph_of(outcome);
+    let result = &outcome.result;
+    let wrap_deg = outcome
+        .geometry
+        .as_ref()
+        .map_or(f64::NAN, |shape| shape.impeller.wrap_angle.to_degrees());
+    reading_text(
+        graph.beta.0.to_degrees(),
+        graph.beta.1.to_degrees(),
+        wrap_deg,
+        result.blade_loading,
+        hm_design::blade_loading_allowable(result.nq),
+        result.nq <= hm_design::CYLINDRICAL_BLADE_MAX_NQ,
+    )
+}
+
 /// La gráfica de β(r) de este diseño, si se puede construir.
 fn graph_of(outcome: &Outcome) -> BetaGraph {
     let result = &outcome.result;
@@ -492,7 +528,7 @@ pub(super) fn blade_beta_view(
     };
     // En β(r) las herramientas van en la columna sobre la gráfica; las demás
     // pestañas conservan por ahora la fila de botones.
-    let tools = if is_beta {
+    let mut tools = if is_beta {
         crate::blade_tools::beta_tools(history.can_undo(), history.can_redo(), has_bow)
     } else {
         crate::blade_tools::edge_tools(
@@ -501,9 +537,14 @@ pub(super) fn blade_beta_view(
             inputs.blade.thickness.is_edited(),
         )
     };
+    let chart_kind = charts.first().copied().unwrap_or_default();
+    let help = crate::blade_tools::help_text(chart_kind, inputs.blade.shape);
+    let help_open = crate::blade_tools::help_open(ui.ctx());
+    crate::blade_tools::with_help(&mut tools, help, help_open);
     let mut pressed: Option<crate::blade_tools::BladeTool> = None;
     let (mut undo_req, mut redo_req, mut flat_req) = (undo_key, redo_keys, false);
-    let mut column = crate::blade_tools::Column::new(&tools, &mut pressed);
+    let mut column =
+        crate::blade_tools::Column::new(&tools, &mut pressed).with_help(help_open.then_some(help));
     match &camber {
         Ok(Some(camber)) => {
             // Una vez por fotograma: la vista «Perfil» y el panel comparten el
@@ -588,7 +629,8 @@ pub(super) fn blade_beta_view(
             edited = true;
         }
         Some(BladeTool::Edges) => *modal = Some(crate::blade_modals::BladeModal::Edges),
-        Some(BladeTool::Help) | None => {}
+        Some(BladeTool::Help) => crate::blade_tools::toggle_help(ui.ctx()),
+        None => {}
     }
     if !is_beta && *modal == Some(crate::blade_modals::BladeModal::Edges) {
         let (outcome_of_modal, wrote) =
@@ -767,15 +809,6 @@ fn beta_3d_plot(
     column: &mut crate::blade_tools::Column<'_>,
 ) -> bool {
     let graph = BetaGraph3d::of(outcome, camber);
-    ui.label(
-        egui::RichText::new(
-            "β(x) de cada línea de corriente, en grados; x es la fracción de la longitud \
-             meridional del álabe. Gruesas: cubo y tapa; sus manijas naranjas dan la forma. \
-             Azules: la entrada de la tapa mueve la incidencia y la salida fija β2.",
-        )
-        .small()
-        .weak(),
-    );
     let status_id = egui::Id::unique("blade_beta_status_3d");
     let palette = crate::theme::palette(ui.ctx());
     let mut edited = false;
@@ -839,22 +872,11 @@ fn beta_3d_plot(
     if let Some(status) = ui.ctx().data(|data| data.get_temp::<String>(status_id)) {
         ui.label(egui::RichText::new(status).small());
     }
-    let beta = |line: Option<&hm_design::blade_camber::CamberLine>| {
-        line.and_then(|line| line.points.first())
-            .map_or(f64::NAN, |point| point.beta.to_degrees())
-    };
-    let wraps = camber.lines.iter().map(|line| line.wrap.to_degrees());
-    let low = wraps.clone().fold(f64::INFINITY, f64::min);
-    let high = wraps.fold(f64::NEG_INFINITY, f64::max);
-    ui.label(
-        egui::RichText::new(format!(
-            "β1B = {:.1}° (cubo) a {:.1}° (tapa) · β2 = {:.1}° · envolvimiento de {low:.0} a \
-             {high:.0}°",
-            beta(camber.lines.first()),
-            beta(camber.lines.last()),
-            outcome.result.selection.beta2_deg,
-        ))
-        .small(),
+    let palette = crate::theme::palette(ui.ctx());
+    crate::blade_tools::reading_overlay(
+        ui,
+        shown.response.rect,
+        &[(reading_line_3d(outcome, camber), palette.text)],
     );
     edited
 }
@@ -869,15 +891,6 @@ fn beta_2d_plot(
 ) -> bool {
     let graph = graph_of(outcome);
     let mut edited = false;
-    ui.label(
-        egui::RichText::new(
-            "β(r) del álabe, en grados. Gris: la recta del 1D. Naranjas: dan la forma. \
-             Azules: los extremos; β1 mueve la incidencia y β2 se fija a mano (vacía su \
-             caja para volver a Euler).",
-        )
-        .small()
-        .weak(),
-    );
     let status_id = egui::Id::unique("blade_beta_status");
     let mut dragged = false;
     let palette = crate::theme::palette(ui.ctx());
@@ -938,35 +951,22 @@ fn beta_2d_plot(
     if let Some(status) = ui.ctx().data(|data| data.get_temp::<String>(status_id)) {
         ui.label(egui::RichText::new(status).small());
     }
-    let result = &outcome.result;
-    let wrap_deg = outcome
-        .geometry
-        .as_ref()
-        .map_or(f64::NAN, |shape| shape.impeller.wrap_angle.to_degrees());
-    let (text, flagged) = reading_text(
-        graph.beta.0.to_degrees(),
-        graph.beta.1.to_degrees(),
-        wrap_deg,
-        result.blade_loading,
-        hm_design::blade_loading_allowable(result.nq),
-        result.nq <= hm_design::CYLINDRICAL_BLADE_MAX_NQ,
-    );
-    let reading = egui::RichText::new(text).small();
-    ui.label(if flagged {
-        reading.color(crate::theme::palette(ui.ctx()).marker)
+    let (text, flagged) = reading_line_2d(outcome);
+    let color = if flagged {
+        palette.marker
     } else {
-        reading
-    });
+        palette.text
+    };
+    let mut lines = vec![(text, color)];
     if flagged {
-        ui.label(
-            egui::RichText::new(
-                "La carga pasa de la admisible de Gülich más un 15 %: el álabe es corto \
-                 para su número.",
-            )
-            .small()
-            .color(crate::theme::palette(ui.ctx()).marker),
-        );
+        lines.push((
+            "La carga pasa de la admisible de Gülich más un 15 %: el álabe es corto para su \
+             número."
+                .to_string(),
+            palette.marker,
+        ));
     }
+    crate::blade_tools::reading_overlay(ui, shown.response.rect, &lines);
     edited
 }
 
@@ -1794,5 +1794,23 @@ mod tests {
                 assert_eq!(inputs, outcome.inputs, "{shape:?} {pane:?}");
             }
         }
+    }
+
+    #[test]
+    fn reading_line_keeps_the_numbers_of_today() {
+        use hm_design::blade_setup::BladeShape;
+        let outcome = outcome_of(BladeShape::Free3D);
+        let camber = crate::blade_inlet::camber_of(&outcome)
+            .unwrap()
+            .expect("forma 3D");
+        let text = reading_line_3d(&outcome, &camber);
+        assert!(text.starts_with("β1B = "), "{text}");
+        assert!(
+            text.contains("β2 = ") && text.contains("envolvimiento de "),
+            "{text}"
+        );
+        let (text, _) = reading_line_2d(&outcome_of(BladeShape::Free2D));
+        assert!(text.starts_with("β1 = "), "{text}");
+        assert!(text.contains("carga ξeff = "), "{text}");
     }
 }

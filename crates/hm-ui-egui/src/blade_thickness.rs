@@ -232,14 +232,6 @@ pub(super) fn thickness_view(
         }
     };
     let mut edited = false;
-    ui.label(
-        egui::RichText::new(
-            "e(x) en mm; x es la fracción de la longitud meridional del álabe. Arrastra los \
-             nodos: el espesor no baja del mínimo de fundición, 3 mm (1,5 mm en la salida).",
-        )
-        .small()
-        .weak(),
-    );
     edited |= thickness_plot(ui, outcome, &graph, inputs, history, column);
     if graph.setup.is_edited()
         && let Some((inlet, exit)) = outcome.result.blade_edge_thickness

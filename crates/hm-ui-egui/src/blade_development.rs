@@ -3,7 +3,7 @@
 //! álabe con su espesor, el vecino y la garganta de entrada.
 
 use eframe::egui;
-use egui_plot::{LineStyle, Plot, PlotPoint, Points, Polygon, Text};
+use egui_plot::{LineStyle, PlotPoint, Points, Polygon, Text};
 use hm_design::blade_camber::{BladeCamber, CamberLine};
 use hm_design::blade_solid::{BladeSolid, BladeSolidError};
 
@@ -16,6 +16,7 @@ use crate::blade_edges::{
     tail_handles,
 };
 use crate::blade_thickness::ThicknessGraph;
+use crate::chart;
 use crate::curves::line;
 use crate::model::{Inputs, Outcome};
 use crate::steps::Pane;
@@ -589,7 +590,17 @@ pub(super) fn profile_view(
     let grabbed: Option<Handle> = ctx.data(|data| data.get_temp(grabbed_id)).flatten();
     let near: bool = ctx.data(|data| data.get_temp(near_id)).unwrap_or(false);
     let mut written = false;
-    let plot = Plot::new("blade_profile")
+    let style = chart::Style::new(
+        chart::AxisTitle {
+            symbol: "θ − θ salida",
+            unit: "°",
+        },
+        chart::AxisTitle {
+            symbol: "m′",
+            unit: "°",
+        },
+    );
+    let plot = chart::plot("blade_profile", &style, palette)
         .height(260.0)
         .data_aspect(1.0)
         // Con una manija bajo el puntero, arrastrar la mueve y no desplaza.
@@ -598,8 +609,6 @@ pub(super) fn profile_view(
         .allow_scroll(false)
         .allow_boxed_zoom(false)
         .allow_double_click_reset(true)
-        .x_axis_label("θ − θ salida [°]")
-        .y_axis_label("m′ [°]")
         .show(ui, |plot_ui| {
             match &lines {
                 Some(lines) => draw_solid(plot_ui, lines, shown, pitch_deg(blade_count)),

@@ -2,14 +2,13 @@
 
 use eframe::egui;
 use egui::{Color32, RichText};
-use egui_plot::{Legend, Plot};
 
 use hm_design::blade_camber::BladeCamber;
 use hm_design::blade_setup::BladeShape;
 use hm_design::plan::PlanModel;
 
 use crate::blade_inlet::camber_of;
-use crate::curves::line;
+use crate::chart::{self, AxisTitle, Series, Style};
 use crate::model::Outcome;
 use crate::theme::{self, Palette};
 
@@ -126,20 +125,46 @@ pub(super) fn plan_view(ui: &mut egui::Ui, outcome: &Outcome) {
         .weak(),
     );
     let palette = theme::palette(ui.ctx());
-    Plot::new("plan")
+    let series = plan_series(&model, palette);
+    let style = Style::new(PLAN_AXES.0, PLAN_AXES.1);
+    chart::plot("plan", &style, palette)
         .data_aspect(1.0)
-        .legend(Legend::default())
-        .show(ui, |plot_ui| {
-            for curve in &model.curves {
-                let style = curve_style(palette, &curve.name);
-                let mut drawn =
-                    line(style.legend, curve.points.clone(), style.color).width(style.width);
-                if style.dashed {
-                    drawn = drawn.style(egui_plot::LineStyle::dashed_loose());
-                }
-                plot_ui.line(drawn);
-            }
-        });
+        .allow_zoom(true)
+        .allow_drag(true)
+        .allow_double_click_reset(true)
+        .show(ui, |plot_ui| chart::draw_series(plot_ui, &series));
+}
+
+/// Los ejes de la planta: escala 1:1, en milímetros.
+const PLAN_AXES: (AxisTitle, AxisTitle) = (
+    AxisTitle {
+        symbol: "x",
+        unit: "mm",
+    },
+    AxisTitle {
+        symbol: "y",
+        unit: "mm",
+    },
+);
+
+/// Una serie por curva del modelo, con el nombre y el trazo de su grupo. Los
+/// Z álabes (o sus líneas intermedias) son un solo grupo: solo la primera
+/// curva de cada grupo lleva rótulo.
+fn plan_series(model: &PlanModel, palette: &Palette) -> Vec<Series> {
+    let mut seen: Vec<&str> = Vec::new();
+    model
+        .curves
+        .iter()
+        .map(|curve| {
+            let style = curve_style(palette, &curve.name);
+            let mut series = Series::new(style.legend, curve.points.clone(), style.color);
+            series.width = style.width;
+            series.dashed = style.dashed;
+            series.label = !seen.contains(&style.legend);
+            seen.push(style.legend);
+            series
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -275,5 +300,36 @@ mod tests {
         assert_eq!(model, today);
         let caption = plan_caption(&outcome, None, &model.fingerprint_text());
         assert!(caption.contains("Álabe 2D (línea media)"), "{caption}");
+    }
+
+    #[test]
+    fn plan_curves_are_labelled_by_group() {
+        // Los Z álabes son una sola leyenda: un solo rótulo, no Z.
+        for shape in [BladeShape::Free3D, BladeShape::Ruled3D] {
+            let outcome = shaped(shape);
+            let (model, _) = plan_of(&outcome).unwrap();
+            let series = plan_series(&model, &LIGHT);
+            assert_eq!(series.len(), model.curves.len());
+            let labelled: Vec<&str> = series
+                .iter()
+                .filter(|s| s.label)
+                .map(|s| s.name.as_str())
+                .collect();
+            assert_eq!(labelled.iter().filter(|n| **n == "Álabes").count(), 1);
+            let mut unique = labelled.clone();
+            unique.sort();
+            unique.dedup();
+            assert_eq!(
+                unique.len(),
+                labelled.len(),
+                "un rótulo por grupo: {labelled:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_plan_axes_are_in_millimetres() {
+        assert_eq!(PLAN_AXES.0.text(), "x, mm");
+        assert_eq!(PLAN_AXES.1.text(), "y, mm");
     }
 }

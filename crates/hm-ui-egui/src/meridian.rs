@@ -15,6 +15,7 @@ use hm_design::meridian::{
 use hm_design::{DesignError, DesignResult};
 use hm_project::{Meridian, MeridianWall};
 
+use crate::meridian_cotas::{Group, cotas};
 use crate::meridian_segments::{Dimension, NodeDimensions};
 use crate::model::Outcome;
 use crate::theme::{self, Palette};
@@ -993,52 +994,24 @@ fn wall_boxes(
     let parsed = hm_engine::meridian_edits_of(boxes);
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new("Entrada").strong());
-        let fields = [
-            (
-                "dH",
-                &mut boxes.hub_diameter,
-                parsed.hub_diameter.is_none(),
-                Magnitude::Length,
-                auto.map(hub_diameter_auto),
-                "Diámetro del cubo en el plano de entrada, con unidad: de 0 (el cubo arranca en el \
-                 eje) a menos que d1. Vacío: el que da el área del 1D con el borde radial.",
-            ),
-            (
-                "Borde en tapa",
-                &mut boxes.edge_shroud,
-                parsed.edge_shroud.is_none(),
-                Magnitude::Fraction,
-                Some("0".to_string()),
-                "Dónde se apoya el borde de ataque sobre la tapa delantera: fracción de su longitud \
-                 desde el plano de entrada, de 0 a 0,9. Vacío: 0, el ojo. La curva sigue aguas \
-                 arriba del borde.",
-            ),
-            (
-                "Borde en cubo",
-                &mut boxes.edge_hub,
-                parsed.edge_hub.is_none(),
-                Magnitude::Fraction,
-                auto.map(|model| edge_hints(model).hub_fraction),
-                "Dónde se apoya el borde de ataque sobre el cubo: fracción de su longitud desde el \
-                 plano de entrada, de 0 a 0,9. Vacío: la que iguala el momento estático S = ∫ r ds \
-                 del cubo y de la tapa (criterio S).",
-            ),
+        let autos = [
+            auto.map(hub_diameter_auto),
+            Some("0".to_string()),
+            auto.map(|model| edge_hints(model).hub_fraction),
         ];
-        for (label, text, unread, magnitude, auto_text, help) in fields {
-            let bad = unread && !text.trim().is_empty();
+        for cota in cotas(boxes, &parsed, Group::Entry) {
             changed |= meridian_box(
                 ui,
-                ("entry", label),
-                label,
-                magnitude,
-                text,
-                auto_text,
-                (bad, help),
+                cota.id,
+                cota.label,
+                cota.magnitude,
+                cota.text,
+                autos[cota.auto_index].clone(),
+                (cota.unread, cota.help),
             );
         }
     });
     // El borde de ataque como Bézier de 5 puntos, en el marco de su cuerda.
-    let edge_edit = parsed.edge;
     let edge_autos = auto.map(edge_auto_texts);
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new("Borde de ataque").strong());
@@ -1061,7 +1034,10 @@ fn wall_boxes(
             .on_hover_text("La forma del borde de ataque entre sus dos extremos.");
         let automatic = edge_is_automatic(boxes);
         if ui
-            .add_enabled(!automatic, egui::Button::new("Borde automático (criterio S)"))
+            .add_enabled(
+                !automatic,
+                egui::Button::new("Borde automático (criterio S)"),
+            )
             .on_hover_text(
                 "Coloca el borde para igualar el momento estático S = ∫ r ds del cubo y de la \
                  tapa, y le devuelve la forma de canal.",
@@ -1073,91 +1049,40 @@ fn wall_boxes(
         // Las cajas de la Bézier solo se escriben en modo Bézier: en los otros
         // la forma sale de la posición de los extremos.
         let bezier = edge_shape_of(boxes) == EdgeChoice::Bezier;
-        let texts = &mut boxes.edge;
-        let fields: [(&str, &mut String, bool, Magnitude); 6] = [
-            ("P2 a lo largo", &mut texts.p2_along, edge_edit.p2_along.is_none(), Magnitude::Fraction),
-            ("P2 desvío", &mut texts.p2_offset, edge_edit.p2_offset.is_none(), Magnitude::Length),
-            ("Inicio °", &mut texts.start_angle_deg, edge_edit.start_angle.is_none(), Magnitude::AngleBare),
-            ("Inicio L", &mut texts.start_length, edge_edit.start_length.is_none(), Magnitude::Length),
-            ("Final °", &mut texts.end_angle_deg, edge_edit.end_angle.is_none(), Magnitude::AngleBare),
-            ("Final L", &mut texts.end_length, edge_edit.end_length.is_none(), Magnitude::Length),
-        ];
         ui.add_enabled_ui(bezier, |ui| {
-            for (index, (label, text, unread, magnitude)) in fields.into_iter().enumerate() {
-                let bad = unread && !text.trim().is_empty();
+            for cota in cotas(boxes, &parsed, Group::Edge) {
                 changed |= meridian_box(
                     ui,
-                    ("edge", label),
-                    label,
-                    magnitude,
-                    text,
-                    edge_autos.as_ref().map(|autos| autos[index].clone()),
-                    (bad, "El borde de ataque es una Bézier de 5 puntos de la tapa al cubo, medida respecto \
-                     a su cuerda. P2 a lo largo: fracción de 0 a 1 de la cuerda. P2 desvío: con \
-                     unidad y signo, positivo hacia aguas arriba. Ángulo: grados de -90 a 90 con la \
-                     cuerda, positivo hacia aguas arriba. Longitud del brazo: con unidad, mayor que \
-                     0. Vacía: el borde automático, que sigue el canal."),
+                    cota.id,
+                    cota.label,
+                    cota.magnitude,
+                    cota.text,
+                    edge_autos
+                        .as_ref()
+                        .map(|autos| autos[cota.auto_index].clone()),
+                    (cota.unread, cota.help),
                 );
             }
         });
     });
     for wall in Wall::ALL {
         let shape = auto.map(|model| model.params.wall(wall).clone());
-        let edit = *parsed.wall(wall);
-        let texts = wall_mut(boxes, wall);
+        let group = match wall {
+            Wall::Hub => Group::Hub,
+            Wall::Shroud => Group::Shroud,
+        };
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(wall.name()).strong());
             let autos = shape.as_ref().map(wall_auto_texts);
-            let fields: [(&str, &mut String, bool, Magnitude); 6] = [
-                (
-                    "P2 z",
-                    &mut texts.p2_z,
-                    edit.p2.is_none(),
-                    Magnitude::Length,
-                ),
-                (
-                    "P2 r",
-                    &mut texts.p2_r,
-                    edit.p2.is_none(),
-                    Magnitude::Length,
-                ),
-                (
-                    "Inicio °",
-                    &mut texts.start_angle_deg,
-                    edit.start_angle.is_none(),
-                    Magnitude::AngleBare,
-                ),
-                (
-                    "Inicio L",
-                    &mut texts.start_length,
-                    edit.start_length.is_none(),
-                    Magnitude::Length,
-                ),
-                (
-                    "Final °",
-                    &mut texts.end_angle_deg,
-                    edit.end_angle.is_none(),
-                    Magnitude::AngleBare,
-                ),
-                (
-                    "Final L",
-                    &mut texts.end_length,
-                    edit.end_length.is_none(),
-                    Magnitude::Length,
-                ),
-            ];
-            for (index, (label, text, unread, magnitude)) in fields.into_iter().enumerate() {
-                let bad = unread && !text.trim().is_empty();
+            for cota in cotas(boxes, &parsed, group) {
                 changed |= meridian_box(
                     ui,
-                    (wall.file_name(), label),
-                    label,
-                    magnitude,
-                    text,
-                    autos.as_ref().map(|autos| autos[index].clone()),
-                    (bad, "P2: longitud con unidad, como 24 mm, dentro del rectángulo de los extremos. \
-                     Ángulo: grados de -90 a 90 desde +z hacia +r (0 axial, 90 radial). \
-                     Longitud del brazo: con unidad, mayor que 0. Vacía: el motor."),
+                    cota.id,
+                    cota.label,
+                    cota.magnitude,
+                    cota.text,
+                    autos.as_ref().map(|autos| autos[cota.auto_index].clone()),
+                    (cota.unread, cota.help),
                 );
             }
         });

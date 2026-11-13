@@ -19,6 +19,7 @@ mod inspector;
 mod meridian;
 mod meridian_arc;
 mod meridian_constraints;
+mod meridian_cotas;
 mod meridian_fillet;
 mod meridian_segments;
 mod model;

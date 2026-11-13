@@ -252,13 +252,13 @@ pub(super) fn curves(ui: &mut egui::Ui, outcome: &Outcome) {
     let group = ui.scope_id().with("q-axis");
     let total = ui.available_height();
     let mut hover_now: Option<f64> = None;
-    // Cuatro gráficas que llenan la pestaña, sin desplazamiento ni zoom. El
-    // alto de una `Plot` incluye los números de su eje X; la última, además, el
-    // título del eje Q: se le suma esa fila para que los cuatro trazados
-    // salgan del mismo alto.
+    // Cuadrícula de 2×2 que llena la pestaña, sin desplazamiento ni zoom:
+    // H y NPSH arriba, η y P abajo. El alto de una `Plot` incluye los números
+    // de su eje X; las de la fila de abajo, además, el título del eje Q: se le
+    // suma esa fila para que los cuatro trazados salgan del mismo alto.
     let gap = ui.spacing().item_spacing.y;
     let title_row = ui.text_style_height(&egui::TextStyle::Body) + gap;
-    let share = ((total - 3.0 * gap - title_row - 4.0) / 4.0).max(40.0);
+    let row_height = ((total - gap - title_row - 4.0) / 2.0).max(60.0);
     let y_titles = [
         perf.h_title,
         perf.npsh_title,
@@ -277,11 +277,17 @@ pub(super) fn curves(ui: &mut egui::Ui, outcome: &Outcome) {
         ("efficiency", &perf.eta),
         ("power", &perf.power),
     ];
-    for (index, ((id, series), y_title)) in stack.into_iter().zip(y_titles).enumerate() {
-        let last = index == 3;
-        let style = Style::new(if last { perf.q_title } else { NO_AXIS }, y_title);
+    let mut draw = |ui: &mut egui::Ui, index: usize| {
+        let (id, series) = stack[index];
+        let y_title = y_titles[index];
+        let bottom = index >= 2;
+        let style = Style::new(if bottom { perf.q_title } else { NO_AXIS }, y_title);
         let shown = chart::plot(id, &style, palette)
-            .height(if last { share + title_row } else { share })
+            .height(if bottom {
+                row_height + title_row
+            } else {
+                row_height
+            })
             .y_axis_min_width(Y_AXIS_WIDTH)
             .link_axis(group, [true, false])
             .link_cursor(group, [true, false])
@@ -315,7 +321,14 @@ pub(super) fn curves(ui: &mut egui::Ui, outcome: &Outcome) {
             x: perf.q_title,
             ys: vec![y_title; series.len()],
             series: series.to_vec(),
-            x_label_drawn: last,
+            x_label_drawn: bottom,
+        });
+    };
+    for row in 0..2 {
+        ui.columns(2, |columns| {
+            for (column, ui) in columns.iter_mut().enumerate() {
+                draw(ui, row * 2 + column);
+            }
         });
     }
     ui.data_mut(|d| d.insert_temp(cursor_id, hover_now));

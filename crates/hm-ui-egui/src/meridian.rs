@@ -1731,10 +1731,19 @@ fn channel_graphs(ui: &mut egui::Ui, model: &MeridionalModel, qth: f64) {
         .small()
         .weak(),
     );
-    ui.columns(3, |columns| {
+    // Tres gráficas cuadradas, una al lado de otra mientras quepan y, si no,
+    // en dos filas: una curva se lee mejor con la misma escala en los dos ejes
+    // de pantalla que estirada en un rectángulo muy alto.
+    let gap = 12.0;
+    let side = square_side(ui.available_width(), gap);
+    ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
+    ui.horizontal_wrapped(|ui| {
         Plot::new("channel_area")
+            .width(side)
+            .height(side)
             .legend(Legend::default())
-            .show(&mut columns[0], |plot_ui| {
+            .x_axis_label("M/Mmax")
+            .show(ui, |plot_ui| {
                 plot_ui.line(line("A, cm²", area, pal.head));
                 plot_ui.line(
                     line("Recta entrada–salida", reference, pal.reference)
@@ -1743,13 +1752,19 @@ fn channel_graphs(ui: &mut egui::Ui, model: &MeridionalModel, qth: f64) {
                 );
             });
         Plot::new("channel_cm")
+            .width(side)
+            .height(side)
             .legend(Legend::default())
-            .show(&mut columns[1], |plot_ui| {
+            .x_axis_label("m desde el borde de ataque, mm")
+            .show(ui, |plot_ui| {
                 plot_ui.line(line("cm, m/s", velocity, pal.power));
             });
         Plot::new("wall_curvature")
+            .width(side)
+            .height(side)
             .legend(Legend::default().position(egui_plot::Corner::RightTop))
-            .show(&mut columns[2], |plot_ui| {
+            .x_axis_label("M/Mmax")
+            .show(ui, |plot_ui| {
                 for wall in Wall::ALL {
                     let Ok(profile) = model.params.wall(wall).curvature_profile(CURVATURE_SAMPLES)
                     else {
@@ -1773,6 +1788,22 @@ fn channel_graphs(ui: &mut egui::Ui, model: &MeridionalModel, qth: f64) {
                 }
             });
     });
+}
+
+/// Lado de cada gráfica cuadrada: cabe una al lado de otra tres si el ancho lo
+/// permite; con menos ancho, dos por fila, y nunca menos de 240 puntos ni más
+/// de 520 (a partir de ahí no se ve mejor).
+fn square_side(available: f32, gap: f32) -> f32 {
+    const MIN: f32 = 240.0;
+    const MAX: f32 = 520.0;
+    let width = if available.is_finite() {
+        available
+    } else {
+        MIN
+    };
+    // Cada gráfica ocupa, además de su lado, el eje y el rótulo de la izquierda.
+    const AXIS_ALLOWANCE: f32 = 56.0;
+    ((width - 2.0 * gap) / 3.0 - AXIS_ALLOWANCE).clamp(MIN, MAX)
 }
 
 /// Puntos de A(m) en cm² y de cm(m) en m/s.
@@ -1912,6 +1943,15 @@ fn area_against_length(channel: &[ChannelStation]) -> (Vec<[f64; 2]>, Vec<[f64; 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_channel_graphs_are_square_and_sized_by_the_width() {
+        assert_eq!(super::square_side(1500.0, 12.0), 436.0);
+        assert_eq!(super::square_side(2400.0, 12.0), 520.0);
+        // Con poco ancho no baja de 240: las gráficas pasan a otra fila.
+        assert_eq!(super::square_side(500.0, 12.0), 240.0);
+        assert_eq!(super::square_side(f32::NAN, 12.0), 240.0);
+    }
+
     use super::*;
     use crate::theme::{DARK, LIGHT, contrast_ratio};
     use hm_design::meridian::EdgeEdit;

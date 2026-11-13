@@ -12,7 +12,7 @@ use crate::model::{
 use crate::unit_field::{Empty, FieldView, Magnitude, Spec, unit_field};
 
 /// El formulario de «Datos» (paso 1): lo de siempre, a ancho limitado para que
-/// no se estire por toda la vista. E3 lo rehace con el campo con unidad.
+/// no se estire por toda la vista.
 pub(super) fn inputs_body(ui: &mut egui::Ui, app: &mut App) {
     egui::ScrollArea::vertical().show(ui, |ui| {
         ui.set_max_width(460.0);
@@ -151,7 +151,7 @@ fn inputs_content(ui: &mut egui::Ui, app: &mut App) {
             ];
             for ((value, label, hint), (_, name)) in boxes.into_iter().zip(SUCTION_BOXES) {
                 let error = suction_box_error(&errors, name);
-                changed |= show_box(ui, "suction", name, label, hint, error, None, value);
+                changed |= show_box(ui, ("suction", name), (label, hint), error, None, value);
             }
             for message in suction_group_errors(&errors) {
                 ui.label(
@@ -285,8 +285,14 @@ fn selections_section(ui: &mut egui::Ui, app: &mut App, errors: &FieldErrors) ->
                 if let Some(value) = inputs.selection_mut(name) {
                     let error = error_of(errors, Field::Selection(name));
                     let auto_text = auto_text_of(name, outcome);
-                    changed |=
-                        show_box(ui, "selection", name, label, hint, error, auto_text, value);
+                    changed |= show_box(
+                        ui,
+                        ("selection", name),
+                        (label, hint),
+                        error,
+                        auto_text,
+                        value,
+                    );
                 }
             }
             requested = ui
@@ -311,7 +317,7 @@ fn casing_boxes(
     for (name, label, hint) in list {
         if let Some(value) = boxes.text_mut(name) {
             let error = error_of(errors, Field::Casing(name));
-            changed |= show_box(ui, "casing", name, label, hint, error, None, value);
+            changed |= show_box(ui, ("casing", name), (label, hint), error, None, value);
         }
     }
     changed
@@ -382,13 +388,10 @@ fn split_label(label: &str) -> (&str, Option<&str>) {
 /// Una caja de las tablas del modelo con el campo con unidad. `hint` es el
 /// ejemplo de la tabla, que puede traer la unidad («425 mm»): en la caja va solo
 /// el número.
-#[allow(clippy::too_many_arguments)]
 fn show_box(
     ui: &mut egui::Ui,
-    section: &str,
-    name: &str,
-    label: &str,
-    hint: &str,
+    (section, name): (&str, &str),
+    (label, hint): (&str, &str),
     error: Option<&str>,
     auto_text: Option<String>,
     text: &mut String,

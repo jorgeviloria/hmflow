@@ -1033,8 +1033,7 @@ fn wall_boxes(
                 magnitude,
                 text,
                 auto_text,
-                bad,
-                help,
+                (bad, help),
             );
         }
     });
@@ -1093,12 +1092,11 @@ fn wall_boxes(
                     magnitude,
                     text,
                     edge_autos.as_ref().map(|autos| autos[index].clone()),
-                    bad,
-                    "El borde de ataque es una Bézier de 5 puntos de la tapa al cubo, medida respecto \
+                    (bad, "El borde de ataque es una Bézier de 5 puntos de la tapa al cubo, medida respecto \
                      a su cuerda. P2 a lo largo: fracción de 0 a 1 de la cuerda. P2 desvío: con \
                      unidad y signo, positivo hacia aguas arriba. Ángulo: grados de -90 a 90 con la \
                      cuerda, positivo hacia aguas arriba. Longitud del brazo: con unidad, mayor que \
-                     0. Vacía: el borde automático, que sigue el canal.",
+                     0. Vacía: el borde automático, que sigue el canal."),
                 );
             }
         });
@@ -1157,10 +1155,9 @@ fn wall_boxes(
                     magnitude,
                     text,
                     autos.as_ref().map(|autos| autos[index].clone()),
-                    bad,
-                    "P2: longitud con unidad, como 24 mm, dentro del rectángulo de los extremos. \
+                    (bad, "P2: longitud con unidad, como 24 mm, dentro del rectángulo de los extremos. \
                      Ángulo: grados de -90 a 90 desde +z hacia +r (0 axial, 90 radial). \
-                     Longitud del brazo: con unidad, mayor que 0. Vacía: el motor.",
+                     Longitud del brazo: con unidad, mayor que 0. Vacía: el motor."),
                 );
             }
         });
@@ -1553,7 +1550,6 @@ fn wall_auto_texts(shape: &hm_design::meridian::WallShape) -> [String; 6] {
 
 /// Una caja de las cotas del meridiano con el campo con unidad. `bad`: el motor
 /// no lee lo escrito.
-#[allow(clippy::too_many_arguments)]
 fn meridian_box(
     ui: &mut egui::Ui,
     id: (&str, &str),
@@ -1561,8 +1557,7 @@ fn meridian_box(
     magnitude: Magnitude,
     text: &mut String,
     auto_text: Option<String>,
-    bad: bool,
-    help: &str,
+    (bad, help): (bool, &str),
 ) -> bool {
     let view = FieldView {
         label,

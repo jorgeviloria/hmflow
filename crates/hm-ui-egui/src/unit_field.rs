@@ -876,4 +876,40 @@ mod interaction {
         drop(f);
         assert_eq!(t, "");
     }
+
+    #[test]
+    fn casing_and_selection_boxes_behave_when_used() {
+        // Una cota sin unidad se muestra tal cual y no se reescribe al mirarla.
+        let mut h = H::new();
+        let mut t = "425".to_string();
+        let v = view(Magnitude::Length, Empty::Required, None);
+        let mut f = |ui: &mut egui::Ui| {
+            unit_field(ui, "d2", &v, &mut t);
+        };
+        h.frame(vec![], &mut f);
+        h.frame(vec![], &mut f);
+        typed(&mut h, "1,5", &mut f);
+        drop(f);
+        assert_eq!(t, "1.5 mm");
+
+        // Desmarcar «auto» de Z y de φ fija el valor calculado, sin unidad.
+        for (magnitude, auto, expected) in [
+            (Magnitude::Count, "5", "5"),
+            (Magnitude::Fraction, "0.0540", "0.0540"),
+            (Magnitude::Angle, "15.7 deg", "15.7 deg"),
+        ] {
+            let mut h = H::new();
+            let mut t = String::new();
+            let v = view(magnitude, Empty::Auto, Some(auto));
+            let mut f = |ui: &mut egui::Ui| {
+                unit_field(ui, "x", &v, &mut t);
+            };
+            h.frame(vec![], &mut f);
+            h.frame(vec![], &mut f);
+            let at = center(&h, "CheckBox", "");
+            h.click(at, &mut f);
+            drop(f);
+            assert_eq!(t, expected, "{magnitude:?}");
+        }
+    }
 }

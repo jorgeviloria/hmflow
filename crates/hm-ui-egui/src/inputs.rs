@@ -151,7 +151,7 @@ fn inputs_content(ui: &mut egui::Ui, app: &mut App) {
             ];
             for ((value, label, hint), (_, name)) in boxes.into_iter().zip(SUCTION_BOXES) {
                 let error = suction_box_error(&errors, name);
-                changed |= text_box(ui, label, value, hint, error, label);
+                changed |= show_box(ui, "suction", name, label, hint, error, None, value);
             }
             for message in suction_group_errors(&errors) {
                 ui.label(
@@ -258,6 +258,7 @@ fn selections_section(ui: &mut egui::Ui, app: &mut App, errors: &FieldErrors) ->
     let key = app.session.view_key().map(std::path::Path::to_path_buf);
     let force = app.session.take_open_selections()
         || model::selections_needed(errors, app.outcome.as_ref());
+    let outcome = app.outcome.as_ref();
     let inputs = &mut app.session.inputs;
     let filled = SELECTION_BOXES.iter().any(|(name, _, _)| {
         inputs
@@ -283,7 +284,9 @@ fn selections_section(ui: &mut egui::Ui, app: &mut App, errors: &FieldErrors) ->
                 }
                 if let Some(value) = inputs.selection_mut(name) {
                     let error = error_of(errors, Field::Selection(name));
-                    changed |= text_box(ui, label, value, hint, error, name);
+                    let auto_text = auto_text_of(name, outcome);
+                    changed |=
+                        show_box(ui, "selection", name, label, hint, error, auto_text, value);
                 }
             }
             requested = ui
@@ -308,10 +311,112 @@ fn casing_boxes(
     for (name, label, hint) in list {
         if let Some(value) = boxes.text_mut(name) {
             let error = error_of(errors, Field::Casing(name));
-            changed |= text_box(ui, label, value, hint, error, name);
+            changed |= show_box(ui, "casing", name, label, hint, error, None, value);
         }
     }
     changed
+}
+
+/// Qué es cada caja de las tablas del modelo: su magnitud y qué significa
+/// dejarla vacía. La casilla «auto» solo existe donde vacío es «calcula el motor».
+fn spec_of_box(name: &str) -> Option<Spec> {
+    let spec = |magnitude, empty| Some(Spec { magnitude, empty });
+    match name {
+        "d2"
+        | "neck_diameter"
+        | "eye_diameter_max"
+        | "bore_diameter"
+        | "hub_diameter"
+        | "b3"
+        | "cutwater_radius"
+        | "seal_clearance"
+        | "seal_length"
+        | "rear_seal_diameter"
+        | "rear_seal_length"
+        | "balance_hole_diameter"
+        | "balance_hole_circle" => spec(Magnitude::Length, Empty::Required),
+        "shaft_seal_diameter" => spec(Magnitude::Length, Empty::Meaning("el cubo")),
+        "wrap" => spec(Magnitude::Angle, Empty::Required),
+        "throat_area" => spec(Magnitude::Area, Empty::Meaning("sin medir")),
+        "channels" | "balance_hole_count" => spec(Magnitude::Count, Empty::Required),
+        "phi" => spec(Magnitude::Fraction, Empty::Auto),
+        "blade_count" => spec(Magnitude::Count, Empty::Auto),
+        "beta2" => spec(Magnitude::Angle, Empty::Auto),
+        "impeller_roughness" => spec(Magnitude::FineLength, Empty::Auto),
+        "incidence_deg" => spec(Magnitude::Angle, Empty::Auto),
+        "beta_bow1_deg" | "beta_bow2_deg" => spec(Magnitude::Angle, Empty::Meaning("recta")),
+        "pressure" => spec(Magnitude::Pressure, Empty::Required),
+        "height" | "losses" => spec(Magnitude::Column, Empty::Meaning("sin valor")),
+        "vapor_pressure" => spec(Magnitude::Pressure, Empty::Meaning("la del agua")),
+        _ => None,
+    }
+}
+
+/// Lo que el motor decidiría en las cajas con casilla «auto», con su unidad. Las
+/// de fábrica (incidencia, rugosidad) valen siempre; el resto, solo si hay
+/// resultado.
+fn auto_text_of(name: &str, outcome: Option<&model::Outcome>) -> Option<String> {
+    let selection = outcome.map(|outcome| &outcome.result.selection);
+    match name {
+        "phi" => selection.map(|s| format!("{:.4}", s.phi)),
+        "blade_count" => selection.map(|s| s.blade_count.to_string()),
+        "beta2" => selection.map(|s| format!("{:.1} deg", s.beta2_deg)),
+        "incidence_deg" => Some("2 deg".into()),
+        "impeller_roughness" => Some("0 mm".into()),
+        _ => None,
+    }
+}
+
+/// «Z (vacío: el motor)» → rótulo «Z» y ayuda «vacío: el motor». Lo que significa
+/// el vacío ya lo dicen la casilla «auto» o la pista de la caja.
+fn split_label(label: &str) -> (&str, Option<&str>) {
+    match label.split_once(" (vacío") {
+        Some((short, rest)) => (
+            short,
+            Some(rest.trim_end_matches(')').trim_start_matches(':')),
+        ),
+        None => (label, None),
+    }
+}
+
+/// Una caja de las tablas del modelo con el campo con unidad. `hint` es el
+/// ejemplo de la tabla, que puede traer la unidad («425 mm»): en la caja va solo
+/// el número.
+#[allow(clippy::too_many_arguments)]
+fn show_box(
+    ui: &mut egui::Ui,
+    section: &str,
+    name: &str,
+    label: &str,
+    hint: &str,
+    error: Option<&str>,
+    auto_text: Option<String>,
+    text: &mut String,
+) -> bool {
+    let Some(spec) = spec_of_box(name) else {
+        return false;
+    };
+    let parts = crate::unit_field::split(hint);
+    let hint = match spec.empty {
+        Empty::Meaning(meaning) => meaning,
+        _ if spec.magnitude == Magnitude::Count => hint,
+        _ if parts.unit.is_some() => parts.number.as_str(),
+        _ => hint,
+    };
+    let (short, help) = split_label(label);
+    let view = FieldView {
+        label: short,
+        spec,
+        hint,
+        help: help.or(match spec.empty {
+            Empty::Meaning(meaning) => Some(meaning),
+            _ => None,
+        }),
+        error,
+        auto_text,
+        enabled: true,
+    };
+    unit_field(ui, (section, name), &view, text)
 }
 
 /// El mensaje de error de un campo, si lo hay.
@@ -322,33 +427,68 @@ fn error_of(errors: &FieldErrors, field: Field) -> Option<&str> {
         .map(|(_, message)| message.as_str())
 }
 
-/// Etiqueta, caja de texto y su error debajo. Devuelve si el texto cambió.
-///
-/// `id` fija la identidad de la caja: sin él egui la saca de su posición y dos
-/// cajas de modos distintos en el mismo lugar se pasarían el foco.
-fn text_box(
-    ui: &mut egui::Ui,
-    label: &str,
-    value: &mut String,
-    hint: &str,
-    error: Option<&str>,
-    id: &str,
-) -> bool {
-    ui.label(label);
-    let mut edit = egui::TextEdit::singleline(value)
-        .id_salt(id)
-        .hint_text(hint);
-    if error.is_some() {
-        edit = edit.text_color(ui.visuals().error_fg_color);
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::tests::{Expect, reading_of};
+    use crate::unit_field::split;
+
+    /// Todas las cajas de las cuatro tablas: la clave y el ejemplo.
+    fn every_box() -> Vec<(&'static str, &'static str)> {
+        let mut boxes: Vec<(&str, &str)> = CASING_BOXES
+            .iter()
+            .chain(LEAKAGE_BOXES.iter())
+            .chain(SELECTION_BOXES.iter())
+            .map(|(name, _, hint)| (*name, *hint))
+            .collect();
+        boxes.extend([
+            ("pressure", "1 atm"),
+            ("height", "2 m"),
+            ("losses", "0.5 m"),
+            ("vapor_pressure", "vacío: la del agua"),
+        ]);
+        boxes
     }
-    let changed = ui.add(edit).changed();
-    if let Some(message) = error {
-        ui.label(
-            RichText::new(message)
-                .small()
-                .color(ui.visuals().error_fg_color),
+
+    #[test]
+    fn every_box_has_a_spec_and_its_unit_list_covers_the_example() {
+        for (name, hint) in every_box() {
+            let spec = spec_of_box(name).unwrap_or_else(|| panic!("{name} sin Spec"));
+            if let Some(unit) = split(hint).unit.filter(|_| spec.magnitude.writes_unit()) {
+                assert!(
+                    spec.magnitude.units().iter().any(|u| u.symbol == unit),
+                    "{name}: «{unit}» no está en su lista"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn auto_checkbox_only_where_the_engine_decides() {
+        let auto: Vec<&str> = every_box()
+            .into_iter()
+            .map(|(name, _)| name)
+            .filter(|name| spec_of_box(name).is_some_and(|s| s.empty == Empty::Auto))
+            .collect();
+        assert_eq!(
+            auto,
+            [
+                "phi",
+                "blade_count",
+                "beta2",
+                "impeller_roughness",
+                "incidence_deg"
+            ]
         );
     }
-    ui.add_space(4.0);
-    changed
+
+    #[test]
+    fn the_factory_values_shown_for_auto_boxes_are_accepted_by_the_engine() {
+        for (name, text) in [("impeller_roughness", "0 mm"), ("incidence_deg", "2 deg")] {
+            assert!(
+                matches!(reading_of(name, text), Expect::Accepted | Expect::Value(_)),
+                "{name} = {text:?}"
+            );
+        }
+    }
 }

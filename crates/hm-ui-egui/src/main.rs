@@ -31,6 +31,7 @@ mod steps;
 mod summary;
 mod symbols;
 mod theme;
+mod unit_field;
 mod view3d;
 mod workspace;
 

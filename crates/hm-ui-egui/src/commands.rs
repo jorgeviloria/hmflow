@@ -27,7 +27,6 @@ pub(crate) enum Effect {
 /// La descripción de un comando.
 pub(crate) struct CommandSpec {
     pub(crate) id: &'static str,
-    #[allow(dead_code, reason = "el buscador de la Fase 2 usará la etiqueta")]
     pub(crate) label: &'static str,
     pub(crate) effect: Effect,
     pub(crate) run: fn(&mut App, &Value) -> Result<Value, String>,
@@ -186,6 +185,12 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         run: cmd_app_diagnostics,
     },
     CommandSpec {
+        id: "app.recover",
+        label: "Recuperar trabajo",
+        effect: Effect::Mutate,
+        run: cmd_app_recover,
+    },
+    CommandSpec {
         id: "app.search",
         label: "Buscar",
         effect: Effect::Ui,
@@ -223,6 +228,7 @@ pub(crate) fn execute(app: &mut App, id: &str, params: Value) -> Result<Value, S
         before,
         after,
         at: std::time::Instant::now(),
+        count: 1,
     });
     Ok(value)
 }
@@ -238,6 +244,7 @@ struct Entry {
     before: Snapshot,
     after: Snapshot,
     at: std::time::Instant,
+    count: usize,
 }
 
 /// Una copia de lo que un comando puede cambiar.
@@ -276,6 +283,13 @@ impl Snapshot {
     }
 }
 
+/// Una entrada del timeline.
+pub(crate) struct JournalItem {
+    pub(crate) label: String,
+    pub(crate) count: usize,
+    pub(crate) index: usize,
+}
+
 /// Deshacer y rehacer de la ventana. El estado es pequeño (un `.hmf`), así que
 /// guardar instantáneas es más simple y más seguro que escribir inversos.
 #[derive(Default)]
@@ -299,6 +313,7 @@ impl Journal {
             last.after = entry.after;
             last.params = entry.params;
             last.at = entry.at;
+            last.count += 1;
             self.cursor = self.entries.len();
             return;
         }
@@ -313,6 +328,45 @@ impl Journal {
 
     pub(crate) fn len(&self) -> usize {
         self.entries.len()
+    }
+
+    pub(crate) fn cursor(&self) -> usize {
+        self.cursor
+    }
+
+    pub(crate) fn items(&self) -> Vec<JournalItem> {
+        self.entries
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| JournalItem {
+                label: match entry.id {
+                    "input.set" => {
+                        let field = entry
+                            .params
+                            .get("field")
+                            .and_then(Value::as_str)
+                            .unwrap_or("campo");
+                        let value = entry
+                            .params
+                            .get("value")
+                            .and_then(Value::as_str)
+                            .unwrap_or("");
+                        if value.is_empty() {
+                            format!("{field} = —")
+                        } else {
+                            format!("{field} = {value}")
+                        }
+                    }
+                    "input.set_meridian" => "Meridiano".to_string(),
+                    "input.set_blade" => "Álabe".to_string(),
+                    _ => find(entry.id)
+                        .map(|command| command.label.to_string())
+                        .unwrap_or_else(|| entry.id.to_string()),
+                },
+                count: entry.count,
+                index,
+            })
+            .collect()
     }
 
     pub(crate) fn can_undo(&self) -> bool {
@@ -341,6 +395,34 @@ impl Journal {
     }
 }
 
+pub(crate) fn undo_to(app: &mut App, index: usize) -> Result<(), String> {
+    if index >= app.journal.cursor() {
+        return Ok(());
+    }
+    while app.journal.cursor() > index {
+        let entry = app
+            .journal
+            .undo()
+            .ok_or_else(|| "No hay nada que deshacer".to_string())?;
+        entry.before.restore(app);
+    }
+    Ok(())
+}
+
+pub(crate) fn redo_to(app: &mut App, index: usize) -> Result<(), String> {
+    if index <= app.journal.cursor() {
+        return Ok(());
+    }
+    while app.journal.cursor() < index {
+        let entry = app
+            .journal
+            .redo()
+            .ok_or_else(|| "No hay nada que rehacer".to_string())?;
+        entry.after.restore(app);
+    }
+    Ok(())
+}
+
 fn undo(app: &mut App) -> Result<Value, String> {
     let entry = app
         .journal
@@ -367,6 +449,7 @@ fn redo(app: &mut App) -> Result<Value, String> {
 
 fn cmd_file_new(app: &mut App, _: &Value) -> Result<Value, String> {
     crate::bar::apply_new(app);
+    app.clear_recovery();
     app.step = Step::Point;
     app.craft.tab = Tab::Punto;
     app.craft.home = false;
@@ -378,6 +461,8 @@ fn cmd_file_open(app: &mut App, params: &Value) -> Result<Value, String> {
     if let Some(path) = params.get("path").and_then(Value::as_str) {
         if app.session.open_path(Path::new(path)) {
             app.recompute();
+            app.remember_recent(Path::new(path));
+            app.clear_recovery();
             app.craft.home = false;
             app.craft.status = Some(format!("Abierto: {path}"));
             return Ok(json!({ "opened": path }));
@@ -399,6 +484,8 @@ fn cmd_file_save(app: &mut App, params: &Value) -> Result<Value, String> {
             .save_to(Path::new(path))
             .map_err(|error| error.to_string())?;
         app.recompute();
+        app.remember_recent(Path::new(path));
+        app.clear_recovery();
         app.craft.status = Some(format!("Guardado: {path}"));
         return Ok(json!({ "saved": path }));
     }
@@ -660,6 +747,28 @@ fn cmd_app_diagnostics(app: &mut App, _: &Value) -> Result<Value, String> {
     Ok(json!({ "status": "diagnósticos" }))
 }
 
+fn cmd_app_recover(app: &mut App, _: &Value) -> Result<Value, String> {
+    let Some(path) = app.recovery.clone() else {
+        return Err("No hay un autoguardado que recuperar".to_string());
+    };
+    if !app.session.open_path(&path) {
+        return Err(app
+            .session
+            .notice
+            .clone()
+            .unwrap_or_else(|| "No se pudo abrir el autoguardado".to_string()));
+    }
+    // El autoguardado no es el archivo del proyecto: al guardar hay que
+    // elegir un nombre.
+    app.session.file = None;
+    app.session.dirty = true;
+    app.recompute();
+    app.recovery = None;
+    app.craft.home = false;
+    app.craft.status = Some("Trabajo recuperado · guárdalo con un nombre nuevo".to_string());
+    Ok(json!({ "recovered": path.to_string_lossy() }))
+}
+
 fn cmd_app_search(app: &mut App, _: &Value) -> Result<Value, String> {
     app.craft.palette_open = true;
     app.craft.palette_query.clear();
@@ -799,7 +908,51 @@ mod tests {
             .unwrap();
         }
         assert_eq!(app.journal.len(), 1);
+        let items = app.journal.items();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].count, 3);
         execute(&mut app, "edit.undo", json!({})).unwrap();
         assert_eq!(app.session.inputs.beta_bow1, before);
+    }
+
+    #[test]
+    fn recovery_opens_as_an_untitled_dirty_project() {
+        let mut app = app();
+        let fixture = std::path::Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../hm-project/tests/fixtures/end_suction_v0.9.hmf"
+        ));
+        app.recovery = Some(fixture.to_path_buf());
+        execute(&mut app, "app.recover", json!({})).unwrap();
+        assert!(app.session.file.is_none());
+        assert!(app.session.dirty);
+        assert!(!app.craft.home);
+        assert!(app.recovery.is_none());
+    }
+
+    #[test]
+    fn the_timeline_undoes_and_redoes_to_a_command() {
+        let mut app = app();
+        let q = app.session.inputs.q.clone();
+        let h = app.session.inputs.h.clone();
+        execute(
+            &mut app,
+            "input.set",
+            json!({ "field": "q", "value": "1 m3/h" }),
+        )
+        .unwrap();
+        execute(
+            &mut app,
+            "input.set",
+            json!({ "field": "h", "value": "2 m" }),
+        )
+        .unwrap();
+        assert_eq!(app.journal.items().len(), 2);
+        undo_to(&mut app, 0).unwrap();
+        assert_eq!(app.session.inputs.q, q);
+        assert_eq!(app.session.inputs.h, h);
+        redo_to(&mut app, 2).unwrap();
+        assert_eq!(app.session.inputs.q, "1 m3/h");
+        assert_eq!(app.session.inputs.h, "2 m");
     }
 }

@@ -25,6 +25,9 @@ pub(crate) struct Prefs {
     pub window: Option<[f32; 2]>,
     /// Si cada paso muestra sus detalles en el árbol.
     pub details: [bool; 6],
+    /// Últimos proyectos abiertos o guardados, el más reciente primero.
+    #[serde(default)]
+    pub recent: Vec<String>,
 }
 
 impl Default for Prefs {
@@ -37,6 +40,7 @@ impl Default for Prefs {
             tab: "punto".to_string(),
             window: None,
             details: [true; 6],
+            recent: Vec::new(),
         }
     }
 }
@@ -78,8 +82,27 @@ impl Prefs {
     }
 
     fn path() -> Option<PathBuf> {
+        if let Some(path) = std::env::var_os("HMF_PREFS") {
+            return Some(PathBuf::from(path));
+        }
         config_dir().map(|dir| dir.join("prefs.json"))
     }
+
+    /// Recuerda un proyecto, sin duplicados y con un máximo de ocho.
+    pub(crate) fn remember_recent(&mut self, path: &std::path::Path) {
+        let text = path.to_string_lossy().to_string();
+        self.recent.retain(|item| item != &text);
+        self.recent.insert(0, text);
+        self.recent.truncate(8);
+    }
+}
+
+/// Dónde se guarda el autoguardado de recuperación.
+pub(crate) fn recovery_path() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("HMF_RECOVERY") {
+        return Some(PathBuf::from(path));
+    }
+    config_dir().map(|dir| dir.join("recovery.hmf"))
 }
 
 /// El tema activo, para guardarlo sin depender de que el usuario lo cambie
@@ -129,6 +152,7 @@ mod tests {
         assert_eq!(prefs.units, "SI");
         assert!(prefs.show_browser);
         assert!(prefs.details.iter().all(|visible| *visible));
+        assert!(prefs.recent.is_empty());
     }
 
     #[test]
@@ -160,6 +184,7 @@ mod tests {
             tab: "meridiano".into(),
             window: Some([1200.0, 800.0]),
             details: [false, true, false, true, false, true],
+            recent: vec!["/tmp/a.hmf".into(), "/tmp/b.hmf".into()],
         };
         let text = serde_json::to_string(&prefs).unwrap();
         let back: Prefs = serde_json::from_str(&text).unwrap();

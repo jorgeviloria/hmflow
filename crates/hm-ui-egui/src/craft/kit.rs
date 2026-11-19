@@ -81,8 +81,11 @@ pub(crate) fn bar_icon(ui: &mut egui::Ui, icon: &str, tip: &str) -> Response {
 
 /// Botón de icono normal, para tarjetas y barras claras.
 pub(crate) fn icon_button(ui: &mut egui::Ui, icon: &str, tip: &str) -> Response {
-    ui.add(egui::Button::new(RichText::new(icon).size(14.0)).frame(false))
-        .on_hover_text(tip)
+    let response = ui
+        .add(egui::Button::new(RichText::new(icon).size(14.0)).frame(false))
+        .on_hover_text(tip);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
+    response
 }
 
 /// Botón de ribbon: icono encima, etiqueta debajo.
@@ -91,7 +94,9 @@ pub(crate) fn ribbon_button(ui: &mut egui::Ui, icon: &str, label: &str, enabled:
     let button = egui::Button::new(text)
         .min_size(egui::vec2(58.0, 42.0))
         .corner_radius(6.0);
-    ui.add_enabled(enabled, button)
+    let response = ui.add_enabled(enabled, button);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
+    response
 }
 
 /// Icono y color de una marca de progreso.

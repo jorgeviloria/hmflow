@@ -31,7 +31,7 @@ mod theme;
 use eframe::egui;
 use hm_formula::Registry;
 
-use model::{FieldErrors, Outcome, compute};
+use model::{FieldErrors, Outcome, build_project, compute};
 use session::Session;
 use step_panel::step_panel;
 use steps::Step;
@@ -102,6 +102,10 @@ struct App {
     inspect: Option<std::path::PathBuf>,
     /// Ya se escribió el volcado de `HMF_INSPECT`.
     inspected: bool,
+    /// Autoguardado disponible para recuperar al arrancar.
+    recovery: Option<std::path::PathBuf>,
+    /// Momento del último autoguardado.
+    last_autosave: std::time::Instant,
 }
 
 /// `HMF_SCREENSHOT=ruta.ppm` (y opcionalmente `HMF_TAB=point|main|meridian|blade|plan|performance`)
@@ -140,6 +144,12 @@ impl App {
             prefs,
             inspect: std::env::var_os("HMF_INSPECT").map(Into::into),
             inspected: false,
+            recovery: prefs::recovery_path().filter(|path| {
+                std::fs::metadata(path)
+                    .map(|metadata| metadata.len() > 0)
+                    .unwrap_or(false)
+            }),
+            last_autosave: std::time::Instant::now(),
         };
         app.craft.show_browser = app.prefs.show_browser;
         app.craft.show_inspector = app.prefs.show_inspector;
@@ -205,6 +215,19 @@ impl App {
         }
         blade_beta::seed_from_env(&mut app.session.inputs);
         app.recompute();
+        if std::env::var_os("HMF_DEMO").is_some() {
+            let _ = commands::execute(
+                &mut app,
+                "input.set",
+                serde_json::json!({ "field": "q", "value": "120 m3/h" }),
+            );
+            let _ = commands::execute(
+                &mut app,
+                "input.set",
+                serde_json::json!({ "field": "h", "value": "45 m" }),
+            );
+            let _ = commands::execute(&mut app, "design.generate", serde_json::json!({}));
+        }
         app
     }
 
@@ -234,6 +257,50 @@ impl App {
                 self.errors.clear();
             }
             Err(errors) => self.errors = errors,
+        }
+    }
+
+    /// Recuerda el proyecto en la lista de recientes y guarda la preferencia.
+    fn remember_recent(&mut self, path: &std::path::Path) {
+        self.prefs.remember_recent(path);
+        self.prefs.save();
+    }
+
+    /// Borra el autoguardado cuando el trabajo ya está a salvo.
+    fn clear_recovery(&mut self) {
+        if let Some(path) = prefs::recovery_path() {
+            let _ = std::fs::remove_file(path);
+        }
+        self.recovery = None;
+    }
+
+    /// Autoguarda cada 30 s si hay cambios. No toca el `.hmf` ni el estado.
+    fn autosave_if_due(&mut self) {
+        if std::env::var_os("HMF_SCREENSHOT").is_some()
+            || std::env::var_os("HMF_CAPTURE").is_some()
+            || std::env::var_os("HMF_INSPECT").is_some()
+        {
+            return;
+        }
+        if !self.session.dirty || self.last_autosave.elapsed() < std::time::Duration::from_secs(30)
+        {
+            return;
+        }
+        self.last_autosave = std::time::Instant::now();
+        let Some(path) = prefs::recovery_path() else {
+            return;
+        };
+        let name = self.session.project_name();
+        let Ok(built) = build_project(
+            &self.session.inputs,
+            &self.session.basis,
+            self.session.project.as_ref(),
+            &name,
+        ) else {
+            return;
+        };
+        if built.project.save(&path).is_ok() {
+            self.recovery = Some(path);
         }
     }
 
@@ -344,6 +411,7 @@ impl eframe::App for App {
         if let Some(capture) = &mut self.capture {
             capture_step(ui.ctx(), capture);
         }
+        self.autosave_if_due();
         if craft::enabled() {
             craft::ui(self, ui);
             if let Some(title) = self.session.title_change() {

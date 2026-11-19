@@ -884,6 +884,13 @@ fn browser(app: &mut App, ui: &mut egui::Ui, state: &mut State, view: Rect) {
                         ui.scope_id().with(("craft_eye", step.id())),
                         Sense::click(),
                     );
+                    eye.widget_info(|| {
+                        egui::WidgetInfo::labeled(
+                            egui::Role::Button,
+                            true,
+                            format!("Mostrar detalles de {}", step.title()),
+                        )
+                    });
                     ui.painter().text(
                         eye_rect.center(),
                         Align2::CENTER_CENTER,
@@ -896,6 +903,13 @@ fn browser(app: &mut App, ui: &mut egui::Ui, state: &mut State, view: Rect) {
                         p.text_weak,
                     );
                     response.clone().on_hover_text(step_tooltip(step, &health));
+                    response.widget_info(|| {
+                        egui::WidgetInfo::labeled(
+                            egui::Role::Button,
+                            true,
+                            format!("{}: {summary}", step.title()),
+                        )
+                    });
                     response.context_menu(|ui| {
                         if ui.button("Ir a este paso").clicked() {
                             go(app, state, step);
@@ -2121,6 +2135,8 @@ fn home_card(
 fn home_page(app: &mut App, ui: &mut egui::Ui, state: &mut State, content: Rect) {
     let p = theme::palette(ui.ctx());
     let mut act = None;
+    let mut open_recent: Option<String> = None;
+    let mut recover = false;
     let mut child = ui.new_child(
         egui::UiBuilder::new()
             .max_rect(content.shrink(24.0))
@@ -2130,7 +2146,7 @@ fn home_page(app: &mut App, ui: &mut egui::Ui, state: &mut State, content: Rect)
     egui::ScrollArea::vertical()
         .id_salt("craft_home")
         .show(&mut child, |ui| {
-            ui.add_space(28.0);
+            ui.add_space(24.0);
             ui.label(
                 RichText::new("¿Qué bomba quieres diseñar?")
                     .size(24.0)
@@ -2143,7 +2159,39 @@ fn home_page(app: &mut App, ui: &mut egui::Ui, state: &mut State, content: Rect)
                 .size(11.0)
                 .color(p.text_weak),
             );
-            ui.add_space(18.0);
+            ui.add_space(14.0);
+            if app.recovery.is_some() {
+                ui.allocate_ui_with_layout(
+                    vec2(600.0, 88.0),
+                    Layout::top_down(Align::Center),
+                    |ui| {
+                        egui::Frame::new()
+                            .fill(p.warn.gamma_multiply(0.12))
+                            .stroke(Stroke::new(1.0, p.warn))
+                            .corner_radius(10.0)
+                            .inner_margin(egui::Margin::same(12))
+                            .show(ui, |ui| {
+                                ui.label(RichText::new("Trabajo sin guardar").strong());
+                                ui.label(
+                                    RichText::new("Hay un autoguardado de la sesión anterior.")
+                                        .size(9.5)
+                                        .color(p.text_weak),
+                                );
+                                if ui
+                                    .add(
+                                        egui::Button::new(RichText::new("Recuperar").strong())
+                                            .fill(p.warn.gamma_multiply(0.35))
+                                            .corner_radius(6.0),
+                                    )
+                                    .clicked()
+                                {
+                                    recover = true;
+                                }
+                            });
+                    },
+                );
+                ui.add_space(12.0);
+            }
             ui.allocate_ui_with_layout(
                 vec2(600.0, 160.0),
                 Layout::left_to_right(Align::Min),
@@ -2172,6 +2220,73 @@ fn home_page(app: &mut App, ui: &mut egui::Ui, state: &mut State, content: Rect)
                     }
                 },
             );
+            ui.add_space(16.0);
+            ui.label(RichText::new("Recientes").size(10.0).strong());
+            let recent = app.prefs.recent.clone();
+            if recent.is_empty() {
+                ui.label(
+                    RichText::new(
+                        "Todavía no hay proyectos recientes. Abre uno o crea el primero.",
+                    )
+                    .size(9.5)
+                    .color(p.text_weak),
+                );
+            } else {
+                ui.allocate_ui_with_layout(
+                    vec2(520.0, 190.0),
+                    Layout::top_down(Align::Min),
+                    |ui| {
+                        for path in recent.iter().take(4) {
+                            let file = std::path::Path::new(path);
+                            let name = file
+                                .file_name()
+                                .map(|name| name.to_string_lossy().into_owned())
+                                .unwrap_or_else(|| path.clone());
+                            let folder = file
+                                .parent()
+                                .map(|parent| parent.to_string_lossy().into_owned())
+                                .unwrap_or_default();
+                            let row = egui::Frame::new()
+                                .fill(p.paper)
+                                .stroke(Stroke::new(1.0, p.grid))
+                                .corner_radius(8.0)
+                                .inner_margin(egui::Margin::symmetric(10, 5))
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.label(
+                                            RichText::new(regular::FILE_TEXT)
+                                                .size(14.0)
+                                                .color(p.accent),
+                                        );
+                                        ui.vertical(|ui| {
+                                            ui.label(RichText::new(name).size(10.5).strong());
+                                            ui.label(
+                                                RichText::new(folder).size(8.5).color(p.text_weak),
+                                            );
+                                        });
+                                        ui.with_layout(
+                                            Layout::right_to_left(Align::Center),
+                                            |ui| {
+                                                if ui
+                                                    .add(
+                                                        egui::Button::new(
+                                                            RichText::new("Abrir").size(9.0),
+                                                        )
+                                                        .frame(false),
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    open_recent = Some(path.clone());
+                                                }
+                                            },
+                                        );
+                                    });
+                                });
+                            row.response.on_hover_text(path);
+                        }
+                    },
+                );
+            }
             ui.add_space(18.0);
             ui.label(RichText::new("Plantillas").size(11.0).strong());
             ui.label(
@@ -2210,22 +2325,19 @@ fn home_page(app: &mut App, ui: &mut egui::Ui, state: &mut State, content: Rect)
                     }
                 },
             );
-            ui.add_space(22.0);
-            ui.separator();
-            ui.add_space(10.0);
-            ui.label(RichText::new("Recientes").size(10.0).strong());
-            ui.label(
-                RichText::new("Todavía no hay proyectos recientes. Abre uno o crea el primero.")
-                    .size(9.5)
-                    .color(p.text_weak),
-            );
-            ui.add_space(20.0);
+            ui.add_space(16.0);
             ui.label(
                 RichText::new("Consejo: pulsa S o Cmd/Ctrl+K para buscar cualquier comando.")
                     .size(9.0)
                     .color(p.text_weak),
             );
         });
+    if let Some(path) = open_recent {
+        run(app, state, "file.open", serde_json::json!({ "path": path }));
+    }
+    if recover {
+        run(app, state, "app.recover", serde_json::json!({}));
+    }
     apply(app, state, ui.ctx(), act);
 }
 
@@ -2259,7 +2371,12 @@ fn footer(app: &mut App, ui: &mut egui::Ui, state: &mut State) {
                         RichText::new(status_line(app, state))
                             .size(9.5)
                             .color(p.text_weak),
-                    );
+                    )
+                    .on_hover_text(format!(
+                        "Motor {} · {} fórmulas",
+                        hm_engine::METHOD,
+                        app.registry.len()
+                    ));
                 });
             });
         });
@@ -2350,20 +2467,66 @@ fn timeline(app: &mut App, ui: &mut egui::Ui, state: &mut State) {
                     run(app, state, "edit.redo", serde_json::json!({}));
                 }
                 ui.separator();
-                for (step, label) in [
-                    (Step::Point, "Punto"),
-                    (Step::Main, "Dimensiones"),
-                    (Step::Meridian, "Meridiano"),
-                    (Step::Blade, "Álabe"),
-                    (Step::Plan, "Planta"),
-                    (Step::Performance, "Curvas"),
-                ] {
-                    if ui
-                        .selectable_label(app.step == step, RichText::new(label).size(9.5))
-                        .clicked()
-                    {
-                        go(app, state, step);
-                    }
+                let items = app.journal.items();
+                let cursor = app.journal.cursor();
+                if items.is_empty() {
+                    ui.label(
+                        RichText::new("Sin comandos todavía")
+                            .size(9.0)
+                            .color(p.text_weak),
+                    );
+                } else {
+                    egui::ScrollArea::horizontal()
+                        .id_salt("craft_timeline_scroll")
+                        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                        .max_height(26.0)
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                let mut clicked = None;
+                                for item in &items {
+                                    if item.index == cursor {
+                                        ui.label(RichText::new("│").size(12.0).color(p.accent));
+                                    }
+                                    let done = item.index < cursor;
+                                    let label = if item.count > 1 {
+                                        format!("{} ×{}", item.label, item.count)
+                                    } else {
+                                        item.label.clone()
+                                    };
+                                    let response = ui.add(
+                                        egui::Button::new(RichText::new(label).size(8.5))
+                                            .frame(false)
+                                            .fill(if done {
+                                                p.accent_soft.gamma_multiply(0.55)
+                                            } else {
+                                                Color32::TRANSPARENT
+                                            })
+                                            .corner_radius(4.0),
+                                    );
+                                    if response.clicked() {
+                                        clicked = Some(item.index);
+                                    }
+                                }
+                                if cursor == items.len() {
+                                    ui.label(RichText::new("│").size(12.0).color(p.accent));
+                                }
+                                if let Some(index) = clicked {
+                                    let target = if index < app.journal.cursor() {
+                                        index
+                                    } else {
+                                        index + 1
+                                    };
+                                    let result = if target < app.journal.cursor() {
+                                        commands::undo_to(app, target)
+                                    } else {
+                                        commands::redo_to(app, target)
+                                    };
+                                    if let Err(error) = result {
+                                        state.status = Some(error);
+                                    }
+                                }
+                            });
+                        });
                 }
                 ui.separator();
                 ui.label(

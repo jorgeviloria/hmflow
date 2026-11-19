@@ -229,6 +229,7 @@ pub(crate) fn apply_new(app: &mut App) {
     if app.session.request(Command::New) == Gate::Proceed {
         app.session.new_design();
         app.recompute();
+        app.clear_recovery();
     }
 }
 
@@ -249,6 +250,8 @@ pub(crate) fn choose_and_open(app: &mut App) {
     };
     if app.session.open_path(&path) {
         app.recompute();
+        app.remember_recent(&path);
+        app.clear_recovery();
     }
 }
 
@@ -283,6 +286,8 @@ pub(crate) fn choose_and_save(app: &mut App) {
 fn write_to(app: &mut App, path: &std::path::Path) {
     if app.session.save_to(path).is_ok() {
         app.recompute();
+        app.remember_recent(path);
+        app.clear_recovery();
     }
 }
 

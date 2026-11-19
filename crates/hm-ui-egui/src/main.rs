@@ -147,8 +147,15 @@ impl App {
         app.craft.units = app.prefs.units.clone();
         app.craft.tab = catalogue::Tab::from_id(&app.prefs.tab)
             .unwrap_or_else(|| catalogue::Tab::from_step(app.step));
-        if std::env::var_os("HMF_TAB").is_some() {
-            app.craft.tab = catalogue::Tab::from_step(app.step);
+        if let Ok(name) = std::env::var("HMF_TAB") {
+            if let Some(tab) = catalogue::Tab::from_id(&name) {
+                app.craft.tab = tab;
+                if let Some(step) = tab.step() {
+                    app.step = step;
+                }
+            } else {
+                app.craft.tab = catalogue::Tab::from_step(app.step);
+            }
         } else if let Some(step) = app.craft.tab.step() {
             app.step = step;
         }
@@ -279,6 +286,46 @@ impl App {
 }
 
 impl App {
+    /// Los atajos de deshacer/rehacer de la interfaz clásica, que antes
+    /// vivían dentro de las vistas de Meridiano y Álabe.
+    fn classic_shortcuts(&mut self, ui: &egui::Ui) {
+        if !matches!(self.step, Step::Meridian | Step::Blade)
+            || ui.ctx().egui_wants_keyboard_input()
+        {
+            return;
+        }
+        let (undo, redo) = ui.ctx().input_mut(|input| {
+            let redo = input.consume_shortcut(&egui::KeyboardShortcut::new(
+                egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                egui::Key::Z,
+            )) || input.consume_shortcut(&egui::KeyboardShortcut::new(
+                egui::Modifiers::COMMAND,
+                egui::Key::Y,
+            ));
+            let undo = input.consume_shortcut(&egui::KeyboardShortcut::new(
+                egui::Modifiers::COMMAND,
+                egui::Key::Z,
+            ));
+            (undo, redo)
+        });
+        if !undo && !redo {
+            return;
+        }
+        let mut histories = crate::ribbon::Histories {
+            meridian: &mut self.meridian_history,
+            beta: &mut self.beta_history,
+        };
+        let changed = if undo {
+            crate::ribbon::undo_step(self.step, &mut self.session.inputs, &mut histories)
+        } else {
+            crate::ribbon::redo_step(self.step, &mut self.session.inputs, &mut histories)
+        };
+        if changed {
+            self.session.edited();
+            self.recompute();
+        }
+    }
+
     /// Los avisos que valen ahora: los del archivo abierto sustituyen a los de
     /// `compute` hasta que cambia una caja, igual que en el panel de avisos.
     fn step_diagnostics(&self) -> Option<&[hm_core::Diagnostic]> {
@@ -306,6 +353,7 @@ impl eframe::App for App {
             self.inspect_if_requested();
             return;
         }
+        self.classic_shortcuts(ui);
         top_bar(ui, self);
         // Después de la barra: un archivo recién abierto cambia el título ya.
         if let Some(title) = self.session.title_change() {

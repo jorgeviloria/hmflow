@@ -305,42 +305,14 @@ pub(super) fn blade_beta_view(
     inputs: &mut Inputs,
     history: &mut BetaHistory,
 ) -> bool {
-    use egui::{Key, KeyboardShortcut, Modifiers};
     let graph = graph_of(outcome);
     history.follow(&BetaSnapshot::of(inputs));
-    let typing = ui.memory(|memory| memory.focused().is_some());
-    let (redo_keys, undo_key) = ui.input_mut(|input| {
-        let redo = !typing
-            && (input.consume_shortcut(&KeyboardShortcut::new(
-                Modifiers::COMMAND | Modifiers::SHIFT,
-                Key::Z,
-            )) || input.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::Y)));
-        let undo =
-            !typing && input.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::Z));
-        (redo, undo)
-    });
     let mut edited = false;
     ui.horizontal(|ui| {
-        let undo = ui.add_enabled(history.can_undo(), egui::Button::new("Deshacer"));
-        let redo = ui.add_enabled(history.can_redo(), egui::Button::new("Rehacer"));
         let has_bow = !inputs.beta_bow1.trim().is_empty() || !inputs.beta_bow2.trim().is_empty();
         let flat = ui
             .add_enabled(has_bow, egui::Button::new("Volver a recta"))
             .on_hover_text("Vacía las dos desviaciones; los extremos no se tocan.");
-        if undo.clicked() || undo_key {
-            let current = BetaSnapshot::of(inputs);
-            if let Some(previous) = history.undo(&current) {
-                previous.apply(inputs);
-                edited = true;
-            }
-        }
-        if redo.clicked() || redo_keys {
-            let current = BetaSnapshot::of(inputs);
-            if let Some(next) = history.redo(&current) {
-                next.apply(inputs);
-                edited = true;
-            }
-        }
         if flat.clicked() {
             straighten(inputs);
             history.record(&BetaSnapshot::of(inputs), ui.input(|input| input.time));

@@ -96,10 +96,28 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         run: cmd_design_example,
     },
     CommandSpec {
+        id: "design.reselect",
+        label: "Reelegir con el motor",
+        effect: Effect::Mutate,
+        run: cmd_design_reselect,
+    },
+    CommandSpec {
         id: "input.set",
         label: "Editar un campo",
         effect: Effect::Mutate,
         run: cmd_input_set,
+    },
+    CommandSpec {
+        id: "input.set_meridian",
+        label: "Editar el meridiano",
+        effect: Effect::Mutate,
+        run: cmd_input_set_meridian,
+    },
+    CommandSpec {
+        id: "input.set_blade",
+        label: "Editar el álabe",
+        effect: Effect::Mutate,
+        run: cmd_input_set_blade,
     },
     CommandSpec {
         id: "view.step",
@@ -204,6 +222,7 @@ pub(crate) fn execute(app: &mut App, id: &str, params: Value) -> Result<Value, S
         params,
         before,
         after,
+        at: std::time::Instant::now(),
     });
     Ok(value)
 }
@@ -218,6 +237,7 @@ struct Entry {
     params: Value,
     before: Snapshot,
     after: Snapshot,
+    at: std::time::Instant,
 }
 
 /// Una copia de lo que un comando puede cambiar.
@@ -269,6 +289,19 @@ const MAX_ENTRIES: usize = 100;
 
 impl Journal {
     fn push(&mut self, entry: Entry) {
+        self.entries.truncate(self.cursor);
+        if self.cursor == self.entries.len()
+            && matches!(entry.id, "input.set_meridian" | "input.set_blade")
+            && let Some(last) = self.entries.last_mut()
+            && last.id == entry.id
+            && last.at.elapsed() < std::time::Duration::from_millis(600)
+        {
+            last.after = entry.after;
+            last.params = entry.params;
+            last.at = entry.at;
+            self.cursor = self.entries.len();
+            return;
+        }
         if self.entries.len() >= MAX_ENTRIES {
             self.entries.remove(0);
             self.cursor = self.cursor.saturating_sub(1);
@@ -410,6 +443,13 @@ fn cmd_design_generate(app: &mut App, _: &Value) -> Result<Value, String> {
     }
 }
 
+fn cmd_design_reselect(app: &mut App, _: &Value) -> Result<Value, String> {
+    app.session.reselect()?;
+    app.recompute();
+    app.craft.status = Some("Selección recalculada con el motor".to_string());
+    Ok(json!({ "status": "reselect" }))
+}
+
 fn cmd_design_example(app: &mut App, params: &Value) -> Result<Value, String> {
     let preset = params
         .get("preset")
@@ -504,6 +544,39 @@ fn set_input(inputs: &mut Inputs, field: &str, value: &str) -> Result<(), String
     Ok(())
 }
 
+fn cmd_input_set_meridian(app: &mut App, params: &Value) -> Result<Value, String> {
+    let value = params
+        .get("meridian")
+        .ok_or_else(|| "falta `meridian`".to_string())?;
+    let meridian: hm_project::Meridian = serde_json::from_value(value.clone())
+        .map_err(|error| format!("meridiano inválido: {error}"))?;
+    app.session.inputs.meridian = meridian;
+    app.session.edited();
+    app.recompute();
+    Ok(json!({ "status": "meridiano" }))
+}
+
+fn cmd_input_set_blade(app: &mut App, params: &Value) -> Result<Value, String> {
+    let text = |name: &str| {
+        params
+            .get(name)
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| format!("falta `{name}`"))
+    };
+    let bow1 = text("bow1")?;
+    let bow2 = text("bow2")?;
+    let incidence = text("incidence")?;
+    let beta2 = text("beta2")?;
+    app.session.inputs.beta_bow1 = bow1;
+    app.session.inputs.beta_bow2 = bow2;
+    app.session.inputs.incidence = incidence;
+    app.session.inputs.beta2 = beta2;
+    app.session.edited();
+    app.recompute();
+    Ok(json!({ "status": "álabe" }))
+}
+
 fn cmd_view_step(app: &mut App, params: &Value) -> Result<Value, String> {
     let id = params
         .get("step")
@@ -596,50 +669,10 @@ fn cmd_app_search(app: &mut App, _: &Value) -> Result<Value, String> {
 }
 
 fn cmd_edit_undo(app: &mut App, _: &Value) -> Result<Value, String> {
-    if app.step == Step::Meridian {
-        if app.meridian_history.undo(&mut app.session.inputs.meridian) {
-            app.session.edited();
-            app.recompute();
-            app.craft.status = Some("Deshecho en el meridiano".to_string());
-            return Ok(json!({ "undone": "meridian" }));
-        }
-        return Err("No hay nada que deshacer en el meridiano".to_string());
-    }
-    if app.step == Step::Blade {
-        let current = crate::blade_beta::BetaSnapshot::of(&app.session.inputs);
-        if let Some(previous) = app.beta_history.undo(&current) {
-            previous.apply(&mut app.session.inputs);
-            app.session.edited();
-            app.recompute();
-            app.craft.status = Some("Deshecho en el álabe".to_string());
-            return Ok(json!({ "undone": "blade" }));
-        }
-        return Err("No hay nada que deshacer en el álabe".to_string());
-    }
     undo(app)
 }
 
 fn cmd_edit_redo(app: &mut App, _: &Value) -> Result<Value, String> {
-    if app.step == Step::Meridian {
-        if app.meridian_history.redo(&mut app.session.inputs.meridian) {
-            app.session.edited();
-            app.recompute();
-            app.craft.status = Some("Rehecho en el meridiano".to_string());
-            return Ok(json!({ "redone": "meridian" }));
-        }
-        return Err("No hay nada que rehacer en el meridiano".to_string());
-    }
-    if app.step == Step::Blade {
-        let current = crate::blade_beta::BetaSnapshot::of(&app.session.inputs);
-        if let Some(next) = app.beta_history.redo(&current) {
-            next.apply(&mut app.session.inputs);
-            app.session.edited();
-            app.recompute();
-            app.craft.status = Some("Rehecho en el álabe".to_string());
-            return Ok(json!({ "redone": "blade" }));
-        }
-        return Err("No hay nada que rehacer en el álabe".to_string());
-    }
     redo(app)
 }
 
@@ -733,5 +766,40 @@ mod tests {
         assert!(app.craft.report_open);
         execute(&mut app, "app.diagnostics", json!({})).unwrap();
         assert!(app.craft.diagnostics_open);
+    }
+
+    #[test]
+    fn a_meridian_edit_is_journaled_and_undone() {
+        let mut app = app();
+        let before = app.session.inputs.meridian.clone();
+        let mut after = before.clone();
+        after.hub_diameter = "12 mm".to_string();
+        let value = serde_json::to_value(&after).unwrap();
+        execute(&mut app, "input.set_meridian", json!({ "meridian": value })).unwrap();
+        assert_eq!(app.session.inputs.meridian.hub_diameter, "12 mm");
+        execute(&mut app, "edit.undo", json!({})).unwrap();
+        assert_eq!(app.session.inputs.meridian, before);
+    }
+
+    #[test]
+    fn a_blade_drag_coalesces_into_one_journal_entry() {
+        let mut app = app();
+        let before = app.session.inputs.beta_bow1.clone();
+        for bow in ["1 deg", "2 deg", "3 deg"] {
+            execute(
+                &mut app,
+                "input.set_blade",
+                json!({
+                    "bow1": bow,
+                    "bow2": "0 deg",
+                    "incidence": "2 deg",
+                    "beta2": "20 deg",
+                }),
+            )
+            .unwrap();
+        }
+        assert_eq!(app.journal.len(), 1);
+        execute(&mut app, "edit.undo", json!({})).unwrap();
+        assert_eq!(app.session.inputs.beta_bow1, before);
     }
 }

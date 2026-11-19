@@ -291,35 +291,13 @@ pub(super) fn meridian_view(
     boxes: &mut Meridian,
     history: &mut History,
 ) -> bool {
-    use egui::{Key, KeyboardShortcut, Modifiers};
     history.follow(boxes);
-    let typing = ui.memory(|memory| memory.focused().is_some());
-    let (redo_keys, undo_key) = ui.input_mut(|input| {
-        let redo = !typing
-            && (input.consume_shortcut(&KeyboardShortcut::new(
-                Modifiers::COMMAND | Modifiers::SHIFT,
-                Key::Z,
-            )) || input.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::Y)));
-        let undo =
-            !typing && input.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::Z));
-        (redo, undo)
-    });
-    let mut changed = false;
-    ui.horizontal(|ui| {
-        let undo = ui.add_enabled(history.can_undo(), egui::Button::new("Deshacer"));
-        let redo = ui.add_enabled(history.can_redo(), egui::Button::new("Rehacer"));
-        if (undo.clicked() || undo_key) && history.undo(boxes) {
-            changed = true;
-        }
-        if (redo.clicked() || redo_keys) && history.redo(boxes) {
-            changed = true;
-        }
-    });
     if meridian_edit(ui, outcome, boxes) {
         history.record(boxes, ui.input(|input| input.time));
-        changed = true;
+        true
+    } else {
+        false
     }
-    changed
 }
 
 /// La chincheta de CFturbo: blanca con contorno gris, la punta de la aguja en

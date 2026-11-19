@@ -87,6 +87,10 @@ enum Act {
     New,
     Open,
     Save,
+    SaveAs,
+    ExportReport,
+    ExportGeometry,
+    ExportMeridian,
     Generate,
     Home,
     Search,
@@ -108,7 +112,12 @@ pub(crate) fn ui(app: &mut App, ui: &mut egui::Ui) {
         kit::toggle_theme(ui.ctx());
         state.theme_toggle = false;
     }
-    if !state.palette_open && !state.settings_open {
+    if !state.palette_open
+        && !state.settings_open
+        && !state.wizard_open
+        && !state.report_open
+        && !state.diagnostics_open
+    {
         shortcuts(app, ui, &mut state);
     }
     shell(app, ui, &mut state);
@@ -191,6 +200,23 @@ fn app_bar(app: &mut App, ui: &mut egui::Ui, state: &mut State) {
                     }
                     if ui.button("Guardar").clicked() {
                         act = Some(Act::Save);
+                        ui.close();
+                    }
+                    if ui.button("Guardar como…").clicked() {
+                        act = Some(Act::SaveAs);
+                        ui.close();
+                    }
+                    ui.separator();
+                    if ui.button("Exportar informe…").clicked() {
+                        act = Some(Act::ExportReport);
+                        ui.close();
+                    }
+                    if ui.button("Exportar geometría…").clicked() {
+                        act = Some(Act::ExportGeometry);
+                        ui.close();
+                    }
+                    if ui.button("Exportar meridiano…").clicked() {
+                        act = Some(Act::ExportMeridian);
                         ui.close();
                     }
                 });
@@ -431,6 +457,8 @@ fn shortcuts(app: &mut App, ui: &egui::Ui, state: &mut State) {
         return;
     }
     let (mut open, mut generate, mut undo, mut redo) = (false, false, false, false);
+    let (mut new, mut open_file, mut save, mut save_as, mut export) =
+        (false, false, false, false, false);
     ui.ctx().input_mut(|input| {
         open = input.consume_key(egui::Modifiers::NONE, egui::Key::S)
             || input.consume_shortcut(&egui::KeyboardShortcut::new(
@@ -449,6 +477,26 @@ fn shortcuts(app: &mut App, ui: &egui::Ui, state: &mut State) {
             egui::Modifiers::COMMAND,
             egui::Key::Y,
         ));
+        new = input.consume_shortcut(&egui::KeyboardShortcut::new(
+            egui::Modifiers::COMMAND,
+            egui::Key::N,
+        ));
+        open_file = input.consume_shortcut(&egui::KeyboardShortcut::new(
+            egui::Modifiers::COMMAND,
+            egui::Key::O,
+        ));
+        save_as = input.consume_shortcut(&egui::KeyboardShortcut::new(
+            egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+            egui::Key::S,
+        ));
+        save = input.consume_shortcut(&egui::KeyboardShortcut::new(
+            egui::Modifiers::COMMAND,
+            egui::Key::S,
+        ));
+        export = input.consume_shortcut(&egui::KeyboardShortcut::new(
+            egui::Modifiers::COMMAND,
+            egui::Key::E,
+        ));
     });
     if open {
         state.open_palette();
@@ -461,6 +509,20 @@ fn shortcuts(app: &mut App, ui: &egui::Ui, state: &mut State) {
     }
     if redo {
         run(app, state, "edit.redo", serde_json::json!({}));
+    }
+    if new {
+        run(app, state, "file.new", serde_json::json!({}));
+    }
+    if open_file {
+        run(app, state, "file.open", serde_json::json!({}));
+    }
+    if save_as {
+        run(app, state, "file.save_as", serde_json::json!({}));
+    } else if save {
+        run(app, state, "file.save", serde_json::json!({}));
+    }
+    if export {
+        run(app, state, "file.export_report", serde_json::json!({}));
     }
 }
 
@@ -981,7 +1043,11 @@ fn viewport(app: &mut App, ui: &mut egui::Ui, state: &mut State, rect: Rect) {
     if matches!(app.step, Step::Point | Step::Main) {
         flow_banner(app, state, &mut child);
     }
-    let mut edited = false;
+    let mut meridian_edit: Option<(hm_project::Meridian, hm_project::Meridian)> = None;
+    let mut blade_edit: Option<(
+        crate::blade_beta::BetaSnapshot,
+        crate::blade_beta::BetaSnapshot,
+    )> = None;
     match app.step {
         Step::Point => {
             egui::ScrollArea::vertical()
@@ -989,6 +1055,7 @@ fn viewport(app: &mut App, ui: &mut egui::Ui, state: &mut State, rect: Rect) {
                 .show(&mut child, |ui| inputs::point_view(ui, app));
         }
         Step::Main => {
+            summary_header(app, state, &mut child);
             if let Some(outcome) = &app.outcome {
                 egui::ScrollArea::vertical()
                     .id_salt("craft_summary")
@@ -1022,32 +1089,67 @@ fn viewport(app: &mut App, ui: &mut egui::Ui, state: &mut State, rect: Rect) {
         }
         Step::Meridian => {
             if let Some(outcome) = &app.outcome {
-                edited = meridian::meridian_view(
+                let before = app.session.inputs.meridian.clone();
+                if meridian::meridian_view(
                     &mut child,
                     outcome,
                     &mut app.session.inputs.meridian,
                     &mut app.meridian_history,
-                );
+                ) {
+                    meridian_edit = Some((before, app.session.inputs.meridian.clone()));
+                }
             } else {
                 no_design(&mut child, p.text_weak);
             }
         }
         Step::Blade => {
             if let Some(outcome) = &app.outcome {
-                edited = blade_beta::blade_beta_view(
+                let before = crate::blade_beta::BetaSnapshot::of(&app.session.inputs);
+                if blade_beta::blade_beta_view(
                     &mut child,
                     outcome,
                     &mut app.session.inputs,
                     &mut app.beta_history,
-                );
+                ) {
+                    blade_edit = Some((
+                        before,
+                        crate::blade_beta::BetaSnapshot::of(&app.session.inputs),
+                    ));
+                }
             } else {
                 no_design(&mut child, p.text_weak);
             }
         }
     }
-    if edited {
-        app.session.edited();
-        app.recompute();
+    if let Some((before, after)) = meridian_edit {
+        app.session.inputs.meridian = before;
+        match serde_json::to_value(&after) {
+            Ok(value) => {
+                if let Err(error) = commands::execute(
+                    app,
+                    "input.set_meridian",
+                    serde_json::json!({ "meridian": value }),
+                ) {
+                    state.status = Some(error);
+                }
+            }
+            Err(error) => state.status = Some(format!("No se pudo guardar el meridiano: {error}")),
+        }
+    }
+    if let Some((before, after)) = blade_edit {
+        before.apply(&mut app.session.inputs);
+        if let Err(error) = commands::execute(
+            app,
+            "input.set_blade",
+            serde_json::json!({
+                "bow1": after.bow1,
+                "bow2": after.bow2,
+                "incidence": after.incidence,
+                "beta2": after.beta2,
+            }),
+        ) {
+            state.status = Some(error);
+        }
     }
 }
 
@@ -1055,6 +1157,27 @@ fn no_design(ui: &mut egui::Ui, color: Color32) {
     ui.add_space(18.0);
     ui.label(RichText::new("Sin diseño todavía.").strong());
     ui.label(RichText::new("Escribe el punto de diseño y pulsa «Generar diseño».").color(color));
+}
+
+fn summary_header(app: &mut App, state: &mut State, ui: &mut egui::Ui) {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Dimensiones principales").strong().size(12.0));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if ui
+                .add(egui::Button::new(RichText::new("Informe").size(9.0)).frame(false))
+                .clicked()
+            {
+                run(app, state, "app.report", serde_json::json!({}));
+            }
+            if ui
+                .add(egui::Button::new(RichText::new("Ver curvas →").size(9.0)).frame(false))
+                .clicked()
+            {
+                go(app, state, Step::Performance);
+            }
+        });
+    });
+    ui.separator();
 }
 
 /// El camino corto: punto → revisar → generar, siempre a la vista.
@@ -1808,9 +1931,16 @@ fn diagnostics(app: &mut App, ui: &mut egui::Ui, state: &mut State) {
         .map(|items| items.to_vec())
         .unwrap_or_default();
     let field_errors = app.errors.clone();
+    let migration = app.session.migration_note();
+    let panel_notice = app.session.panel_notice().map(str::to_string);
+    let reselect_hint = app
+        .outcome
+        .as_ref()
+        .is_some_and(|outcome| outcome.reselect_hint);
     let mut close = false;
     let mut go_step = None;
     let mut recalc = false;
+    let mut reselect = false;
     let total = diagnostics.len() + field_errors.len();
     let response = egui::Modal::new(egui::Id::unique("craft_diagnostics")).show(ui.ctx(), |ui| {
         ui.set_width(620.0);
@@ -1832,6 +1962,30 @@ fn diagnostics(app: &mut App, ui: &mut egui::Ui, state: &mut State) {
             .id_salt("craft_diagnostics_scroll")
             .max_height(500.0)
             .show(ui, |ui| {
+                if let Some(note) = &migration {
+                    ui.label(RichText::new(note).size(9.5).color(p.warn));
+                }
+                if let Some(notice) = &panel_notice {
+                    ui.label(RichText::new(notice).size(9.5).color(p.error));
+                }
+                if reselect_hint {
+                    ui.label(
+                        RichText::new(crate::model::RESELECT_HINT)
+                            .size(9.5)
+                            .color(p.warn),
+                    );
+                    if ui
+                        .add(
+                            egui::Button::new(RichText::new("Reelegir con el motor").strong())
+                                .fill(p.accent_soft)
+                                .corner_radius(6.0),
+                        )
+                        .clicked()
+                    {
+                        reselect = true;
+                    }
+                    ui.separator();
+                }
                 if total == 0 {
                     ui.add_space(8.0);
                     ui.label(
@@ -1915,6 +2069,10 @@ fn diagnostics(app: &mut App, ui: &mut egui::Ui, state: &mut State) {
     if recalc {
         state.diagnostics_open = false;
         generate(app, state);
+    }
+    if reselect {
+        state.diagnostics_open = false;
+        run(app, state, "design.reselect", serde_json::json!({}));
     }
     if close {
         state.diagnostics_open = false;
@@ -2225,6 +2383,10 @@ fn apply(app: &mut App, state: &mut State, _ctx: &egui::Context, act: Option<Act
         Act::New => run(app, state, "file.new", serde_json::json!({})),
         Act::Open => run(app, state, "file.open", serde_json::json!({})),
         Act::Save => run(app, state, "file.save", serde_json::json!({})),
+        Act::SaveAs => run(app, state, "file.save_as", serde_json::json!({})),
+        Act::ExportReport => run(app, state, "file.export_report", serde_json::json!({})),
+        Act::ExportGeometry => run(app, state, "file.export_geometry", serde_json::json!({})),
+        Act::ExportMeridian => run(app, state, "file.export_meridian", serde_json::json!({})),
         Act::Generate => run(app, state, "design.generate", serde_json::json!({})),
         Act::Home => run(app, state, "view.home", serde_json::json!({})),
         Act::Search => run(app, state, "app.search", serde_json::json!({})),

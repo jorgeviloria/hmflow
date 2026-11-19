@@ -34,7 +34,6 @@ pub(crate) struct State {
     pub home: bool,
     pub command: String,
     pub status: Option<String>,
-    pub focus_command: bool,
     pub theme_toggle: bool,
     pub palette_open: bool,
     pub palette_query: String,
@@ -52,7 +51,6 @@ impl Default for State {
             home: true,
             command: String::new(),
             status: None,
-            focus_command: false,
             theme_toggle: false,
             palette_open: false,
             palette_query: String::new(),
@@ -1279,10 +1277,6 @@ fn footer(app: &mut App, ui: &mut egui::Ui, state: &mut State) {
                         .desired_width(430.0)
                         .font(FontId::proportional(10.5)),
                 );
-                if state.focus_command {
-                    response.request_focus();
-                    state.focus_command = false;
-                }
                 if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                     run_command(app, state);
                 }

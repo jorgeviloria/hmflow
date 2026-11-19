@@ -550,7 +550,10 @@ fn cmd_app_settings(app: &mut App, _: &Value) -> Result<Value, String> {
 }
 
 fn cmd_app_search(app: &mut App, _: &Value) -> Result<Value, String> {
-    app.craft.focus_command = true;
+    app.craft.palette_open = true;
+    app.craft.palette_query.clear();
+    app.craft.palette_selected = 0;
+    app.craft.palette_focus = true;
     Ok(json!({ "status": "buscar" }))
 }
 

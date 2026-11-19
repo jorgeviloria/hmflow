@@ -36,6 +36,11 @@ pub(crate) struct State {
     pub status: Option<String>,
     pub focus_command: bool,
     pub theme_toggle: bool,
+    pub palette_open: bool,
+    pub palette_query: String,
+    pub palette_selected: usize,
+    pub palette_focus: bool,
+    pub settings_open: bool,
 }
 
 impl Default for State {
@@ -49,7 +54,21 @@ impl Default for State {
             status: None,
             focus_command: false,
             theme_toggle: false,
+            palette_open: false,
+            palette_query: String::new(),
+            palette_selected: 0,
+            palette_focus: false,
+            settings_open: false,
         }
+    }
+}
+
+impl State {
+    fn open_palette(&mut self) {
+        self.palette_open = true;
+        self.palette_query.clear();
+        self.palette_selected = 0;
+        self.palette_focus = true;
     }
 }
 
@@ -64,7 +83,7 @@ enum Act {
     Theme,
     Settings,
     Help,
-    Example,
+    Example(&'static str),
     Undo,
     Redo,
     Goto(Tab),
@@ -79,7 +98,12 @@ pub(crate) fn ui(app: &mut App, ui: &mut egui::Ui) {
         kit::toggle_theme(ui.ctx());
         state.theme_toggle = false;
     }
+    if !state.palette_open && !state.settings_open {
+        shortcuts(app, ui, &mut state);
+    }
     shell(app, ui, &mut state);
+    palette(app, ui, &mut state);
+    settings(app, ui, &mut state);
     app.craft = state;
 }
 
@@ -347,6 +371,241 @@ fn run(app: &mut App, state: &mut State, id: &str, params: serde_json::Value) {
     }
 }
 
+/// Atajos globales: S o Cmd/Ctrl+K buscan, G genera, Cmd/Ctrl+Z deshace.
+fn shortcuts(app: &mut App, ui: &egui::Ui, state: &mut State) {
+    if ui.ctx().egui_wants_keyboard_input() {
+        return;
+    }
+    let (mut open, mut generate, mut undo, mut redo) = (false, false, false, false);
+    ui.ctx().input_mut(|input| {
+        open = input.consume_key(egui::Modifiers::NONE, egui::Key::S)
+            || input.consume_shortcut(&egui::KeyboardShortcut::new(
+                egui::Modifiers::COMMAND,
+                egui::Key::K,
+            ));
+        generate = input.consume_key(egui::Modifiers::NONE, egui::Key::G);
+        undo = input.consume_shortcut(&egui::KeyboardShortcut::new(
+            egui::Modifiers::COMMAND,
+            egui::Key::Z,
+        ));
+        redo = input.consume_shortcut(&egui::KeyboardShortcut::new(
+            egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+            egui::Key::Z,
+        )) || input.consume_shortcut(&egui::KeyboardShortcut::new(
+            egui::Modifiers::COMMAND,
+            egui::Key::Y,
+        ));
+    });
+    if open {
+        state.open_palette();
+    }
+    if generate {
+        run(app, state, "design.generate", serde_json::json!({}));
+    }
+    if undo {
+        run(app, state, "edit.undo", serde_json::json!({}));
+    }
+    if redo {
+        run(app, state, "edit.redo", serde_json::json!({}));
+    }
+}
+
+/// Busca en el catálogo por etiqueta, id, pestaña, panel o descripción.
+fn search(query: &str) -> Vec<&'static catalogue::Capability> {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        let mut hits: Vec<&'static catalogue::Capability> = catalogue::ALL
+            .iter()
+            .filter(|capability| capability.status.is_ready())
+            .collect();
+        hits.extend(
+            catalogue::ALL
+                .iter()
+                .filter(|capability| !capability.status.is_ready()),
+        );
+        return hits;
+    }
+    let mut hits: Vec<(u8, &'static catalogue::Capability)> = catalogue::ALL
+        .iter()
+        .filter_map(|capability| {
+            let text = format!(
+                "{} {} {} {} {}",
+                capability.label,
+                capability.id,
+                capability.tab.label(),
+                capability.panel.label(),
+                capability.tip
+            )
+            .to_lowercase();
+            if !text.contains(&q) {
+                return None;
+            }
+            let rank = if capability.label.to_lowercase().starts_with(&q) {
+                0
+            } else if capability.id.starts_with(q.as_str()) {
+                1
+            } else {
+                2
+            };
+            let planned = if capability.status.is_ready() { 0 } else { 10 };
+            Some((rank + planned, capability))
+        })
+        .collect();
+    hits.sort_by_key(|(rank, capability)| (*rank, capability.label));
+    hits.into_iter().map(|(_, capability)| capability).collect()
+}
+
+/// El buscador de comandos: `S` o `Cmd/Ctrl+K`.
+fn palette(app: &mut App, ui: &mut egui::Ui, state: &mut State) {
+    if !state.palette_open {
+        return;
+    }
+    let p = theme::palette(ui.ctx());
+    let mut close = false;
+    let mut run_command: Option<(&'static str, serde_json::Value)> = None;
+    let mut selected = state.palette_selected;
+    let response = egui::Modal::new(egui::Id::unique("craft_palette"))
+        .backdrop_color(Color32::from_black_alpha(80))
+        .show(ui.ctx(), |ui| {
+            ui.set_width(560.0);
+            ui.label(RichText::new("Buscar comando").size(16.0).strong());
+            ui.add_space(4.0);
+            let text = ui.add(
+                egui::TextEdit::singleline(&mut state.palette_query)
+                    .hint_text("Comando, paso o parámetro…")
+                    .desired_width(f32::INFINITY)
+                    .font(FontId::proportional(12.5)),
+            );
+            if state.palette_focus {
+                text.request_focus();
+                state.palette_focus = false;
+            }
+            let hits = search(&state.palette_query);
+            if hits.is_empty() {
+                ui.add_space(8.0);
+                ui.label(RichText::new("Sin resultados").color(p.text_weak));
+            } else {
+                selected = selected.min(hits.len() - 1);
+                ui.add_space(6.0);
+                egui::ScrollArea::vertical()
+                    .id_salt("craft_palette_results")
+                    .max_height(340.0)
+                    .show(ui, |ui| {
+                        for (index, capability) in hits.iter().enumerate() {
+                            let is_selected = index == selected;
+                            let ready = capability.status.is_ready();
+                            let mut text = format!(
+                                "{}   {}   · {} › {}",
+                                capability.icon,
+                                capability.label,
+                                capability.tab.label(),
+                                capability.panel.label()
+                            );
+                            if let Some(milestone) = capability.status.milestone() {
+                                text.push_str(&format!("   — {milestone}"));
+                            }
+                            let response = ui
+                                .add_enabled_ui(ready, |ui| {
+                                    ui.selectable_label(is_selected, RichText::new(text).size(10.5))
+                                })
+                                .inner
+                                .on_hover_text(capability.tooltip());
+                            if response.clicked() && ready {
+                                run_command = Some((capability.command, capability.params()));
+                                close = true;
+                            }
+                        }
+                    });
+            }
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new("Flechas elegir · Enter ejecutar · Esc cerrar")
+                    .size(8.5)
+                    .color(p.text_weak),
+            );
+            if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+                close = true;
+            }
+            if !hits.is_empty() {
+                if ui.input(|input| input.key_pressed(egui::Key::ArrowDown)) {
+                    selected = (selected + 1) % hits.len();
+                }
+                if ui.input(|input| input.key_pressed(egui::Key::ArrowUp)) {
+                    selected = if selected == 0 {
+                        hits.len() - 1
+                    } else {
+                        selected - 1
+                    };
+                }
+                if ui.input(|input| input.key_pressed(egui::Key::Enter))
+                    && let Some(capability) = hits.get(selected)
+                    && capability.status.is_ready()
+                {
+                    run_command = Some((capability.command, capability.params()));
+                    close = true;
+                }
+            }
+        });
+    if response.should_close() {
+        close = true;
+    }
+    state.palette_selected = selected;
+    if let Some((id, params)) = run_command {
+        run(app, state, id, params);
+        close = true;
+    }
+    if close {
+        state.palette_open = false;
+        state.palette_query.clear();
+        state.palette_selected = 0;
+    }
+}
+
+/// Ajustes de la ventana. Las preferencias persistentes llegan en la Fase 4.
+fn settings(_app: &mut App, ui: &mut egui::Ui, state: &mut State) {
+    if !state.settings_open {
+        return;
+    }
+    let p = theme::palette(ui.ctx());
+    let mut close = false;
+    let response = egui::Modal::new(egui::Id::unique("craft_settings")).show(ui.ctx(), |ui| {
+        ui.set_width(420.0);
+        ui.label(RichText::new("Ajustes").size(16.0).strong());
+        ui.add_space(6.0);
+        ui.label(RichText::new("Tema").size(10.0).color(p.text_weak));
+        ui.horizontal(|ui| {
+            if ui.button("Claro").clicked() {
+                ui.ctx().set_theme(egui::ThemePreference::Light);
+            }
+            if ui.button("Oscuro").clicked() {
+                ui.ctx().set_theme(egui::ThemePreference::Dark);
+            }
+            if ui.button("Sistema").clicked() {
+                ui.ctx().set_theme(egui::ThemePreference::System);
+            }
+        });
+        ui.add_space(8.0);
+        ui.separator();
+        ui.label("Unidades: SI (m, m³/h, kW)");
+        ui.label(RichText::new("Idioma: español").color(p.text_weak));
+        ui.label(
+            RichText::new("Las preferencias persistentes llegan en la Fase 4.")
+                .size(9.0)
+                .color(p.text_weak),
+        );
+        ui.add_space(8.0);
+        if ui.button("Cerrar").clicked() {
+            close = true;
+        }
+    });
+    if response.should_close() {
+        close = true;
+    }
+    if close {
+        state.settings_open = false;
+    }
+}
+
 // ---------------------------------------------------------------- árbol
 
 fn browser(app: &mut App, ui: &mut egui::Ui, state: &mut State, view: Rect) {
@@ -547,6 +806,9 @@ fn viewport(app: &mut App, ui: &mut egui::Ui, state: &mut State, rect: Rect) {
             .layout(Layout::top_down(Align::Min)),
     );
     child.set_clip_rect(content);
+    if matches!(app.step, Step::Point | Step::Main) {
+        flow_banner(app, state, &mut child);
+    }
     let mut edited = false;
     match app.step {
         Step::Point => {
@@ -614,6 +876,54 @@ fn no_design(ui: &mut egui::Ui, color: Color32) {
     ui.add_space(18.0);
     ui.label(RichText::new("Sin diseño todavía.").strong());
     ui.label(RichText::new("Escribe el punto de diseño y pulsa «Generar diseño».").color(color));
+}
+
+/// El camino corto: punto → revisar → generar, siempre a la vista.
+fn flow_banner(app: &mut App, state: &mut State, ui: &mut egui::Ui) {
+    let p = theme::palette(ui.ctx());
+    ui.horizontal(|ui| {
+        let point = ui.selectable_label(
+            app.step == Step::Point,
+            RichText::new("1 · Punto").size(10.0),
+        );
+        if point.clicked() {
+            go(app, state, Step::Point);
+        }
+        ui.label(RichText::new("→").size(10.0).color(p.text_weak));
+        let review = ui.selectable_label(
+            app.step == Step::Main,
+            RichText::new("2 · Revisar").size(10.0),
+        );
+        if review.clicked() {
+            go(app, state, Step::Main);
+        }
+        ui.label(RichText::new("→").size(10.0).color(p.text_weak));
+        if ui
+            .add(egui::Button::new(RichText::new("3 · Generar").size(10.0)).frame(false))
+            .on_hover_text("Calcular el diseño completo")
+            .clicked()
+        {
+            generate(app, state);
+        }
+        if app.outcome.is_some() {
+            kit::pill(ui, "Vista previa en vivo", p.ok);
+        }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if ui
+                .add(
+                    egui::Button::new(RichText::new("Generar diseño →").strong().size(10.0))
+                        .fill(p.accent)
+                        .corner_radius(6.0),
+                )
+                .clicked()
+            {
+                generate(app, state);
+            }
+        });
+    });
+    ui.add_space(4.0);
+    ui.separator();
+    ui.add_space(4.0);
 }
 
 fn selection_bar(ui: &mut egui::Ui, view: Rect, content: Rect) {
@@ -800,6 +1110,43 @@ fn inspector(app: &mut App, ui: &mut egui::Ui, state: &mut State, view: Rect) {
 
 // ---------------------------------------------------------------- inicio
 
+fn home_card(
+    ui: &mut egui::Ui,
+    title: &str,
+    description: &str,
+    button: &str,
+    action: Act,
+    act: &mut Option<Act>,
+) {
+    let p = theme::palette(ui.ctx());
+    egui::Frame::new()
+        .fill(p.paper)
+        .stroke(Stroke::new(1.0, p.grid))
+        .corner_radius(10.0)
+        .inner_margin(egui::Margin::same(12))
+        .show(ui, |ui| {
+            ui.set_width(180.0);
+            ui.set_min_height(112.0);
+            ui.vertical(|ui| {
+                ui.label(RichText::new(title).strong().size(12.0));
+                ui.add_space(4.0);
+                ui.label(RichText::new(description).size(9.5).color(p.text_weak));
+                ui.add_space(8.0);
+                if ui
+                    .add(
+                        egui::Button::new(RichText::new(button).size(10.0))
+                            .fill(p.accent_soft)
+                            .corner_radius(6.0),
+                    )
+                    .clicked()
+                {
+                    *act = Some(action);
+                }
+            });
+        });
+    ui.add_space(8.0);
+}
+
 fn home_page(app: &mut App, ui: &mut egui::Ui, state: &mut State, content: Rect) {
     let p = theme::palette(ui.ctx());
     let mut act = None;
@@ -847,37 +1194,48 @@ fn home_page(app: &mut App, ui: &mut egui::Ui, state: &mut State, content: Rect)
                             "Usar un ejemplo",
                             "Agua, 120 m³/h, 45 m, 2900 rpm.",
                             "Cargar →",
-                            Act::Example,
+                            Act::Example("water"),
                         ),
                     ] {
-                        egui::Frame::new()
-                            .fill(p.paper)
-                            .stroke(Stroke::new(1.0, p.grid))
-                            .corner_radius(10.0)
-                            .inner_margin(egui::Margin::same(12))
-                            .show(ui, |ui| {
-                                ui.set_width(180.0);
-                                ui.set_min_height(118.0);
-                                ui.vertical(|ui| {
-                                    ui.label(RichText::new(title).strong().size(12.0));
-                                    ui.add_space(4.0);
-                                    ui.label(
-                                        RichText::new(description).size(9.5).color(p.text_weak),
-                                    );
-                                    ui.add_space(8.0);
-                                    if ui
-                                        .add(
-                                            egui::Button::new(RichText::new(button).size(10.0))
-                                                .fill(p.accent_soft)
-                                                .corner_radius(6.0),
-                                        )
-                                        .clicked()
-                                    {
-                                        act = Some(action);
-                                    }
-                                });
-                            });
-                        ui.add_space(8.0);
+                        home_card(ui, title, description, button, action, &mut act);
+                    }
+                },
+            );
+            ui.add_space(18.0);
+            ui.label(RichText::new("Plantillas").size(11.0).strong());
+            ui.label(
+                RichText::new("Un clic y el diseño queda generado.")
+                    .size(9.5)
+                    .color(p.text_weak),
+            );
+            ui.add_space(8.0);
+            ui.allocate_ui_with_layout(
+                vec2(600.0, 160.0),
+                Layout::left_to_right(Align::Min),
+                |ui| {
+                    for (title, description, preset, button) in [
+                        ("Agua caliente", "80 m³/h · 40 m · 80 °C", "hot", "Cargar →"),
+                        (
+                            "Caudal grande",
+                            "300 m³/h · 30 m · 1450 rpm",
+                            "large",
+                            "Cargar →",
+                        ),
+                        (
+                            "Altura alta",
+                            "50 m³/h · 120 m · 2900 rpm",
+                            "high",
+                            "Cargar →",
+                        ),
+                    ] {
+                        home_card(
+                            ui,
+                            title,
+                            description,
+                            button,
+                            Act::Example(preset),
+                            &mut act,
+                        );
                     }
                 },
             );
@@ -1054,7 +1412,12 @@ fn apply(app: &mut App, state: &mut State, _ctx: &egui::Context, act: Option<Act
         Act::Theme => run(app, state, "view.theme", serde_json::json!({})),
         Act::Settings => run(app, state, "app.settings", serde_json::json!({})),
         Act::Help => run(app, state, "app.help", serde_json::json!({})),
-        Act::Example => run(app, state, "design.example", serde_json::json!({})),
+        Act::Example(preset) => run(
+            app,
+            state,
+            "design.example",
+            serde_json::json!({ "preset": preset }),
+        ),
         Act::Undo => run(app, state, "edit.undo", serde_json::json!({})),
         Act::Redo => run(app, state, "edit.redo", serde_json::json!({})),
         Act::Goto(tab) => {
@@ -1113,5 +1476,51 @@ mod tests {
         }
         assert_eq!(step, Step::Performance);
         assert_eq!(seen, 5);
+    }
+
+    #[test]
+    fn search_without_a_query_returns_the_whole_catalogue() {
+        assert_eq!(search("").len(), catalogue::ALL.len());
+    }
+
+    #[test]
+    fn search_finds_by_label_and_panel() {
+        assert!(
+            search("meridiano")
+                .iter()
+                .any(|cap| cap.id == "ui.meridian.hub")
+        );
+        assert!(search("curvas").iter().any(|cap| cap.id == "ui.curves.h"));
+        assert!(
+            search("vista previa")
+                .iter()
+                .any(|cap| cap.id == "ui.report.preview")
+        );
+        assert!(search("zzzz").is_empty());
+    }
+
+    #[test]
+    fn search_lists_ready_before_planned() {
+        let hits = search("");
+        let planned = hits
+            .iter()
+            .position(|cap| !cap.status.is_ready())
+            .unwrap_or(hits.len());
+        assert!(
+            hits[..planned].iter().all(|cap| cap.status.is_ready()),
+            "una entrada planificada aparece antes que una lista"
+        );
+    }
+
+    #[test]
+    fn opening_the_palette_resets_its_query() {
+        let mut state = State {
+            palette_query: "meridiano".into(),
+            ..State::default()
+        };
+        state.open_palette();
+        assert!(state.palette_open);
+        assert!(state.palette_query.is_empty());
+        assert!(state.palette_focus);
     }
 }

@@ -392,19 +392,57 @@ fn cmd_design_generate(app: &mut App, _: &Value) -> Result<Value, String> {
     }
 }
 
-fn cmd_design_example(app: &mut App, _: &Value) -> Result<Value, String> {
+fn cmd_design_example(app: &mut App, params: &Value) -> Result<Value, String> {
+    let preset = params
+        .get("preset")
+        .and_then(Value::as_str)
+        .unwrap_or("water");
+    let (label, q, h, n, temperature, npsha) = match preset {
+        "hot" => (
+            "Agua caliente 80 °C",
+            "80 m3/h",
+            "40 m",
+            "2900 rpm",
+            "80 degC",
+            "15 m",
+        ),
+        "large" => (
+            "Caudal grande",
+            "300 m3/h",
+            "30 m",
+            "1450 rpm",
+            "20 degC",
+            "15 m",
+        ),
+        "high" => (
+            "Altura alta",
+            "50 m3/h",
+            "120 m",
+            "2900 rpm",
+            "20 degC",
+            "15 m",
+        ),
+        _ => (
+            "Agua 120 m³/h a 45 m",
+            "120 m3/h",
+            "45 m",
+            "2900 rpm",
+            "20 degC",
+            "15 m",
+        ),
+    };
     let example = Inputs {
-        q: "120 m3/h".to_string(),
-        h: "45 m".to_string(),
-        n: "2900 rpm".to_string(),
-        npsha: "15 m".to_string(),
-        temperature_c: "20 degC".to_string(),
+        q: q.to_string(),
+        h: h.to_string(),
+        n: n.to_string(),
+        npsha: npsha.to_string(),
+        temperature_c: temperature.to_string(),
         ..app.session.inputs.clone()
     };
     app.session.inputs = example;
     app.session.edited();
     let result = cmd_design_generate(app, &json!({}))?;
-    app.craft.status = Some("Ejemplo cargado: agua, 120 m³/h, 45 m, 2900 rpm".to_string());
+    app.craft.status = Some(format!("Plantilla cargada: {label}"));
     Ok(result)
 }
 
@@ -506,7 +544,8 @@ fn cmd_app_help(app: &mut App, _: &Value) -> Result<Value, String> {
 }
 
 fn cmd_app_settings(app: &mut App, _: &Value) -> Result<Value, String> {
-    app.craft.status = Some("Ajustes: unidades, tema e idioma (Fase 2)".to_string());
+    app.craft.settings_open = true;
+    app.craft.status = None;
     Ok(json!({ "status": "ajustes" }))
 }
 

@@ -54,8 +54,8 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui, view: egui::Rect) {
                     (
                         1,
                         regular::CUBE,
-                        "Geometry",
-                        if has_project { "2" } else { "0" },
+                        "Rodete",
+                        if has_project { "1" } else { "0" },
                     ),
                     (
                         1,

@@ -7,7 +7,7 @@ use hm_design::geometry;
 use hm_design::{DesignInput, DesignResult, design, water_density};
 use hm_units::{Quantity, parse_unit};
 
-use crate::mesh::{self, PumpMesh};
+use crate::mesh::{self, ImpellerMesh};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct DesignPoint {
@@ -171,7 +171,7 @@ pub(crate) struct DesignOutcome {
     pub point: DesignPoint,
     pub name: String,
     pub result: DesignResult,
-    pub mesh: Arc<PumpMesh>,
+    pub mesh: Arc<ImpellerMesh>,
     pub warnings: Vec<String>,
 }
 
@@ -227,7 +227,7 @@ pub(crate) fn generate(point: &DesignPoint) -> Result<DesignOutcome, Vec<String>
 
     let result = design(&input).map_err(|error| vec![error.to_string()])?;
     let geometry = geometry::geometry(&input, &result).map_err(|error| vec![error.to_string()])?;
-    let mesh = Arc::new(mesh::pump(&result, &geometry));
+    let mesh = Arc::new(mesh::impeller(&result, &geometry));
     let warnings = result
         .diagnostics
         .iter()

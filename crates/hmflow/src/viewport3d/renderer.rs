@@ -8,7 +8,7 @@ use eframe::egui_wgpu::{self, wgpu};
 use wgpu::util::DeviceExt;
 
 use super::grid::{self, Vertex};
-use crate::mesh::{MeshVertex, PumpMesh};
+use crate::mesh::{ImpellerMesh, MeshVertex};
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -213,7 +213,7 @@ impl SceneResources {
 pub(crate) struct SceneCallback {
     pub view_proj: [[f32; 4]; 4],
     pub camera: [f32; 3],
-    pub mesh: Option<Arc<PumpMesh>>,
+    pub mesh: Option<Arc<ImpellerMesh>>,
     pub generation: u64,
 }
 

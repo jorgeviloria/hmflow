@@ -19,11 +19,11 @@ use egui::{Align2, FontId, Rect, RichText, Sense, pos2, vec2};
 use egui_phosphor::regular;
 
 use crate::kit::{self, tokens};
-use crate::mesh::PumpMesh;
+use crate::mesh::ImpellerMesh;
 use camera::Camera;
 
 pub(crate) struct View<'a> {
-    pub mesh: Option<&'a Arc<PumpMesh>>,
+    pub mesh: Option<&'a Arc<ImpellerMesh>>,
     pub generation: u64,
     pub grid: bool,
     pub overlays: bool,
@@ -146,7 +146,7 @@ fn navigation_bar(
     ui: &mut egui::Ui,
     view: Rect,
     camera: &mut Camera,
-    mesh: Option<&Arc<PumpMesh>>,
+    mesh: Option<&Arc<ImpellerMesh>>,
 ) {
     let t = tokens::of(ui.ctx());
     let width = 270.0;

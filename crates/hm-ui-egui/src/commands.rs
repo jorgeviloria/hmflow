@@ -156,6 +156,18 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         run: cmd_app_wizard,
     },
     CommandSpec {
+        id: "app.report",
+        label: "Informe",
+        effect: Effect::Ui,
+        run: cmd_app_report,
+    },
+    CommandSpec {
+        id: "app.diagnostics",
+        label: "Diagnósticos",
+        effect: Effect::Ui,
+        run: cmd_app_diagnostics,
+    },
+    CommandSpec {
         id: "app.search",
         label: "Buscar",
         effect: Effect::Ui,
@@ -563,6 +575,18 @@ fn cmd_app_wizard(app: &mut App, _: &Value) -> Result<Value, String> {
     Ok(json!({ "status": "wizard" }))
 }
 
+fn cmd_app_report(app: &mut App, _: &Value) -> Result<Value, String> {
+    app.craft.report_open = true;
+    app.craft.status = None;
+    Ok(json!({ "status": "informe" }))
+}
+
+fn cmd_app_diagnostics(app: &mut App, _: &Value) -> Result<Value, String> {
+    app.craft.diagnostics_open = true;
+    app.craft.status = None;
+    Ok(json!({ "status": "diagnósticos" }))
+}
+
 fn cmd_app_search(app: &mut App, _: &Value) -> Result<Value, String> {
     app.craft.palette_open = true;
     app.craft.palette_query.clear();
@@ -572,10 +596,50 @@ fn cmd_app_search(app: &mut App, _: &Value) -> Result<Value, String> {
 }
 
 fn cmd_edit_undo(app: &mut App, _: &Value) -> Result<Value, String> {
+    if app.step == Step::Meridian {
+        if app.meridian_history.undo(&mut app.session.inputs.meridian) {
+            app.session.edited();
+            app.recompute();
+            app.craft.status = Some("Deshecho en el meridiano".to_string());
+            return Ok(json!({ "undone": "meridian" }));
+        }
+        return Err("No hay nada que deshacer en el meridiano".to_string());
+    }
+    if app.step == Step::Blade {
+        let current = crate::blade_beta::BetaSnapshot::of(&app.session.inputs);
+        if let Some(previous) = app.beta_history.undo(&current) {
+            previous.apply(&mut app.session.inputs);
+            app.session.edited();
+            app.recompute();
+            app.craft.status = Some("Deshecho en el álabe".to_string());
+            return Ok(json!({ "undone": "blade" }));
+        }
+        return Err("No hay nada que deshacer en el álabe".to_string());
+    }
     undo(app)
 }
 
 fn cmd_edit_redo(app: &mut App, _: &Value) -> Result<Value, String> {
+    if app.step == Step::Meridian {
+        if app.meridian_history.redo(&mut app.session.inputs.meridian) {
+            app.session.edited();
+            app.recompute();
+            app.craft.status = Some("Rehecho en el meridiano".to_string());
+            return Ok(json!({ "redone": "meridian" }));
+        }
+        return Err("No hay nada que rehacer en el meridiano".to_string());
+    }
+    if app.step == Step::Blade {
+        let current = crate::blade_beta::BetaSnapshot::of(&app.session.inputs);
+        if let Some(next) = app.beta_history.redo(&current) {
+            next.apply(&mut app.session.inputs);
+            app.session.edited();
+            app.recompute();
+            app.craft.status = Some("Rehecho en el álabe".to_string());
+            return Ok(json!({ "redone": "blade" }));
+        }
+        return Err("No hay nada que rehacer en el álabe".to_string());
+    }
     redo(app)
 }
 
@@ -660,5 +724,14 @@ mod tests {
         assert!(app.craft.wizard_open);
         assert_eq!(app.craft.wizard_step, 1);
         assert!(!app.craft.home);
+    }
+
+    #[test]
+    fn report_and_diagnostics_commands_open_their_windows() {
+        let mut app = app();
+        execute(&mut app, "app.report", json!({})).unwrap();
+        assert!(app.craft.report_open);
+        execute(&mut app, "app.diagnostics", json!({})).unwrap();
+        assert!(app.craft.diagnostics_open);
     }
 }

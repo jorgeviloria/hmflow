@@ -164,6 +164,14 @@ impl App {
             app.craft.wizard_step = step.parse().unwrap_or(1);
             app.craft.home = false;
         }
+        if std::env::var_os("HMF_REPORT").is_some() {
+            app.craft.report_open = true;
+            app.craft.home = false;
+        }
+        if std::env::var_os("HMF_DIAGNOSTICS").is_some() {
+            app.craft.diagnostics_open = true;
+            app.craft.home = false;
+        }
         // Solo para las capturas: `HMF_MERIDIAN="hub_diameter=0 mm;edge_hub=0.4"`.
         if let Ok(text) = std::env::var("HMF_MERIDIAN") {
             let boxes = &mut app.session.inputs.meridian;
@@ -251,6 +259,8 @@ impl App {
             "inspector": self.craft.show_inspector,
             "palette": self.craft.palette_open,
             "settings": self.craft.settings_open,
+            "report": self.craft.report_open,
+            "diagnostics": self.craft.diagnostics_open,
             "outcome": self.outcome.is_some(),
             "journal": self.journal.len(),
             "undo": self.journal.can_undo(),

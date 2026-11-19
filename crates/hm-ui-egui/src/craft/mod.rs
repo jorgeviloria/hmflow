@@ -14,7 +14,7 @@ use egui_phosphor::regular;
 
 use crate::catalogue::{self, Tab};
 use crate::model::{Field, Outcome};
-use crate::steps::{Step, step_state, step_summary, step_tooltip};
+use crate::steps::{Step, step_of_code, step_state, step_summary, step_tooltip};
 use crate::theme;
 use crate::{App, blade_beta, commands, curves, icons, inputs, meridian, plan, ribbon, summary};
 
@@ -44,6 +44,8 @@ pub(crate) struct State {
     pub settings_open: bool,
     pub wizard_open: bool,
     pub wizard_step: u8,
+    pub report_open: bool,
+    pub diagnostics_open: bool,
 }
 
 impl Default for State {
@@ -65,6 +67,8 @@ impl Default for State {
             settings_open: false,
             wizard_open: false,
             wizard_step: 1,
+            report_open: false,
+            diagnostics_open: false,
         }
     }
 }
@@ -111,6 +115,8 @@ pub(crate) fn ui(app: &mut App, ui: &mut egui::Ui) {
     palette(app, ui, &mut state);
     settings(app, ui, &mut state);
     wizard(app, ui, &mut state);
+    report(app, ui, &mut state);
+    diagnostics(app, ui, &mut state);
     sync_prefs(app, &state, ui.ctx());
     app.craft = state;
 }
@@ -889,6 +895,18 @@ fn browser(app: &mut App, ui: &mut egui::Ui, state: &mut State, view: Rect) {
                 state.tab = Tab::from_step(next);
             }
         }
+        let count = app.step_diagnostics().map(|items| items.len()).unwrap_or(0) + app.errors.len();
+        let label = if count == 0 {
+            "Sin diagnósticos".to_string()
+        } else {
+            format!("{}  {count} diagnósticos", regular::WARNING)
+        };
+        if ui
+            .add(egui::Button::new(RichText::new(label).size(9.0)).frame(false))
+            .clicked()
+        {
+            run(app, state, "app.diagnostics", serde_json::json!({}));
+        }
     });
 }
 
@@ -1599,6 +1617,310 @@ fn wizard(app: &mut App, ui: &mut egui::Ui, state: &mut State) {
     }
 }
 
+/// Vista previa del informe: lee el mismo JSON que se exporta.
+fn report(app: &mut App, ui: &mut egui::Ui, state: &mut State) {
+    if !state.report_open {
+        return;
+    }
+    let p = theme::palette(ui.ctx());
+    let mut close = false;
+    let mut export = false;
+    let mut copy = false;
+    let json = app.session.export_json();
+    let report: Result<serde_json::Value, String> = match &json {
+        Ok(text) => serde_json::from_str(text).map_err(|error| error.to_string()),
+        Err(error) => Err(error.clone()),
+    };
+    let title = app.session.project_name();
+    let response = egui::Modal::new(egui::Id::unique("craft_report")).show(ui.ctx(), |ui| {
+        ui.set_width(760.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Informe").size(16.0).strong());
+            ui.label(RichText::new(title.clone()).size(10.0).color(p.text_weak));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.button("Cerrar").clicked() {
+                    close = true;
+                }
+            });
+        });
+        ui.separator();
+        egui::ScrollArea::vertical()
+            .id_salt("craft_report_scroll")
+            .max_height(560.0)
+            .show(ui, |ui| match &report {
+                Ok(report) => report_contents(ui, report),
+                Err(error) => {
+                    ui.label(
+                        RichText::new("No se pudo armar el informe.")
+                            .strong()
+                            .color(p.error),
+                    );
+                    ui.label(RichText::new(error).size(10.0).color(p.text_weak));
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new("Corrige el punto de diseño y vuelve a intentarlo.")
+                            .size(9.5)
+                            .color(p.text_weak),
+                    );
+                }
+            });
+        ui.separator();
+        ui.horizontal(|ui| {
+            if ui
+                .add(
+                    egui::Button::new(RichText::new("Exportar informe").strong())
+                        .fill(p.accent)
+                        .corner_radius(6.0),
+                )
+                .clicked()
+            {
+                export = true;
+            }
+            if ui.button("Copiar JSON").clicked() {
+                copy = true;
+            }
+        });
+    });
+    if response.should_close() {
+        close = true;
+    }
+    if copy && let Ok(text) = &json {
+        ui.ctx().copy_text(text.clone());
+        state.status = Some("Informe copiado al portapapeles".to_string());
+    }
+    if export {
+        run(app, state, "file.export_report", serde_json::json!({}));
+    }
+    if close {
+        state.report_open = false;
+    }
+}
+
+fn report_contents(ui: &mut egui::Ui, report: &serde_json::Value) {
+    let p = theme::palette(ui.ctx());
+    if let Some(method) = report.get("method").and_then(serde_json::Value::as_str) {
+        ui.label(
+            RichText::new(format!("Método {method}"))
+                .size(9.5)
+                .color(p.text_weak),
+        );
+    }
+    report_map(ui, "Punto de operación", report.get("input"));
+    report_map(ui, "Selecciones", report.get("selection"));
+    report_map(ui, "Resultados", report.get("results"));
+    if let Some(curve) = report.get("curve").and_then(serde_json::Value::as_array) {
+        ui.add_space(4.0);
+        ui.label(RichText::new("Curva").strong().size(10.0));
+        ui.label(
+            RichText::new(format!("{} puntos", curve.len()))
+                .size(9.5)
+                .color(p.text_weak),
+        );
+    }
+    ui.add_space(4.0);
+    ui.label(RichText::new("Diagnósticos").strong().size(10.0));
+    let empty = report
+        .get("diagnostics")
+        .and_then(serde_json::Value::as_array)
+        .is_none_or(|items| items.is_empty());
+    if empty {
+        ui.label(RichText::new("Sin avisos.").size(9.5).color(p.ok));
+    } else if let Some(items) = report
+        .get("diagnostics")
+        .and_then(serde_json::Value::as_array)
+    {
+        for item in items {
+            let code = item
+                .get("code")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("");
+            let message = item
+                .get("message")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("");
+            ui.label(
+                RichText::new(format!("{code}  {message}"))
+                    .size(9.5)
+                    .color(p.text),
+            );
+        }
+    }
+}
+
+fn report_map(ui: &mut egui::Ui, title: &str, value: Option<&serde_json::Value>) {
+    let Some(map) = value.and_then(serde_json::Value::as_object) else {
+        return;
+    };
+    if map.is_empty() {
+        return;
+    }
+    let p = theme::palette(ui.ctx());
+    ui.add_space(4.0);
+    ui.label(RichText::new(title).strong().size(10.0));
+    egui::Grid::new(ui.scope_id().with(title))
+        .num_columns(4)
+        .spacing([8.0, 2.0])
+        .show(ui, |ui| {
+            let items: Vec<_> = map.iter().collect();
+            for (index, (key, measure)) in items.iter().enumerate() {
+                ui.label(RichText::new(*key).size(9.0).color(p.text_weak));
+                ui.label(RichText::new(measure_text(measure)).size(9.5));
+                if index % 2 == 1 {
+                    ui.end_row();
+                }
+            }
+            if items.len() % 2 == 1 {
+                ui.end_row();
+            }
+        });
+}
+
+fn measure_text(measure: &serde_json::Value) -> String {
+    let Some(value) = measure.get("value").and_then(serde_json::Value::as_f64) else {
+        return "—".to_string();
+    };
+    let unit = measure
+        .get("unit")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+    match unit {
+        "m" if value.abs() < 1.0 => format!("{:.2} mm", value * 1000.0),
+        "m" => format!("{value:.3} m"),
+        "m3/s" => format!("{:.2} m³/h", value * 3600.0),
+        "m2" => format!("{:.1} mm²", value * 1e6),
+        "1/s" => format!("{:.0} rpm", value * 60.0),
+        "W" => format!("{:.2} kW", value / 1000.0),
+        "Pa" => format!("{:.2} MPa", value / 1e6),
+        "rad" => format!("{:.2}°", value.to_degrees()),
+        "1" => format!("{value:.4}"),
+        _ => format!("{value:.4} {unit}"),
+    }
+}
+
+/// Todos los avisos, con su paso y su código.
+fn diagnostics(app: &mut App, ui: &mut egui::Ui, state: &mut State) {
+    if !state.diagnostics_open {
+        return;
+    }
+    let p = theme::palette(ui.ctx());
+    let diagnostics: Vec<hm_core::Diagnostic> = app
+        .step_diagnostics()
+        .map(|items| items.to_vec())
+        .unwrap_or_default();
+    let field_errors = app.errors.clone();
+    let mut close = false;
+    let mut go_step = None;
+    let mut recalc = false;
+    let total = diagnostics.len() + field_errors.len();
+    let response = egui::Modal::new(egui::Id::unique("craft_diagnostics")).show(ui.ctx(), |ui| {
+        ui.set_width(620.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Diagnósticos").size(16.0).strong());
+            ui.label(
+                RichText::new(format!("{total} diagnósticos"))
+                    .size(10.0)
+                    .color(p.text_weak),
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.button("Cerrar").clicked() {
+                    close = true;
+                }
+            });
+        });
+        ui.separator();
+        egui::ScrollArea::vertical()
+            .id_salt("craft_diagnostics_scroll")
+            .max_height(500.0)
+            .show(ui, |ui| {
+                if total == 0 {
+                    ui.add_space(8.0);
+                    ui.label(
+                        RichText::new(format!("{}  Sin avisos", icons::OK))
+                            .color(p.ok)
+                            .strong(),
+                    );
+                    ui.label(
+                        RichText::new("El diseño está limpio con las entradas actuales.")
+                            .size(9.5)
+                            .color(p.text_weak),
+                    );
+                    return;
+                }
+                for diagnostic in &diagnostics {
+                    let (icon, color) = if diagnostic.is_error() {
+                        (icons::ERROR, p.error)
+                    } else if diagnostic.severity == hm_core::Severity::Warning {
+                        (icons::WARNING, p.warn)
+                    } else {
+                        (icons::INFO, p.text_weak)
+                    };
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(icon).color(color));
+                        ui.label(
+                            RichText::new(&diagnostic.code)
+                                .monospace()
+                                .size(9.0)
+                                .color(p.text_weak),
+                        );
+                    });
+                    ui.label(RichText::new(&diagnostic.message).size(10.0));
+                    if let Some(hint) = &diagnostic.hint {
+                        ui.label(RichText::new(hint).size(9.0).color(p.text_weak));
+                    }
+                    if ui
+                        .add(egui::Button::new(RichText::new("Ir al paso").size(9.0)).frame(false))
+                        .clicked()
+                    {
+                        go_step = Some(step_of_code(&diagnostic.code));
+                    }
+                    ui.separator();
+                }
+                for (field, message) in &field_errors {
+                    ui.label(
+                        RichText::new(format!("{field:?}: {message}"))
+                            .size(9.5)
+                            .color(p.error),
+                    );
+                    if ui
+                        .add(
+                            egui::Button::new(RichText::new("Corregir el punto").size(9.0))
+                                .frame(false),
+                        )
+                        .clicked()
+                    {
+                        go_step = Some(Step::Point);
+                    }
+                    ui.separator();
+                }
+            });
+        ui.separator();
+        ui.horizontal(|ui| {
+            if ui.button("Recalcular").clicked() {
+                recalc = true;
+            }
+            ui.label(
+                RichText::new("Los avisos de campo se corrigen en el punto de diseño.")
+                    .size(8.5)
+                    .color(p.text_weak),
+            );
+        });
+    });
+    if response.should_close() {
+        close = true;
+    }
+    if let Some(step) = go_step {
+        state.diagnostics_open = false;
+        go(app, state, step);
+    }
+    if recalc {
+        state.diagnostics_open = false;
+        generate(app, state);
+    }
+    if close {
+        state.diagnostics_open = false;
+    }
+}
+
 // ---------------------------------------------------------------- inicio
 
 fn home_card(
@@ -1811,7 +2133,16 @@ fn status_line(app: &App, state: &State) -> String {
         .iter()
         .filter(|diagnostic| diagnostic.is_error())
         .count();
-    line.push_str(&format!(" · {errors} errores · {warnings} avisos"));
+    let infos = outcome
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| {
+            !diagnostic.is_error() && diagnostic.severity != hm_core::Severity::Warning
+        })
+        .count();
+    line.push_str(&format!(
+        " · {errors} errores · {warnings} avisos · {infos} notas"
+    ));
     line.push_str(&format!(" · {}", state.units));
     line
 }

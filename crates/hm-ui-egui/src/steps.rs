@@ -39,20 +39,38 @@ impl Step {
             Step::Performance => "Prestaciones",
         }
     }
+
+    /// Identificador estable para comandos, `HMF_TAB` y scripts.
+    pub(crate) fn id(self) -> &'static str {
+        match self {
+            Step::Point => "point",
+            Step::Main => "main",
+            Step::Meridian => "meridian",
+            Step::Blade => "blade",
+            Step::Plan => "plan",
+            Step::Performance => "performance",
+        }
+    }
+
+    /// El paso de un identificador, con los alias antiguos de `HMF_TAB`.
+    pub(crate) fn from_id(id: &str) -> Option<Self> {
+        match id {
+            "point" => Some(Step::Point),
+            "main" | "summary" => Some(Step::Main),
+            "meridian" => Some(Step::Meridian),
+            "blade" | "geometry" | "alabe" => Some(Step::Blade),
+            "plan" => Some(Step::Plan),
+            "performance" | "curves" | "prestaciones" => Some(Step::Performance),
+            _ => None,
+        }
+    }
 }
 
 /// Valor de `HMF_TAB` → paso. Los nombres de las pestañas antiguas siguen
 /// valiendo; sin variable (o con un valor desconocido) abre las dimensiones
 /// principales, como antes abría el Resumen.
 pub(crate) fn step_from_env(value: Option<&str>) -> Step {
-    match value {
-        Some("point") => Step::Point,
-        Some("meridian") => Step::Meridian,
-        Some("blade" | "geometry") => Step::Blade,
-        Some("plan") => Step::Plan,
-        Some("performance" | "curves") => Step::Performance,
-        _ => Step::Main,
-    }
+    value.and_then(Step::from_id).unwrap_or(Step::Main)
 }
 
 /// El paso al que pertenece un código de diagnóstico. Un código que no está

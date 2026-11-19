@@ -1,0 +1,599 @@
+//! Comandos y journal de la ventana.
+//!
+//! Cada acción de la interfaz pasa por [`execute`]: un identificador estable y
+//! parámetros JSON. Los comandos que cambian el proyecto guardan una
+//! instantánea antes y después, que es lo que hace posible deshacer y rehacer
+//! sin escribir un inverso para cada uno.
+
+use std::path::Path;
+
+use serde_json::{Value, json};
+
+use crate::App;
+use crate::catalogue::Tab;
+use crate::model::{FieldErrors, Inputs, Outcome};
+use crate::session::Session;
+use crate::steps::Step;
+
+/// Qué hace un comando sobre el proyecto.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Effect {
+    /// Solo mueve la ventana o el foco. No entra en el journal.
+    Ui,
+    /// Cambia el proyecto, las entradas o el archivo. Se puede deshacer.
+    Mutate,
+}
+
+/// La descripción de un comando.
+pub(crate) struct CommandSpec {
+    pub(crate) id: &'static str,
+    #[allow(dead_code, reason = "el buscador de la Fase 2 usará la etiqueta")]
+    pub(crate) label: &'static str,
+    pub(crate) effect: Effect,
+    pub(crate) run: fn(&mut App, &Value) -> Result<Value, String>,
+}
+
+impl CommandSpec {
+    pub(crate) fn is_mutating(&self) -> bool {
+        self.effect == Effect::Mutate
+    }
+}
+
+/// Todos los comandos que la ventana puede ejecutar.
+pub(crate) static COMMANDS: &[CommandSpec] = &[
+    CommandSpec {
+        id: "file.new",
+        label: "Nuevo",
+        effect: Effect::Mutate,
+        run: cmd_file_new,
+    },
+    CommandSpec {
+        id: "file.open",
+        label: "Abrir",
+        effect: Effect::Mutate,
+        run: cmd_file_open,
+    },
+    CommandSpec {
+        id: "file.save",
+        label: "Guardar",
+        effect: Effect::Mutate,
+        run: cmd_file_save,
+    },
+    CommandSpec {
+        id: "file.save_as",
+        label: "Guardar como",
+        effect: Effect::Mutate,
+        run: cmd_file_save_as,
+    },
+    CommandSpec {
+        id: "file.export_report",
+        label: "Exportar informe",
+        effect: Effect::Mutate,
+        run: cmd_export_report,
+    },
+    CommandSpec {
+        id: "file.export_geometry",
+        label: "Exportar geometría",
+        effect: Effect::Mutate,
+        run: cmd_export_geometry,
+    },
+    CommandSpec {
+        id: "file.export_meridian",
+        label: "Exportar meridiano",
+        effect: Effect::Mutate,
+        run: cmd_export_meridian,
+    },
+    CommandSpec {
+        id: "design.generate",
+        label: "Generar diseño",
+        effect: Effect::Mutate,
+        run: cmd_design_generate,
+    },
+    CommandSpec {
+        id: "design.example",
+        label: "Cargar ejemplo",
+        effect: Effect::Mutate,
+        run: cmd_design_example,
+    },
+    CommandSpec {
+        id: "input.set",
+        label: "Editar un campo",
+        effect: Effect::Mutate,
+        run: cmd_input_set,
+    },
+    CommandSpec {
+        id: "view.step",
+        label: "Ir a un paso",
+        effect: Effect::Ui,
+        run: cmd_view_step,
+    },
+    CommandSpec {
+        id: "view.tab",
+        label: "Ir a una pestaña",
+        effect: Effect::Ui,
+        run: cmd_view_tab,
+    },
+    CommandSpec {
+        id: "view.home",
+        label: "Inicio",
+        effect: Effect::Ui,
+        run: cmd_view_home,
+    },
+    CommandSpec {
+        id: "view.browser",
+        label: "Árbol del proyecto",
+        effect: Effect::Ui,
+        run: cmd_view_browser,
+    },
+    CommandSpec {
+        id: "view.inspector",
+        label: "Inspector",
+        effect: Effect::Ui,
+        run: cmd_view_inspector,
+    },
+    CommandSpec {
+        id: "view.theme",
+        label: "Tema",
+        effect: Effect::Ui,
+        run: cmd_view_theme,
+    },
+    CommandSpec {
+        id: "app.help",
+        label: "Ayuda",
+        effect: Effect::Ui,
+        run: cmd_app_help,
+    },
+    CommandSpec {
+        id: "app.settings",
+        label: "Ajustes",
+        effect: Effect::Ui,
+        run: cmd_app_settings,
+    },
+    CommandSpec {
+        id: "app.search",
+        label: "Buscar",
+        effect: Effect::Ui,
+        run: cmd_app_search,
+    },
+    CommandSpec {
+        id: "edit.undo",
+        label: "Deshacer",
+        effect: Effect::Ui,
+        run: cmd_edit_undo,
+    },
+    CommandSpec {
+        id: "edit.redo",
+        label: "Rehacer",
+        effect: Effect::Ui,
+        run: cmd_edit_redo,
+    },
+];
+
+pub(crate) fn find(id: &str) -> Option<&'static CommandSpec> {
+    COMMANDS.iter().find(|command| command.id == id)
+}
+
+pub(crate) fn execute(app: &mut App, id: &str, params: Value) -> Result<Value, String> {
+    let command = find(id).ok_or_else(|| format!("comando desconocido: {id}"))?;
+    if !command.is_mutating() {
+        return (command.run)(app, &params);
+    }
+    let before = Snapshot::take(app);
+    let value = (command.run)(app, &params)?;
+    let after = Snapshot::take(app);
+    app.journal.push(Entry {
+        id: command.id,
+        params,
+        before,
+        after,
+    });
+    Ok(value)
+}
+
+// ---------------------------------------------------------------- journal
+
+/// Una entrada del journal: el comando y las dos orillas del cambio.
+#[derive(Clone)]
+struct Entry {
+    id: &'static str,
+    #[allow(dead_code, reason = "se guarda para el timeline y los scripts")]
+    params: Value,
+    before: Snapshot,
+    after: Snapshot,
+}
+
+/// Una copia de lo que un comando puede cambiar.
+#[derive(Clone)]
+struct Snapshot {
+    session: Session,
+    outcome: Option<Outcome>,
+    errors: FieldErrors,
+    selected: &'static str,
+    step: Step,
+    tab: Tab,
+    home: bool,
+}
+
+impl Snapshot {
+    fn take(app: &App) -> Self {
+        Self {
+            session: app.session.clone(),
+            outcome: app.outcome.clone(),
+            errors: app.errors.clone(),
+            selected: app.selected,
+            step: app.step,
+            tab: app.craft.tab,
+            home: app.craft.home,
+        }
+    }
+
+    fn restore(self, app: &mut App) {
+        app.session = self.session;
+        app.outcome = self.outcome;
+        app.errors = self.errors;
+        app.selected = self.selected;
+        app.step = self.step;
+        app.craft.tab = self.tab;
+        app.craft.home = self.home;
+    }
+}
+
+/// Deshacer y rehacer de la ventana. El estado es pequeño (un `.hmf`), así que
+/// guardar instantáneas es más simple y más seguro que escribir inversos.
+#[derive(Default)]
+pub(crate) struct Journal {
+    entries: Vec<Entry>,
+    cursor: usize,
+}
+
+/// Cuántos comandos se recuerdan.
+const MAX_ENTRIES: usize = 100;
+
+impl Journal {
+    fn push(&mut self, entry: Entry) {
+        if self.entries.len() >= MAX_ENTRIES {
+            self.entries.remove(0);
+            self.cursor = self.cursor.saturating_sub(1);
+        }
+        self.entries.truncate(self.cursor);
+        self.entries.push(entry);
+        self.cursor = self.entries.len();
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub(crate) fn can_undo(&self) -> bool {
+        self.cursor > 0
+    }
+
+    pub(crate) fn can_redo(&self) -> bool {
+        self.cursor < self.entries.len()
+    }
+
+    fn undo(&mut self) -> Option<Entry> {
+        if self.cursor == 0 {
+            return None;
+        }
+        self.cursor -= 1;
+        self.entries.get(self.cursor).cloned()
+    }
+
+    fn redo(&mut self) -> Option<Entry> {
+        if self.cursor >= self.entries.len() {
+            return None;
+        }
+        let entry = self.entries.get(self.cursor).cloned();
+        self.cursor += 1;
+        entry
+    }
+}
+
+fn undo(app: &mut App) -> Result<Value, String> {
+    let entry = app
+        .journal
+        .undo()
+        .ok_or_else(|| "No hay nada que deshacer".to_string())?;
+    let id = entry.id;
+    entry.before.restore(app);
+    app.craft.status = Some(format!("Deshecho: {id}"));
+    Ok(json!({ "undone": id }))
+}
+
+fn redo(app: &mut App) -> Result<Value, String> {
+    let entry = app
+        .journal
+        .redo()
+        .ok_or_else(|| "No hay nada que rehacer".to_string())?;
+    let id = entry.id;
+    entry.after.restore(app);
+    app.craft.status = Some(format!("Rehecho: {id}"));
+    Ok(json!({ "redone": id }))
+}
+
+// ---------------------------------------------------------------- comandos
+
+fn cmd_file_new(app: &mut App, _: &Value) -> Result<Value, String> {
+    crate::bar::apply_new(app);
+    app.step = Step::Point;
+    app.craft.tab = Tab::Punto;
+    app.craft.home = false;
+    app.craft.status = Some("Proyecto nuevo".to_string());
+    Ok(json!({ "status": "nuevo" }))
+}
+
+fn cmd_file_open(app: &mut App, params: &Value) -> Result<Value, String> {
+    if let Some(path) = params.get("path").and_then(Value::as_str) {
+        if app.session.open_path(Path::new(path)) {
+            app.recompute();
+            app.craft.home = false;
+            app.craft.status = Some(format!("Abierto: {path}"));
+            return Ok(json!({ "opened": path }));
+        }
+        return Err(app
+            .session
+            .notice
+            .clone()
+            .unwrap_or_else(|| format!("No se pudo abrir {path}")));
+    }
+    crate::bar::choose_and_open(app);
+    app.craft.home = false;
+    Ok(json!({ "status": "abrir" }))
+}
+
+fn cmd_file_save(app: &mut App, params: &Value) -> Result<Value, String> {
+    if let Some(path) = params.get("path").and_then(Value::as_str) {
+        app.session
+            .save_to(Path::new(path))
+            .map_err(|error| error.to_string())?;
+        app.recompute();
+        app.craft.status = Some(format!("Guardado: {path}"));
+        return Ok(json!({ "saved": path }));
+    }
+    crate::bar::save(app);
+    Ok(json!({ "status": "guardar" }))
+}
+
+fn cmd_file_save_as(app: &mut App, _: &Value) -> Result<Value, String> {
+    crate::bar::choose_and_save(app);
+    Ok(json!({ "status": "guardar como" }))
+}
+
+fn cmd_export_report(app: &mut App, _: &Value) -> Result<Value, String> {
+    crate::bar::choose_and_export(app);
+    Ok(json!({ "status": "exportar informe" }))
+}
+
+fn cmd_export_geometry(app: &mut App, _: &Value) -> Result<Value, String> {
+    crate::bar::choose_and_export_geometry(app);
+    Ok(json!({ "status": "exportar geometría" }))
+}
+
+fn cmd_export_meridian(app: &mut App, _: &Value) -> Result<Value, String> {
+    crate::bar::choose_and_export_meridian(app);
+    Ok(json!({ "status": "exportar meridiano" }))
+}
+
+fn cmd_design_generate(app: &mut App, _: &Value) -> Result<Value, String> {
+    app.recompute();
+    app.craft.home = false;
+    let ok = app.outcome.is_some() && app.errors.is_empty() && !app.stale();
+    if ok {
+        app.step = Step::Main;
+        app.craft.tab = Tab::Dimensiones;
+        app.craft.status = Some("Diseño generado · siguiente: revisa las dimensiones".to_string());
+        Ok(json!({ "ok": true, "step": "main" }))
+    } else {
+        app.step = Step::Point;
+        app.craft.tab = Tab::Punto;
+        app.craft.status = Some("Faltan datos: corrige los campos marcados".to_string());
+        Ok(json!({ "ok": false, "step": "point" }))
+    }
+}
+
+fn cmd_design_example(app: &mut App, _: &Value) -> Result<Value, String> {
+    let example = Inputs {
+        q: "120 m3/h".to_string(),
+        h: "45 m".to_string(),
+        n: "2900 rpm".to_string(),
+        npsha: "15 m".to_string(),
+        temperature_c: "20 degC".to_string(),
+        ..app.session.inputs.clone()
+    };
+    app.session.inputs = example;
+    app.session.edited();
+    let result = cmd_design_generate(app, &json!({}))?;
+    app.craft.status = Some("Ejemplo cargado: agua, 120 m³/h, 45 m, 2900 rpm".to_string());
+    Ok(result)
+}
+
+fn cmd_input_set(app: &mut App, params: &Value) -> Result<Value, String> {
+    let field = params
+        .get("field")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "falta `field`".to_string())?;
+    let value = params
+        .get("value")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "falta `value`".to_string())?;
+    set_input(&mut app.session.inputs, field, value)?;
+    app.session.edited();
+    app.recompute();
+    Ok(json!({ "field": field, "value": value }))
+}
+
+fn set_input(inputs: &mut Inputs, field: &str, value: &str) -> Result<(), String> {
+    let target = match field {
+        "q" => &mut inputs.q,
+        "h" => &mut inputs.h,
+        "n" => &mut inputs.n,
+        "temperature_c" | "temperature" => &mut inputs.temperature_c,
+        "eta_m" => &mut inputs.eta_m,
+        "npsha" => &mut inputs.npsha,
+        "suction_pressure" => &mut inputs.suction_pressure,
+        "suction_height" => &mut inputs.suction_height,
+        "suction_losses" => &mut inputs.suction_losses,
+        "suction_vapor" => &mut inputs.suction_vapor,
+        "phi" => &mut inputs.phi,
+        "blade_count" => &mut inputs.blade_count,
+        "beta2" => &mut inputs.beta2,
+        "roughness" => &mut inputs.roughness,
+        "incidence" => &mut inputs.incidence,
+        "beta_bow1" => &mut inputs.beta_bow1,
+        "beta_bow2" => &mut inputs.beta_bow2,
+        other => return Err(format!("campo desconocido: {other}")),
+    };
+    *target = value.to_string();
+    Ok(())
+}
+
+fn cmd_view_step(app: &mut App, params: &Value) -> Result<Value, String> {
+    let id = params
+        .get("step")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "falta `step`".to_string())?;
+    let step = Step::from_id(id).ok_or_else(|| format!("paso desconocido: {id}"))?;
+    app.step = step;
+    app.craft.tab = Tab::from_step(step);
+    app.craft.home = false;
+    app.craft.status = None;
+    Ok(json!({ "step": step.id() }))
+}
+
+fn cmd_view_tab(app: &mut App, params: &Value) -> Result<Value, String> {
+    let id = params
+        .get("tab")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "falta `tab`".to_string())?;
+    let tab = Tab::from_id(id).ok_or_else(|| format!("pestaña desconocida: {id}"))?;
+    app.craft.tab = tab;
+    app.craft.home = false;
+    if let Some(step) = tab.step() {
+        app.step = step;
+    }
+    Ok(json!({ "tab": tab.id() }))
+}
+
+fn cmd_view_home(app: &mut App, _: &Value) -> Result<Value, String> {
+    app.craft.home = true;
+    app.craft.status = None;
+    Ok(json!({ "home": true }))
+}
+
+fn cmd_view_browser(app: &mut App, params: &Value) -> Result<Value, String> {
+    let show = params.get("show").and_then(Value::as_bool);
+    app.craft.show_browser = show.unwrap_or(!app.craft.show_browser);
+    Ok(json!({ "browser": app.craft.show_browser }))
+}
+
+fn cmd_view_inspector(app: &mut App, params: &Value) -> Result<Value, String> {
+    let show = params.get("show").and_then(Value::as_bool);
+    app.craft.show_inspector = show.unwrap_or(!app.craft.show_inspector);
+    Ok(json!({ "inspector": app.craft.show_inspector }))
+}
+
+fn cmd_view_theme(app: &mut App, _: &Value) -> Result<Value, String> {
+    app.craft.theme_toggle = true;
+    Ok(json!({ "theme": "toggle" }))
+}
+
+fn cmd_app_help(app: &mut App, _: &Value) -> Result<Value, String> {
+    app.craft.status = Some(
+        "Ayuda: escribe Q, H, n y NPSHa; pulsa Generar diseño. S abre el buscador.".to_string(),
+    );
+    Ok(json!({ "status": "ayuda" }))
+}
+
+fn cmd_app_settings(app: &mut App, _: &Value) -> Result<Value, String> {
+    app.craft.status = Some("Ajustes: unidades, tema e idioma (Fase 2)".to_string());
+    Ok(json!({ "status": "ajustes" }))
+}
+
+fn cmd_app_search(app: &mut App, _: &Value) -> Result<Value, String> {
+    app.craft.focus_command = true;
+    Ok(json!({ "status": "buscar" }))
+}
+
+fn cmd_edit_undo(app: &mut App, _: &Value) -> Result<Value, String> {
+    undo(app)
+}
+
+fn cmd_edit_redo(app: &mut App, _: &Value) -> Result<Value, String> {
+    redo(app)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn app() -> App {
+        App::new()
+    }
+
+    #[test]
+    fn command_ids_are_unique() {
+        for (index, command) in COMMANDS.iter().enumerate() {
+            assert!(
+                !COMMANDS[..index].iter().any(|other| other.id == command.id),
+                "id repetido: {}",
+                command.id
+            );
+        }
+    }
+
+    #[test]
+    fn every_command_has_a_label() {
+        for command in COMMANDS {
+            assert!(!command.label.is_empty(), "{} sin etiqueta", command.id);
+        }
+    }
+
+    #[test]
+    fn input_set_is_undoable_and_redoable() {
+        let mut app = app();
+        let original = app.session.inputs.q.clone();
+        execute(
+            &mut app,
+            "input.set",
+            json!({ "field": "q", "value": "100 m3/h" }),
+        )
+        .unwrap();
+        assert_eq!(app.session.inputs.q, "100 m3/h");
+        assert!(app.journal.can_undo());
+
+        execute(&mut app, "edit.undo", json!({})).unwrap();
+        assert_eq!(app.session.inputs.q, original);
+        assert!(app.journal.can_redo());
+
+        execute(&mut app, "edit.redo", json!({})).unwrap();
+        assert_eq!(app.session.inputs.q, "100 m3/h");
+    }
+
+    #[test]
+    fn navigation_does_not_enter_the_journal() {
+        let mut app = app();
+        execute(&mut app, "view.step", json!({ "step": "meridian" })).unwrap();
+        assert_eq!(app.step, Step::Meridian);
+        assert_eq!(app.craft.tab, Tab::Meridiano);
+        assert_eq!(app.journal.len(), 0);
+    }
+
+    #[test]
+    fn undo_without_history_explains_why() {
+        let mut app = app();
+        let error = execute(&mut app, "edit.undo", json!({})).unwrap_err();
+        assert!(error.contains("nada que deshacer"));
+    }
+
+    #[test]
+    fn a_mutating_command_can_be_undone() {
+        let mut app = app();
+        let before = app.session.inputs.clone();
+        execute(&mut app, "design.example", json!({})).unwrap();
+        assert_ne!(app.session.inputs, before);
+        assert_eq!(app.journal.len(), 1);
+        execute(&mut app, "edit.undo", json!({})).unwrap();
+        assert_eq!(app.session.inputs, before);
+    }
+}

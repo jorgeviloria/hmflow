@@ -265,7 +265,7 @@ pub(crate) fn save(app: &mut App) {
     choose_and_save(app);
 }
 
-fn choose_and_save(app: &mut App) {
+pub(crate) fn choose_and_save(app: &mut App) {
     if !can_save(app) {
         return;
     }
@@ -305,7 +305,7 @@ fn can_save(app: &mut App) -> bool {
 
 /// Con errores de caja o de etapa no abre el diálogo ni escribe. El JSON no
 /// toca el `.hmf`, el proyecto ni el `●`.
-fn choose_and_export(app: &mut App) {
+pub(crate) fn choose_and_export(app: &mut App) {
     let Ok(json) = app.session.export_json() else {
         return;
     };
@@ -322,7 +322,7 @@ fn choose_and_export(app: &mut App) {
 }
 
 /// El corte meridional en CSV, el mismo que dibuja la pestaña.
-fn choose_and_export_meridian(app: &mut App) {
+pub(crate) fn choose_and_export_meridian(app: &mut App) {
     let Ok(csv) = app.session.export_meridian_csv() else {
         return;
     };
@@ -340,7 +340,7 @@ fn choose_and_export_meridian(app: &mut App) {
 
 /// La vista en planta en CSV, la misma que dibuja el visor. Con errores de
 /// caja o de etapa no abre el diálogo ni escribe.
-fn choose_and_export_geometry(app: &mut App) {
+pub(crate) fn choose_and_export_geometry(app: &mut App) {
     let Ok(csv) = app.session.export_csv() else {
         return;
     };

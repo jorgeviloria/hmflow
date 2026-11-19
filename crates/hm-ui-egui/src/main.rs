@@ -5,6 +5,8 @@
 
 mod bar;
 mod blade_beta;
+mod catalogue;
+mod commands;
 mod craft;
 mod curves;
 mod diagnostics;
@@ -81,6 +83,12 @@ struct App {
     beta_history: blade_beta::BetaHistory,
     /// Estado de la interfaz «Craft» (solo se usa con `HMF_UI=craft`).
     craft: craft::State,
+    /// Comandos ejecutados, para deshacer y rehacer.
+    journal: commands::Journal,
+    /// `HMF_INSPECT=ruta.json`: volcado del estado de la ventana.
+    inspect: Option<std::path::PathBuf>,
+    /// Ya se escribió el volcado de `HMF_INSPECT`.
+    inspected: bool,
 }
 
 /// `HMF_SCREENSHOT=ruta.ppm` (y opcionalmente `HMF_TAB=point|main|meridian|blade|plan|performance`)
@@ -104,16 +112,22 @@ impl App {
                 steps::step_from_env(std::env::var("HMF_TAB").ok().as_deref())
             },
             registry: Registry::all(),
-            capture: std::env::var_os("HMF_SCREENSHOT").map(|path| Capture {
-                path: path.into(),
-                frames: 0,
-                done: Default::default(),
-            }),
+            capture: std::env::var_os("HMF_SCREENSHOT")
+                .or_else(|| std::env::var_os("HMF_CAPTURE"))
+                .map(|path| Capture {
+                    path: path.into(),
+                    frames: 0,
+                    done: Default::default(),
+                }),
             reselect_requested: false,
             meridian_history: meridian::History::default(),
             beta_history: blade_beta::BetaHistory::default(),
             craft: craft::State::default(),
+            journal: commands::Journal::default(),
+            inspect: std::env::var_os("HMF_INSPECT").map(Into::into),
+            inspected: false,
         };
+        app.craft.tab = catalogue::Tab::from_step(app.step);
         // Solo para las capturas: `HMF_MERIDIAN="hub_diameter=0 mm;edge_hub=0.4"`.
         if let Ok(text) = std::env::var("HMF_MERIDIAN") {
             let boxes = &mut app.session.inputs.meridian;
@@ -178,6 +192,41 @@ impl App {
             .as_ref()
             .is_some_and(|outcome| outcome.inputs != self.session.inputs)
     }
+
+    /// `HMF_INSPECT=ruta.json`: escribe una vez el estado de la ventana, para
+    /// pruebas y para que un agente sepa qué está mirando.
+    fn inspect_if_requested(&mut self) {
+        if self.inspected {
+            return;
+        }
+        let Some(path) = self.inspect.clone() else {
+            return;
+        };
+        let tab = self.craft.tab;
+        let value = serde_json::json!({
+            "ui": if craft::enabled() { "craft" } else { "classic" },
+            "step": self.step.id(),
+            "step_title": self.step.title(),
+            "tab": tab.id(),
+            "tab_label": tab.label(),
+            "home": self.craft.home,
+            "browser": self.craft.show_browser,
+            "inspector": self.craft.show_inspector,
+            "outcome": self.outcome.is_some(),
+            "journal": self.journal.len(),
+            "undo": self.journal.can_undo(),
+            "redo": self.journal.can_redo(),
+        });
+        if let Ok(text) = serde_json::to_string_pretty(&value)
+            && let Err(error) = std::fs::write(&path, text)
+        {
+            eprintln!(
+                "HMF_INSPECT: no se pudo escribir {}: {error}",
+                path.display()
+            );
+        }
+        self.inspected = true;
+    }
 }
 
 impl App {
@@ -205,6 +254,7 @@ impl eframe::App for App {
                 ui.ctx()
                     .send_viewport_cmd(egui::ViewportCommand::Title(title));
             }
+            self.inspect_if_requested();
             return;
         }
         top_bar(ui, self);
@@ -266,6 +316,7 @@ impl eframe::App for App {
             self.session.edited();
             self.recompute();
         }
+        self.inspect_if_requested();
     }
 }
 

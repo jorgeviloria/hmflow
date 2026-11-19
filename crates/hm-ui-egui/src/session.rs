@@ -39,7 +39,7 @@ pub const CASING_NOTICE: &str =
     "Esto quita la carcasa del archivo al guardar. Repite para confirmarlo.";
 
 /// Lo que la ventana recuerda entre un fotograma y el siguiente.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Session {
     pub inputs: Inputs,
     /// Selecciones y densidad del archivo abierto, para `compute`.

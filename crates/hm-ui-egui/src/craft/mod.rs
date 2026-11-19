@@ -12,10 +12,11 @@ use eframe::egui;
 use egui::{Align, Align2, Color32, FontId, Layout, Rect, RichText, Sense, Stroke, pos2, vec2};
 use egui_phosphor::regular;
 
+use crate::catalogue::{self, Tab};
 use crate::model::Outcome;
 use crate::steps::{Step, step_state, step_summary, step_tooltip};
 use crate::theme;
-use crate::{App, blade_beta, curves, icons, inputs, meridian, plan, ribbon, summary};
+use crate::{App, blade_beta, commands, curves, icons, inputs, meridian, plan, ribbon, summary};
 
 /// ¿Pedimos la interfaz nueva?
 pub(crate) fn enabled() -> bool {
@@ -34,6 +35,7 @@ pub(crate) struct State {
     pub command: String,
     pub status: Option<String>,
     pub focus_command: bool,
+    pub theme_toggle: bool,
 }
 
 impl Default for State {
@@ -46,65 +48,7 @@ impl Default for State {
             command: String::new(),
             status: None,
             focus_command: false,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum Tab {
-    #[default]
-    Punto,
-    Dimensiones,
-    Meridiano,
-    Alabe,
-    Planta,
-    Prestaciones,
-    Herramientas,
-}
-
-impl Tab {
-    const ALL: [Tab; 7] = [
-        Tab::Punto,
-        Tab::Dimensiones,
-        Tab::Meridiano,
-        Tab::Alabe,
-        Tab::Planta,
-        Tab::Prestaciones,
-        Tab::Herramientas,
-    ];
-
-    fn label(self) -> &'static str {
-        match self {
-            Tab::Punto => "Punto",
-            Tab::Dimensiones => "Dimensiones",
-            Tab::Meridiano => "Meridiano",
-            Tab::Alabe => "Álabe",
-            Tab::Planta => "Planta",
-            Tab::Prestaciones => "Prestaciones",
-            Tab::Herramientas => "Herramientas",
-        }
-    }
-
-    fn step(self) -> Option<Step> {
-        match self {
-            Tab::Punto => Some(Step::Point),
-            Tab::Dimensiones => Some(Step::Main),
-            Tab::Meridiano => Some(Step::Meridian),
-            Tab::Alabe => Some(Step::Blade),
-            Tab::Planta => Some(Step::Plan),
-            Tab::Prestaciones => Some(Step::Performance),
-            Tab::Herramientas => None,
-        }
-    }
-
-    fn from_step(step: Step) -> Self {
-        match step {
-            Step::Point => Tab::Punto,
-            Step::Main => Tab::Dimensiones,
-            Step::Meridian => Tab::Meridiano,
-            Step::Blade => Tab::Alabe,
-            Step::Plan => Tab::Planta,
-            Step::Performance => Tab::Prestaciones,
+            theme_toggle: false,
         }
     }
 }
@@ -121,8 +65,9 @@ enum Act {
     Settings,
     Help,
     Example,
+    Undo,
+    Redo,
     Goto(Tab),
-    Status(&'static str),
 }
 
 pub(crate) fn ui(app: &mut App, ui: &mut egui::Ui) {
@@ -130,7 +75,10 @@ pub(crate) fn ui(app: &mut App, ui: &mut egui::Ui) {
     if std::env::var_os("HMF_TAB").is_some() {
         state.home = false;
     }
-    state.tab = Tab::from_step(app.step);
+    if state.theme_toggle {
+        kit::toggle_theme(ui.ctx());
+        state.theme_toggle = false;
+    }
     shell(app, ui, &mut state);
     app.craft = state;
 }
@@ -205,10 +153,10 @@ fn app_bar(app: &mut App, ui: &mut egui::Ui, state: &mut State) {
                     act = Some(Act::Save);
                 }
                 if kit::bar_icon(ui, icons::UNDO, "Deshacer").clicked() {
-                    act = Some(Act::Status("Deshacer global: Fase 1"));
+                    act = Some(Act::Undo);
                 }
                 if kit::bar_icon(ui, icons::REDO, "Rehacer").clicked() {
-                    act = Some(Act::Status("Rehacer global: Fase 1"));
+                    act = Some(Act::Redo);
                 }
                 ui.add_space(6.0);
                 ui.separator();
@@ -274,7 +222,7 @@ fn app_bar(app: &mut App, ui: &mut egui::Ui, state: &mut State) {
 
 fn ribbon(app: &mut App, ui: &mut egui::Ui, state: &mut State) {
     let p = theme::palette(ui.ctx());
-    let mut act = None;
+    let mut pending: Option<(&'static str, serde_json::Value)> = None;
     egui::Panel::top("craft_ribbon")
         .exact_size(108.0)
         .show_separator_line(false)
@@ -286,7 +234,7 @@ fn ribbon(app: &mut App, ui: &mut egui::Ui, state: &mut State) {
         )
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                workspace(ui, &mut act);
+                workspace(ui, state, &mut pending);
                 ui.add_space(4.0);
                 ui.vertical(|ui| {
                     ui.horizontal(|ui| {
@@ -296,23 +244,31 @@ fn ribbon(app: &mut App, ui: &mut egui::Ui, state: &mut State) {
                                 .selectable_label(selected, RichText::new(tab.label()).size(11.0))
                                 .clicked()
                             {
-                                act = Some(Act::Goto(tab));
+                                pending =
+                                    Some(("view.tab", serde_json::json!({ "tab": tab.id() })));
                             }
                         }
                     });
                     ui.add_space(2.0);
                     ui.separator();
-                    if let Some(a) = panels(ui, state.tab) {
-                        act = Some(a);
+                    if let Some((id, params)) = panels(ui, state.tab) {
+                        pending = Some((id, params));
                     }
                 });
             });
         });
-    apply(app, state, ui.ctx(), act);
+    if let Some((id, params)) = pending {
+        run(app, state, id, params);
+    }
 }
 
-fn workspace(ui: &mut egui::Ui, act: &mut Option<Act>) {
+fn workspace(
+    ui: &mut egui::Ui,
+    state: &State,
+    pending: &mut Option<(&'static str, serde_json::Value)>,
+) {
     let p = theme::palette(ui.ctx());
+    let workspace = state.tab.workspace();
     egui::Frame::new()
         .fill(p.background)
         .stroke(Stroke::new(1.0, p.grid))
@@ -323,242 +279,72 @@ fn workspace(ui: &mut egui::Ui, act: &mut Option<Act>) {
             ui.set_height(84.0);
             ui.vertical_centered(|ui| {
                 ui.label(RichText::new("◈").size(18.0).color(p.accent));
-                ui.label(RichText::new("DISEÑO").size(10.0).strong());
-                ui.label(RichText::new("espacio ▾").size(8.5).color(p.text_weak));
-                ui.add_space(2.0);
-                if ui
-                    .add(egui::Button::new(RichText::new("Preparar").size(8.5)).frame(false))
-                    .clicked()
-                {
-                    *act = Some(Act::Status(
-                        "Espacios: Preparar · Modelo · Análisis · Resultados",
-                    ));
-                }
+                ui.label(
+                    RichText::new(workspace.label().to_uppercase())
+                        .size(9.5)
+                        .strong(),
+                );
+                ui.menu_button(
+                    RichText::new("espacio ▾").size(8.5).color(p.text_weak),
+                    |ui| {
+                        for option in catalogue::Workspace::ALL {
+                            if ui
+                                .selectable_label(option == workspace, option.label())
+                                .on_hover_text(option.about())
+                                .clicked()
+                            {
+                                if let Some(tab) = option.tabs().first() {
+                                    *pending =
+                                        Some(("view.tab", serde_json::json!({ "tab": tab.id() })));
+                                }
+                                ui.close();
+                            }
+                        }
+                    },
+                );
             });
         });
 }
 
-fn panels(ui: &mut egui::Ui, tab: Tab) -> Option<Act> {
-    let mut act = None;
-    ui.horizontal(|ui| match tab {
-        Tab::Punto => {
-            act = group(
-                ui,
-                "Proyecto",
-                &[
-                    (icons::NEW, "Nuevo", true, Act::New),
-                    (icons::OPEN, "Abrir", true, Act::Open),
-                    (regular::LIGHTBULB, "Ejemplo", true, Act::Example),
-                ],
-            );
-            act = act.or(group(
-                ui,
-                "Punto de diseño",
-                &[
-                    (regular::GAUGE, "Q", true, Act::Goto(Tab::Punto)),
-                    (regular::RULER, "H", true, Act::Goto(Tab::Punto)),
-                    (regular::ARROW_CLOCKWISE, "n", true, Act::Goto(Tab::Punto)),
-                    (regular::WAVE_SINE, "NPSHa", true, Act::Goto(Tab::Punto)),
-                ],
-            ));
-            act = act.or(group(
-                ui,
-                "Fluido",
-                &[
-                    (regular::DROP, "Agua", true, Act::Goto(Tab::Punto)),
-                    (regular::THERMOMETER, "80 °C", true, Act::Goto(Tab::Punto)),
-                ],
-            ));
-        }
-        Tab::Dimensiones => {
-            act = group(
-                ui,
-                "Diseño",
-                &[
-                    (regular::PLAY, "Generar", true, Act::Generate),
-                    (
-                        regular::LIST_DASHES,
-                        "Resumen",
-                        true,
-                        Act::Goto(Tab::Dimensiones),
-                    ),
-                ],
-            );
-            act = act.or(group(
-                ui,
-                "Avanzado",
-                &[
-                    (
-                        regular::SLIDERS,
-                        "φ",
-                        true,
-                        Act::Status("φ se edita en el punto de diseño"),
-                    ),
-                    (
-                        regular::COMPASS,
-                        "β2",
-                        true,
-                        Act::Status("β2 se edita en el punto de diseño"),
-                    ),
-                    (
-                        regular::CIRCLE,
-                        "Z",
-                        true,
-                        Act::Status("Z se edita en el punto de diseño"),
-                    ),
-                ],
-            ));
-        }
-        Tab::Meridiano => {
-            act = group(
-                ui,
-                "Perfil",
-                &[
-                    (regular::CIRCLE, "Hub", true, Act::Goto(Tab::Meridiano)),
-                    (
-                        regular::CIRCLE_HALF,
-                        "Shroud",
-                        true,
-                        Act::Goto(Tab::Meridiano),
-                    ),
-                    (
-                        regular::ARROWS_OUT_LINE_VERTICAL,
-                        "Bordes",
-                        true,
-                        Act::Goto(Tab::Meridiano),
-                    ),
-                ],
-            );
-            act = act.or(group(
-                ui,
-                "Editar",
-                &[
-                    (
-                        icons::UNDO,
-                        "Deshacer",
-                        false,
-                        Act::Status("Deshacer: en la vista"),
-                    ),
-                    (
-                        icons::REDO,
-                        "Rehacer",
-                        false,
-                        Act::Status("Rehacer: en la vista"),
-                    ),
-                ],
-            ));
-        }
-        Tab::Alabe => {
-            act = group(
-                ui,
-                "Álabe",
-                &[
-                    (regular::WAVE_SINE, "β(r)", true, Act::Goto(Tab::Alabe)),
-                    (regular::RULER, "Espesor", true, Act::Goto(Tab::Alabe)),
-                    (
-                        regular::BEZIER_CURVE,
-                        "Curvatura",
-                        true,
-                        Act::Goto(Tab::Alabe),
-                    ),
-                ],
-            );
-        }
-        Tab::Planta => {
-            act = group(
-                ui,
-                "Voluta",
-                &[
-                    (regular::CIRCLE, "Sección", true, Act::Goto(Tab::Planta)),
-                    (
-                        regular::ARROW_BEND_UP_RIGHT,
-                        "Lengua",
-                        true,
-                        Act::Goto(Tab::Planta),
-                    ),
-                    (regular::ARROW_RIGHT, "Salida", true, Act::Goto(Tab::Planta)),
-                ],
-            );
-        }
-        Tab::Prestaciones => {
-            act = group(
-                ui,
-                "Curvas",
-                &[
-                    (
-                        regular::CHART_LINE,
-                        "H(Q)",
-                        true,
-                        Act::Goto(Tab::Prestaciones),
-                    ),
-                    (
-                        regular::CHART_LINE,
-                        "η(Q)",
-                        true,
-                        Act::Goto(Tab::Prestaciones),
-                    ),
-                    (
-                        regular::CHART_LINE,
-                        "NPSHr(Q)",
-                        true,
-                        Act::Goto(Tab::Prestaciones),
-                    ),
-                    (
-                        regular::CHART_LINE,
-                        "P(Q)",
-                        true,
-                        Act::Goto(Tab::Prestaciones),
-                    ),
-                ],
-            );
-            act = act.or(group(
-                ui,
-                "Informe",
-                &[
-                    (
-                        icons::EXPORT,
-                        "Exportar",
-                        true,
-                        Act::Status("Informe: Fase 2"),
-                    ),
-                    (
-                        regular::FILE_TEXT,
-                        "Vista previa",
-                        true,
-                        Act::Status("Informe: Fase 2"),
-                    ),
-                ],
-            ));
-        }
-        Tab::Herramientas => {
-            act = group(
-                ui,
-                "Interfaz",
-                &[
-                    (icons::THEME_LIGHT, "Tema", true, Act::Theme),
-                    (regular::RULER, "Unidades", true, Act::Settings),
-                    (regular::QUESTION, "Ayuda", true, Act::Help),
-                ],
-            );
+fn panels(ui: &mut egui::Ui, tab: Tab) -> Option<(&'static str, serde_json::Value)> {
+    let p = theme::palette(ui.ctx());
+    let mut pending = None;
+    ui.horizontal(|ui| {
+        for (panel, group) in catalogue::panels(tab) {
+            ui.vertical(|ui| {
+                ui.horizontal(|ui| {
+                    for capability in group {
+                        let response = ui
+                            .push_id(capability.id, |ui| {
+                                kit::ribbon_button(
+                                    ui,
+                                    capability.icon,
+                                    capability.label,
+                                    capability.status.is_ready(),
+                                )
+                            })
+                            .inner
+                            .on_hover_text(capability.tooltip());
+                        if response.clicked() {
+                            pending = Some((capability.command, capability.params()));
+                        }
+                    }
+                });
+                ui.label(RichText::new(panel.label()).size(8.5).color(p.text_weak));
+            });
         }
     });
-    act
+    pending
 }
 
-fn group(ui: &mut egui::Ui, label: &str, buttons: &[(&str, &str, bool, Act)]) -> Option<Act> {
-    let p = theme::palette(ui.ctx());
-    let mut clicked = None;
-    ui.vertical(|ui| {
-        ui.horizontal(|ui| {
-            for (icon, text, enabled, act) in buttons {
-                if kit::ribbon_button(ui, icon, text, *enabled).clicked() {
-                    clicked = Some(*act);
-                }
-            }
-        });
-        ui.label(RichText::new(label).size(8.5).color(p.text_weak));
-    });
-    clicked
+/// Ejecuta un comando con el estado de la ventana prestado.
+fn run(app: &mut App, state: &mut State, id: &str, params: serde_json::Value) {
+    app.craft = std::mem::take(state);
+    let result = commands::execute(app, id, params);
+    *state = std::mem::take(&mut app.craft);
+    if let Err(error) = result {
+        state.status = Some(error);
+    }
 }
 
 // ---------------------------------------------------------------- árbol
@@ -1196,11 +982,15 @@ fn run_command(app: &mut App, state: &mut State) {
         "alabe" | "álabe" => go(app, state, Step::Blade),
         "planta" => go(app, state, Step::Plan),
         "curvas" | "prestaciones" => go(app, state, Step::Performance),
-        "guardar" => crate::bar::save(app),
-        "abrir" => crate::bar::choose_and_open(app),
-        "nuevo" => {
-            crate::bar::apply_new(app);
-            go(app, state, Step::Point);
+        "guardar" => run(app, state, "file.save", serde_json::json!({})),
+        "abrir" => run(app, state, "file.open", serde_json::json!({})),
+        "nuevo" => run(app, state, "file.new", serde_json::json!({})),
+        "deshacer" => run(app, state, "edit.undo", serde_json::json!({})),
+        "rehacer" => run(app, state, "edit.redo", serde_json::json!({})),
+        "inicio" => run(app, state, "view.home", serde_json::json!({})),
+        "exportar" | "informe" => run(app, state, "file.export_report", serde_json::json!({})),
+        "geometria" | "geometría" => {
+            run(app, state, "file.export_geometry", serde_json::json!({}))
         }
         other => state.status = Some(format!("No entiendo «{other}»")),
     }
@@ -1219,10 +1009,10 @@ fn timeline(app: &mut App, ui: &mut egui::Ui, state: &mut State) {
         .show(ui, |ui| {
             ui.horizontal_centered(|ui| {
                 if kit::icon_button(ui, icons::UNDO, "Deshacer").clicked() {
-                    state.status = Some("Deshacer global: Fase 1".into());
+                    run(app, state, "edit.undo", serde_json::json!({}));
                 }
                 if kit::icon_button(ui, icons::REDO, "Rehacer").clicked() {
-                    state.status = Some("Rehacer global: Fase 1".into());
+                    run(app, state, "edit.redo", serde_json::json!({}));
                 }
                 ui.separator();
                 for (step, label) in [
@@ -1252,67 +1042,52 @@ fn timeline(app: &mut App, ui: &mut egui::Ui, state: &mut State) {
 
 // ---------------------------------------------------------------- acciones
 
-fn apply(app: &mut App, state: &mut State, ctx: &egui::Context, act: Option<Act>) {
+fn apply(app: &mut App, state: &mut State, _ctx: &egui::Context, act: Option<Act>) {
     let Some(act) = act else { return };
     match act {
-        Act::New => {
-            crate::bar::apply_new(app);
-            go(app, state, Step::Point);
-        }
-        Act::Open => crate::bar::choose_and_open(app),
-        Act::Save => crate::bar::save(app),
-        Act::Generate => generate(app, state),
-        Act::Home => {
-            state.home = true;
-            state.status = None;
-        }
-        Act::Search => state.focus_command = true,
-        Act::Theme => kit::toggle_theme(ctx),
-        Act::Settings => state.status = Some("Ajustes: unidades, tema e idioma (Fase 2)".into()),
-        Act::Help => {
-            state.status = Some(
-                "Ayuda: escribe Q, H, n y NPSHa; pulsa Generar diseño. S abre el buscador.".into(),
-            )
-        }
-        Act::Example => example(app, state),
+        Act::New => run(app, state, "file.new", serde_json::json!({})),
+        Act::Open => run(app, state, "file.open", serde_json::json!({})),
+        Act::Save => run(app, state, "file.save", serde_json::json!({})),
+        Act::Generate => run(app, state, "design.generate", serde_json::json!({})),
+        Act::Home => run(app, state, "view.home", serde_json::json!({})),
+        Act::Search => run(app, state, "app.search", serde_json::json!({})),
+        Act::Theme => run(app, state, "view.theme", serde_json::json!({})),
+        Act::Settings => run(app, state, "app.settings", serde_json::json!({})),
+        Act::Help => run(app, state, "app.help", serde_json::json!({})),
+        Act::Example => run(app, state, "design.example", serde_json::json!({})),
+        Act::Undo => run(app, state, "edit.undo", serde_json::json!({})),
+        Act::Redo => run(app, state, "edit.redo", serde_json::json!({})),
         Act::Goto(tab) => {
-            state.home = false;
-            state.tab = tab;
             if let Some(step) = tab.step() {
-                app.step = step;
+                run(
+                    app,
+                    state,
+                    "view.step",
+                    serde_json::json!({ "step": step.id() }),
+                );
+            } else {
+                run(
+                    app,
+                    state,
+                    "view.tab",
+                    serde_json::json!({ "tab": tab.id() }),
+                );
             }
         }
-        Act::Status(text) => state.status = Some(text.into()),
     }
 }
 
 fn go(app: &mut App, state: &mut State, step: Step) {
-    app.step = step;
-    state.tab = Tab::from_step(step);
-    state.home = false;
+    run(
+        app,
+        state,
+        "view.step",
+        serde_json::json!({ "step": step.id() }),
+    );
 }
 
 fn generate(app: &mut App, state: &mut State) {
-    app.recompute();
-    state.home = false;
-    if app.outcome.is_some() {
-        go(app, state, Step::Main);
-        state.status = Some("Diseño generado · siguiente: revisa las dimensiones".to_string());
-    } else {
-        go(app, state, Step::Point);
-        state.status = Some("Faltan datos: corrige los campos marcados".to_string());
-    }
-}
-
-fn example(app: &mut App, state: &mut State) {
-    app.session.inputs.q = "120 m3/h".into();
-    app.session.inputs.h = "45 m".into();
-    app.session.inputs.n = "2900 rpm".into();
-    app.session.inputs.npsha = "15 m".into();
-    app.session.inputs.temperature_c = "20 degC".into();
-    app.session.edited();
-    generate(app, state);
-    state.status = Some("Ejemplo cargado: agua, 120 m³/h, 45 m, 2900 rpm".to_string());
+    run(app, state, "design.generate", serde_json::json!({}));
 }
 
 #[cfg(test)]

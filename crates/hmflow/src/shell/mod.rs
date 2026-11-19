@@ -1,0 +1,31 @@
+//! Shell de la aplicación: barra, ribbon, visor, browser, pie e historial.
+
+mod app_bar;
+mod browser;
+mod footer;
+mod history;
+mod ribbon;
+
+use eframe::egui;
+
+use crate::app::App;
+use crate::kit::tokens;
+use crate::viewport3d;
+
+pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
+    let t = tokens::of(ui.ctx());
+    ui.painter().rect_filled(ui.max_rect(), 0.0, t.background);
+    history::show(app, ui);
+    footer::show(app, ui);
+    app_bar::show(app, ui);
+    ribbon::show(app, ui);
+    egui::CentralPanel::default()
+        .frame(egui::Frame::new().fill(t.viewport))
+        .show(ui, |ui| {
+            let rect = ui.max_rect();
+            viewport3d::show(ui, rect, &mut app.camera);
+            if app.state.browser_open {
+                browser::show(app, ui, rect);
+            }
+        });
+}

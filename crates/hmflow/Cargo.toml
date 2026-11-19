@@ -1,0 +1,22 @@
+[package]
+name = "hmflow"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT OR Apache-2.0"
+authors = ["Jorge Viloria and contributors"]
+publish = false
+description = "HidroMac Flow: diseño preliminar de bombas centrífugas con visor 3D."
+
+# Workspace propio, como hm-ui-egui: la UI pesada no entra en el CI principal.
+[workspace]
+
+[[bin]]
+name = "hmflow"
+path = "src/main.rs"
+
+[dependencies]
+bytemuck = { version = "1", features = ["derive"] }
+eframe = "0.37"
+egui-pop-phosphor = "0.15"
+glam = "0.30"

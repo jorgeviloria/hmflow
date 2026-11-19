@@ -1,0 +1,145 @@
+//! Visor 3D vacío: cámara, rejilla, gizmo y barras flotantes.
+
+pub(crate) mod camera;
+mod grid;
+mod renderer;
+
+pub(crate) fn install(
+    rs: &egui_wgpu::RenderState,
+    depth_format: egui_wgpu::wgpu::TextureFormat,
+) -> bool {
+    renderer::install(rs, depth_format)
+}
+
+use eframe::egui;
+use eframe::egui_wgpu;
+use egui::{Align2, FontId, Rect, RichText, Sense, pos2, vec2};
+use egui_phosphor::regular;
+
+use crate::kit::{self, tokens};
+use camera::Camera;
+
+pub(crate) fn show(ui: &mut egui::Ui, rect: Rect, camera: &mut Camera) {
+    let t = tokens::of(ui.ctx());
+    ui.painter().rect_filled(rect, 0.0, t.viewport);
+    let response = ui.interact(
+        rect,
+        ui.scope_id().with("hmflow_viewport3d"),
+        Sense::click_and_drag(),
+    );
+    if response.dragged_by(egui::PointerButton::Primary) {
+        camera.orbit(response.drag_delta());
+    }
+    if response.dragged_by(egui::PointerButton::Secondary)
+        || response.dragged_by(egui::PointerButton::Middle)
+    {
+        camera.pan(response.drag_delta(), rect.aspect_ratio());
+    }
+    if response.hovered() {
+        let scroll = ui.input(|input| input.smooth_scroll_delta.y);
+        if scroll.abs() > 0.1 {
+            camera.zoom(scroll);
+        }
+    }
+    if response.double_clicked() {
+        camera.fit();
+    }
+
+    let aspect = rect.width().max(1.0) / rect.height().max(1.0);
+    let callback = renderer::GridCallback {
+        view_proj: camera.view_proj(aspect).to_cols_array_2d(),
+    };
+    ui.painter()
+        .add(egui_wgpu::Callback::new_paint_callback(rect, callback));
+
+    selection_bar(ui, rect);
+    orientation_gizmo(ui, rect, camera);
+    navigation_bar(ui, rect, camera);
+    empty_state(ui, rect);
+}
+
+fn selection_bar(ui: &mut egui::Ui, view: Rect) {
+    let t = tokens::of(ui.ctx());
+    let width = 320.0;
+    let rect = Rect::from_min_size(
+        pos2(view.center().x - width / 2.0, view.top() + 10.0),
+        vec2(width, 28.0),
+    );
+    kit::widgets::floating(ui, rect, |ui| {
+        ui.label(RichText::new("Seleccionar:").size(9.5).color(t.text_weak));
+        ui.label(RichText::new("componente ▾").size(10.0));
+        ui.separator();
+        ui.label(RichText::new("☐ Caja").size(9.5).color(t.text_weak));
+    });
+}
+
+fn orientation_gizmo(ui: &mut egui::Ui, view: Rect, camera: &Camera) {
+    let t = tokens::of(ui.ctx());
+    let center = pos2(view.right() - 78.0, view.top() + 78.0);
+    let painter = ui.painter();
+    painter.circle_filled(center, 44.0, t.panel);
+    painter.circle_stroke(center, 44.0, egui::Stroke::new(1.0, t.border));
+    let axes = [
+        ("X", t.axis_x, vec2(camera.yaw.cos(), -camera.yaw.sin())),
+        ("Y", t.axis_y, vec2(-camera.yaw.sin(), -camera.yaw.cos())),
+        ("Z", t.axis_z, vec2(0.0, -1.0)),
+    ];
+    for (label, color, direction) in axes {
+        let end = center + direction * 26.0;
+        painter.line_segment([center, end], egui::Stroke::new(1.6, color));
+        painter.text(
+            end + direction * 8.0,
+            Align2::CENTER_CENTER,
+            label,
+            FontId::proportional(9.0),
+            color,
+        );
+    }
+}
+
+fn navigation_bar(ui: &mut egui::Ui, view: Rect, camera: &mut Camera) {
+    let t = tokens::of(ui.ctx());
+    let width = 270.0;
+    let rect = Rect::from_min_size(
+        pos2(view.center().x - width / 2.0, view.bottom() - 42.0),
+        vec2(width, 30.0),
+    );
+    kit::widgets::floating(ui, rect, |ui| {
+        let _ = kit::widgets::icon_button(ui, regular::HAND, "Orbitar");
+        let _ = kit::widgets::icon_button(ui, regular::MAGNIFYING_GLASS, "Zoom");
+        if kit::widgets::icon_button(ui, regular::CORNERS_OUT, "Encuadrar").clicked() {
+            camera.fit();
+        }
+        if kit::widgets::icon_button(ui, regular::HOUSE, "Vista home").clicked() {
+            camera.home();
+        }
+        ui.separator();
+        ui.label(RichText::new("Estilo ▾").size(9.0).color(t.text_weak));
+    });
+}
+
+fn empty_state(ui: &mut egui::Ui, view: Rect) {
+    let t = tokens::of(ui.ctx());
+    let center = view.center() + vec2(0.0, 10.0);
+    ui.painter().text(
+        center - vec2(0.0, 12.0),
+        Align2::CENTER_CENTER,
+        "Sin geometría",
+        FontId::proportional(19.0),
+        t.text,
+    );
+    ui.painter().text(
+        center + vec2(0.0, 16.0),
+        Align2::CENTER_CENTER,
+        "Crea un proyecto o abre uno para empezar.",
+        FontId::proportional(10.5),
+        t.text_weak,
+    );
+    ui.painter().text(
+        center + vec2(0.0, 42.0),
+        Align2::CENTER_CENTER,
+        "Fase 0 · visor 3D vacío",
+        FontId::proportional(8.5),
+        t.text_weak,
+    );
+}

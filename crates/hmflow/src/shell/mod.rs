@@ -6,6 +6,7 @@ mod footer;
 mod form;
 mod history;
 mod ribbon;
+mod spec;
 mod start;
 
 use eframe::egui;
@@ -50,6 +51,7 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
             if app.state.browser_open && !app.state.start {
                 browser::show(app, ui, rect);
             }
+            spec::show(app, ui, rect);
         });
     form::show_modal(app, ui.ctx());
 }

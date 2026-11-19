@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use hm_core::Severity;
-use hm_design::geometry;
+use hm_design::geometry::{self, Geometry};
 use hm_design::{DesignInput, DesignResult, design, water_density};
 use hm_units::{Quantity, parse_unit};
 
@@ -171,7 +171,12 @@ pub(crate) struct DesignOutcome {
     pub point: DesignPoint,
     pub name: String,
     pub result: DesignResult,
+    pub geometry: Geometry,
     pub mesh: Arc<ImpellerMesh>,
+    pub hub_diameter_mm: f64,
+    pub blade_thickness_mm: f64,
+    pub shroud_thickness_mm: f64,
+    pub triangles: usize,
     pub warnings: Vec<String>,
 }
 
@@ -227,8 +232,48 @@ pub(crate) fn generate(point: &DesignPoint) -> Result<DesignOutcome, Vec<String>
 
     let result = design(&input).map_err(|error| vec![error.to_string()])?;
     let geometry = geometry::geometry(&input, &result).map_err(|error| vec![error.to_string()])?;
-    let mesh = Arc::new(mesh::impeller(&result, &geometry));
-    let warnings = result
+    let mechanics = hm_design::mechanics::mechanics(
+        &input,
+        &result,
+        hm_design::mechanics::DEFAULT_SHAFT_SHEAR_STRESS,
+    )
+    .ok();
+    let meridional = {
+        let edits = hm_design::meridian::MeridianEdits {
+            hub_diameter: mechanics
+                .as_ref()
+                .map(|mechanics| mechanics.hub_diameter * 1000.0),
+            ..Default::default()
+        };
+        hm_design::meridian::meridional_model_with(&result, &edits)
+            .ok()
+            .or_else(|| hm_design::meridian::meridional_model(&result).ok())
+    };
+    let hub_diameter_mm = meridional
+        .as_ref()
+        .map(|model| model.params.d1i)
+        .or_else(|| {
+            mechanics
+                .as_ref()
+                .map(|mechanics| mechanics.hub_diameter * 1000.0)
+        })
+        .unwrap_or(0.0);
+    let blade_thickness_mm = mechanics
+        .as_ref()
+        .map(|mechanics| mechanics.blade_thickness * 1000.0)
+        .unwrap_or(0.0);
+    let shroud_thickness_mm = mechanics
+        .as_ref()
+        .map(|mechanics| mechanics.shroud_thickness * 1000.0)
+        .unwrap_or(0.0);
+    let mesh = Arc::new(mesh::impeller(
+        &result,
+        &geometry,
+        meridional.as_ref(),
+        mechanics.as_ref(),
+    ));
+    let triangles = mesh.indices.len() / 3;
+    let mut warnings: Vec<String> = result
         .diagnostics
         .iter()
         .filter(|diagnostic| {
@@ -239,12 +284,23 @@ pub(crate) fn generate(point: &DesignPoint) -> Result<DesignOutcome, Vec<String>
         })
         .map(|diagnostic| format!("{} · {}", diagnostic.code, diagnostic.message))
         .collect();
+    if meridional.is_none() {
+        warnings.push(
+            "HM-GEO-001 · no se pudo construir el corte meridional; se usa la vista simplificada."
+                .to_string(),
+        );
+    }
 
     Ok(DesignOutcome {
         point: *point,
         name: format!("Bomba {:.0}/{:.0}", point.q_m3h, point.h_m),
         result,
+        geometry,
         mesh,
+        hub_diameter_mm,
+        blade_thickness_mm,
+        shroud_thickness_mm,
+        triangles,
         warnings,
     })
 }

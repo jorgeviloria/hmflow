@@ -6,6 +6,7 @@ pub(crate) struct State {
     pub workspace: Workspace,
     pub tab: Tab,
     pub browser_open: bool,
+    pub start: bool,
     pub command: String,
     pub status: Option<String>,
 }
@@ -16,6 +17,7 @@ impl Default for State {
             workspace: Workspace::Diseno,
             tab: Tab::Punto,
             browser_open: true,
+            start: true,
             command: String::new(),
             status: None,
         }

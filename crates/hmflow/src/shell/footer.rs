@@ -9,7 +9,7 @@ use crate::kit::tokens;
 pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
     let t = tokens::of(ui.ctx());
     egui::Panel::bottom("hmflow_footer")
-        .exact_size(30.0)
+        .exact_size(32.0)
         .show_separator_line(false)
         .frame(
             egui::Frame::new()

@@ -17,7 +17,7 @@ impl Default for Camera {
         Self {
             yaw: 45.0_f32.to_radians(),
             pitch: 28.0_f32.to_radians(),
-            distance: 900.0,
+            distance: 1100.0,
             target: Vec3::ZERO,
             fov: 45.0_f32.to_radians(),
         }
@@ -91,7 +91,7 @@ mod tests {
         camera.orbit(egui::vec2(300.0, 100.0));
         camera.zoom(500.0);
         camera.fit();
-        assert_eq!(camera.distance, 900.0);
+        assert_eq!(camera.distance, 1100.0);
         assert_eq!(camera.target, Vec3::ZERO);
     }
 }

@@ -7,6 +7,55 @@ use super::tokens::{self, Tokens};
 pub(crate) fn install(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
     egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
+    let inter = |name: &str, bytes: &'static [u8]| {
+        (name.to_string(), egui::FontData::from_static(bytes).into())
+    };
+    fonts.font_data.insert(
+        "inter".into(),
+        inter(
+            "inter",
+            include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../docs/superpowers/specs/2026-11-12-rediseno-interfaz/fuentes-e1/inter/Inter-Regular.ttf"
+            )),
+        )
+        .1,
+    );
+    fonts.font_data.insert(
+        "inter_medium".into(),
+        inter(
+            "inter_medium",
+            include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../docs/superpowers/specs/2026-11-12-rediseno-interfaz/fuentes-e1/inter/Inter-Medium.ttf"
+            )),
+        )
+        .1,
+    );
+    fonts.font_data.insert(
+        "inter_semibold".into(),
+        inter(
+            "inter_semibold",
+            include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../docs/superpowers/specs/2026-11-12-rediseno-interfaz/fuentes-e1/inter/Inter-SemiBold.ttf"
+            )),
+        )
+        .1,
+    );
+    fonts
+        .families
+        .entry(egui::FontFamily::Proportional)
+        .or_default()
+        .insert(0, "inter".into());
+    fonts.families.insert(
+        egui::FontFamily::Name(std::sync::Arc::from("InterMedium")),
+        vec!["inter_medium".into()],
+    );
+    fonts.families.insert(
+        egui::FontFamily::Name(std::sync::Arc::from("InterSemiBold")),
+        vec!["inter_semibold".into()],
+    );
     ctx.set_fonts(fonts);
     ctx.set_style_of(egui::Theme::Dark, style(&tokens::DARK));
     ctx.set_style_of(egui::Theme::Light, style(&tokens::LIGHT));
@@ -47,21 +96,20 @@ fn style(t: &Tokens) -> egui::Style {
         visuals: v,
         ..egui::Style::default()
     };
+    let semibold = FontFamily::Name(std::sync::Arc::from("InterSemiBold"));
+    let medium = FontFamily::Name(std::sync::Arc::from("InterMedium"));
     style.text_styles = [
-        (
-            TextStyle::Heading,
-            FontId::new(18.0, FontFamily::Proportional),
-        ),
-        (TextStyle::Body, FontId::new(12.0, FontFamily::Proportional)),
-        (
-            TextStyle::Button,
-            FontId::new(12.0, FontFamily::Proportional),
-        ),
+        (TextStyle::Heading, FontId::new(19.0, semibold.clone())),
+        (TextStyle::Body, FontId::new(12.5, FontFamily::Proportional)),
+        (TextStyle::Button, FontId::new(12.0, medium)),
         (
             TextStyle::Monospace,
-            FontId::new(11.5, FontFamily::Monospace),
+            FontId::new(11.0, FontFamily::Monospace),
         ),
-        (TextStyle::Small, FontId::new(9.5, FontFamily::Proportional)),
+        (
+            TextStyle::Small,
+            FontId::new(10.0, FontFamily::Proportional),
+        ),
     ]
     .into();
     style.spacing.item_spacing = egui::vec2(7.0, 4.0);

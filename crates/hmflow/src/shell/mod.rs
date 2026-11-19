@@ -5,6 +5,7 @@ mod browser;
 mod footer;
 mod history;
 mod ribbon;
+mod start;
 
 use eframe::egui;
 
@@ -23,7 +24,10 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
         .frame(egui::Frame::new().fill(t.viewport))
         .show(ui, |ui| {
             let rect = ui.max_rect();
-            viewport3d::show(ui, rect, &mut app.camera);
+            viewport3d::show(ui, rect, &mut app.camera, !app.state.start);
+            if app.state.start {
+                start::show(app, ui, rect);
+            }
             if app.state.browser_open {
                 browser::show(app, ui, rect);
             }

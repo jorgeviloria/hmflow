@@ -10,7 +10,7 @@ use crate::kit::{tokens, widgets};
 pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
     let t = tokens::of(ui.ctx());
     egui::Panel::bottom("hmflow_history")
-        .exact_size(40.0)
+        .exact_size(44.0)
         .show_separator_line(false)
         .frame(
             egui::Frame::new()
@@ -20,12 +20,7 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
         )
         .show(ui, |ui| {
             ui.horizontal_centered(|ui| {
-                ui.label(
-                    RichText::new("History")
-                        .size(9.5)
-                        .strong()
-                        .color(t.text_weak),
-                );
+                ui.label(RichText::new("History").size(11.0).strong().color(t.text));
                 if widgets::icon_button(ui, regular::SKIP_BACK, "Primero").clicked() {
                     app.state.say("History · Fase 2");
                 }
@@ -40,8 +35,8 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
                 }
                 ui.separator();
                 ui.label(
-                    RichText::new("Sin comandos todavía")
-                        .size(9.0)
+                    RichText::new("Cada comando que cambia el modelo aparece aquí.")
+                        .size(9.5)
                         .color(t.text_weak),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

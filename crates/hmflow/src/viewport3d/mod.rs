@@ -19,9 +19,8 @@ use egui_phosphor::regular;
 use crate::kit::{self, tokens};
 use camera::Camera;
 
-pub(crate) fn show(ui: &mut egui::Ui, rect: Rect, camera: &mut Camera) {
-    let t = tokens::of(ui.ctx());
-    ui.painter().rect_filled(rect, 0.0, t.viewport);
+pub(crate) fn show(ui: &mut egui::Ui, rect: Rect, camera: &mut Camera, overlays: bool) {
+    background(ui, rect);
     let response = ui.interact(
         rect,
         ui.scope_id().with("hmflow_viewport3d"),
@@ -45,17 +44,46 @@ pub(crate) fn show(ui: &mut egui::Ui, rect: Rect, camera: &mut Camera) {
         camera.fit();
     }
 
-    let aspect = rect.width().max(1.0) / rect.height().max(1.0);
-    let callback = renderer::GridCallback {
-        view_proj: camera.view_proj(aspect).to_cols_array_2d(),
-    };
-    ui.painter()
-        .add(egui_wgpu::Callback::new_paint_callback(rect, callback));
+    if overlays {
+        let aspect = rect.width().max(1.0) / rect.height().max(1.0);
+        let callback = renderer::GridCallback {
+            view_proj: camera.view_proj(aspect).to_cols_array_2d(),
+        };
+        ui.painter()
+            .add(egui_wgpu::Callback::new_paint_callback(rect, callback));
+    }
 
-    selection_bar(ui, rect);
-    orientation_gizmo(ui, rect, camera);
-    navigation_bar(ui, rect, camera);
-    empty_state(ui, rect);
+    if overlays {
+        selection_bar(ui, rect);
+        orientation_gizmo(ui, rect, camera);
+        navigation_bar(ui, rect, camera);
+        empty_state(ui, rect);
+    } else {
+        orientation_gizmo(ui, rect, camera);
+    }
+}
+
+fn background(ui: &egui::Ui, rect: Rect) {
+    let top = egui::Color32::from_rgb(30, 36, 44);
+    let bottom = egui::Color32::from_rgb(14, 18, 23);
+    let bands = 40;
+    for index in 0..bands {
+        let f = index as f32 / bands as f32;
+        let mix = |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * f) as u8;
+        let color = egui::Color32::from_rgb(
+            mix(top.r(), bottom.r()),
+            mix(top.g(), bottom.g()),
+            mix(top.b(), bottom.b()),
+        );
+        let band = Rect::from_min_max(
+            pos2(rect.left(), rect.top() + rect.height() * f),
+            pos2(
+                rect.right(),
+                rect.top() + rect.height() * ((index + 1) as f32 / bands as f32),
+            ),
+        );
+        ui.painter().rect_filled(band, 0.0, color);
+    }
 }
 
 fn selection_bar(ui: &mut egui::Ui, view: Rect) {
@@ -138,8 +166,8 @@ fn empty_state(ui: &mut egui::Ui, view: Rect) {
     ui.painter().text(
         center + vec2(0.0, 42.0),
         Align2::CENTER_CENTER,
-        "Fase 0 · visor 3D vacío",
-        FontId::proportional(8.5),
+        "Usa «Nuevo proyecto» o abre un archivo.",
+        FontId::proportional(9.0),
         t.text_weak,
     );
 }

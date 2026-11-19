@@ -10,7 +10,7 @@ use crate::kit::{tokens, widgets};
 pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
     let t = tokens::of(ui.ctx());
     egui::Panel::top("hmflow_app_bar")
-        .exact_size(42.0)
+        .exact_size(44.0)
         .show_separator_line(false)
         .frame(
             egui::Frame::new()
@@ -58,20 +58,17 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
                 ui.separator();
                 ui.add_space(6.0);
                 egui::Frame::new()
-                    .fill(Color32::from_white_alpha(18))
+                    .fill(Color32::from_white_alpha(7))
+                    .stroke(egui::Stroke::new(1.0, Color32::from_white_alpha(16)))
                     .corner_radius(6.0)
-                    .inner_margin(egui::Margin::symmetric(10, 3))
+                    .inner_margin(egui::Margin::symmetric(12, 4))
                     .show(ui, |ui| {
-                        ui.label(
-                            RichText::new("Sin título")
-                                .size(11.0)
-                                .color(Color32::from_gray(225)),
-                        );
+                        ui.label(RichText::new("Untitled").size(10.5).color(t.text_on_dark));
                     });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let generate = ui.add(
                         egui::Button::new(
-                            RichText::new(format!("{}  Generar diseño", regular::PLAY))
+                            RichText::new("Generar diseño")
                                 .strong()
                                 .color(Color32::WHITE),
                         )

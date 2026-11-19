@@ -2,6 +2,7 @@
 
 use eframe::egui;
 use egui::{RichText, Stroke};
+use egui_phosphor::regular;
 
 use crate::app::App;
 use crate::catalogue::{self, Workspace};
@@ -10,7 +11,7 @@ use crate::kit::{tokens, widgets};
 pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
     let t = tokens::of(ui.ctx());
     egui::Panel::top("hmflow_ribbon")
-        .exact_size(112.0)
+        .exact_size(118.0)
         .show_separator_line(false)
         .frame(
             egui::Frame::new()
@@ -34,21 +35,31 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
                             }
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let more = ui.menu_button(RichText::new("»").size(15.0), |ui| {
-                                for panel in catalogue::panels(app.state.tab) {
-                                    ui.label(RichText::new(panel.title).size(9.0).strong());
-                                    for button in panel.buttons {
-                                        if ui
-                                            .button(format!("{}  {}", button.icon, button.label))
-                                            .clicked()
-                                        {
-                                            app.state.say(format!("{} · Fase 2", button.label));
-                                            ui.close();
+                            let more = ui.menu_button(
+                                RichText::new(regular::DOTS_THREE).size(16.0).family(
+                                    egui::FontFamily::Name(std::sync::Arc::from("phosphor")),
+                                ),
+                                |ui| {
+                                    for panel in catalogue::panels(app.state.tab) {
+                                        ui.label(RichText::new(panel.title).size(9.0).strong());
+                                        for button in panel.buttons {
+                                            if ui
+                                                .button(widgets::icon_text(
+                                                    button.icon,
+                                                    button.label,
+                                                    11.0,
+                                                    ui.visuals().text_color(),
+                                                ))
+                                                .clicked()
+                                            {
+                                                app.state.say(format!("{} · Fase 2", button.label));
+                                                ui.close();
+                                            }
                                         }
+                                        ui.separator();
                                     }
-                                    ui.separator();
-                                }
-                            });
+                                },
+                            );
                             more.response.on_hover_text("Más comandos");
                         });
                     });
@@ -60,7 +71,12 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
                         .max_height(60.0)
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
-                                for panel in catalogue::panels(app.state.tab) {
+                                for (index, panel) in
+                                    catalogue::panels(app.state.tab).iter().enumerate()
+                                {
+                                    if index > 0 {
+                                        ui.separator();
+                                    }
                                     ui.vertical(|ui| {
                                         ui.horizontal(|ui| {
                                             for button in panel.buttons {
@@ -101,14 +117,19 @@ fn workspace_card(app: &mut App, ui: &mut egui::Ui) {
             ui.set_width(82.0);
             ui.set_height(88.0);
             ui.vertical_centered(|ui| {
-                ui.label(RichText::new("◈").size(18.0).color(t.accent));
                 ui.label(
-                    RichText::new(app.state.workspace.label().to_uppercase())
-                        .size(9.0)
+                    RichText::new(regular::FAN)
+                        .size(24.0)
+                        .family(egui::FontFamily::Name(std::sync::Arc::from("phosphor")))
+                        .color(t.accent),
+                );
+                ui.label(
+                    RichText::new(app.state.workspace.label())
+                        .size(10.0)
                         .strong(),
                 );
                 ui.menu_button(
-                    RichText::new("espacio ▾").size(8.0).color(t.text_weak),
+                    RichText::new("Workspace ⌄").size(8.0).color(t.text_weak),
                     |ui| {
                         for workspace in Workspace::ALL {
                             if ui

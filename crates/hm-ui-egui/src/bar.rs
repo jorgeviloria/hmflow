@@ -225,14 +225,14 @@ fn file_menu(ui: &mut egui::Ui) -> MenuChoice {
     choice
 }
 
-fn apply_new(app: &mut App) {
+pub(crate) fn apply_new(app: &mut App) {
     if app.session.request(Command::New) == Gate::Proceed {
         app.session.new_design();
         app.recompute();
     }
 }
 
-fn choose_and_open(app: &mut App) {
+pub(crate) fn choose_and_open(app: &mut App) {
     if app.session.request(Command::Open) != Gate::Proceed {
         return;
     }
@@ -254,7 +254,7 @@ fn choose_and_open(app: &mut App) {
 
 /// Sin ruta, Guardar es Guardar como. Con errores de caja o de etapa no abre
 /// el diálogo ni escribe.
-fn save(app: &mut App) {
+pub(crate) fn save(app: &mut App) {
     if !can_save(app) {
         return;
     }

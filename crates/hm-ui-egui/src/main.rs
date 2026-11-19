@@ -5,6 +5,7 @@
 
 mod bar;
 mod blade_beta;
+mod craft;
 mod curves;
 mod diagnostics;
 mod icons;
@@ -78,6 +79,8 @@ struct App {
     /// Deshacer y rehacer de la pestaña Meridiano.
     meridian_history: meridian::History,
     beta_history: blade_beta::BetaHistory,
+    /// Estado de la interfaz «Craft» (solo se usa con `HMF_UI=craft`).
+    craft: craft::State,
 }
 
 /// `HMF_SCREENSHOT=ruta.ppm` (y opcionalmente `HMF_TAB=point|main|meridian|blade|plan|performance`)
@@ -95,7 +98,11 @@ impl App {
             outcome: None,
             errors: FieldErrors::new(),
             selected: "d2",
-            step: steps::step_from_env(std::env::var("HMF_TAB").ok().as_deref()),
+            step: if craft::enabled() && std::env::var_os("HMF_TAB").is_none() {
+                Step::Point
+            } else {
+                steps::step_from_env(std::env::var("HMF_TAB").ok().as_deref())
+            },
             registry: Registry::all(),
             capture: std::env::var_os("HMF_SCREENSHOT").map(|path| Capture {
                 path: path.into(),
@@ -105,6 +112,7 @@ impl App {
             reselect_requested: false,
             meridian_history: meridian::History::default(),
             beta_history: blade_beta::BetaHistory::default(),
+            craft: craft::State::default(),
         };
         // Solo para las capturas: `HMF_MERIDIAN="hub_diameter=0 mm;edge_hub=0.4"`.
         if let Ok(text) = std::env::var("HMF_MERIDIAN") {
@@ -190,6 +198,14 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         if let Some(capture) = &mut self.capture {
             capture_step(ui.ctx(), capture);
+        }
+        if craft::enabled() {
+            craft::ui(self, ui);
+            if let Some(title) = self.session.title_change() {
+                ui.ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::Title(title));
+            }
+            return;
         }
         top_bar(ui, self);
         // Después de la barra: un archivo recién abierto cambia el título ya.

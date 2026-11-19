@@ -20,35 +20,65 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui, view: egui::Rect) {
                 if widgets::icon_button(ui, regular::X, "Cerrar árbol").clicked() {
                     app.state.browser_open = false;
                 }
-                ui.label(RichText::new("0 bodies").size(8.5).color(t.text_weak));
+                ui.label(
+                    RichText::new(if app.state.project.is_some() {
+                        "1 body"
+                    } else {
+                        "0 bodies"
+                    })
+                    .size(8.5)
+                    .color(t.text_weak),
+                );
             });
         });
         ui.add_space(6.0);
+        let root_label = app.state.project_name().to_string();
         tree_row(
             app,
             ui,
             Row {
                 depth: 0,
                 icon: regular::CUBE,
-                label: "Untitled",
+                label: &root_label,
                 count: "",
                 root: true,
                 eye: false,
             },
         );
+        let has_project = app.state.project.is_some();
         egui::ScrollArea::vertical()
             .id_salt("hmflow_browser_scroll")
             .max_height((rect.height() - 104.0).max(80.0))
             .show(ui, |ui| {
-                for (depth, icon, label) in [
-                    (1, regular::CUBE, "Geometry"),
-                    (1, regular::GRID_FOUR, "Mesh"),
-                    (1, regular::CIRCLE, "Sets"),
-                    (1, regular::CIRCLE, "Materials"),
-                    (1, regular::RULER, "Steps"),
-                    (1, regular::ARROW_RIGHT, "Loads & BCs"),
-                    (1, regular::ARROW_BEND_UP_RIGHT, "Interactions"),
-                    (1, regular::CHART_LINE, "Results"),
+                for (depth, icon, label, count) in [
+                    (
+                        1,
+                        regular::CUBE,
+                        "Geometry",
+                        if has_project { "2" } else { "0" },
+                    ),
+                    (
+                        1,
+                        regular::GRID_FOUR,
+                        "Mesh",
+                        if has_project { "1" } else { "0" },
+                    ),
+                    (1, regular::CIRCLE, "Sets", "0"),
+                    (
+                        1,
+                        regular::CIRCLE,
+                        "Materials",
+                        if has_project { "1" } else { "0" },
+                    ),
+                    (1, regular::RULER, "Steps", "0"),
+                    (1, regular::ARROW_RIGHT, "Loads & BCs", "0"),
+                    (1, regular::ARROW_BEND_UP_RIGHT, "Interactions", "0"),
+                    (
+                        1,
+                        regular::CHART_LINE,
+                        "Results",
+                        if has_project { "1" } else { "0" },
+                    ),
                 ] {
                     tree_row(
                         app,
@@ -57,7 +87,7 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui, view: egui::Rect) {
                             depth,
                             icon,
                             label,
-                            count: "0",
+                            count,
                             root: false,
                             eye: true,
                         },
@@ -88,8 +118,7 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui, view: egui::Rect) {
             )
             .clicked()
         {
-            app.state.start = true;
-            app.state.say("Nuevo proyecto · Fase 1");
+            app.state.open_new_project();
         }
     });
 }
@@ -188,7 +217,11 @@ fn tree_row(app: &mut App, ui: &mut egui::Ui, row: Row<'_>) {
     }
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     if response.clicked() {
-        app.state.say(format!("{label} · Fase 1"));
+        if root {
+            app.state.open_point_modal();
+        } else {
+            app.state.say(format!("{label} · Fase 2"));
+        }
     }
 }
 

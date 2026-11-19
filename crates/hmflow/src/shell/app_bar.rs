@@ -23,7 +23,7 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
                 ui.label(RichText::new("HMFlow").strong().color(t.text_on_dark));
                 ui.add_space(4.0);
                 if widgets::bar_icon(ui, regular::HOUSE, "Inicio").clicked() {
-                    app.state.say("Inicio · Fase 1");
+                    app.state.open_start();
                 }
                 let bar_visuals = ui.visuals().clone();
                 ui.visuals_mut().widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
@@ -39,20 +39,25 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
                         "Exportar geometría…",
                     ] {
                         if ui.button(label).clicked() {
-                            app.state.say(format!("{label} · Fase 1"));
+                            match label {
+                                "Nuevo" => app.state.open_new_project(),
+                                "Abrir…" => app.state.say("Abrir · Fase 2"),
+                                "Guardar" => app.state.say("Guardar · Fase 2"),
+                                _ => app.state.say(format!("{label} · Fase 2")),
+                            }
                             ui.close();
                         }
                     }
                 });
                 *ui.visuals_mut() = bar_visuals;
                 if widgets::bar_icon(ui, regular::FLOPPY_DISK, "Guardar").clicked() {
-                    app.state.say("Guardar · Fase 1");
+                    app.state.say("Guardar · Fase 2");
                 }
                 if widgets::bar_icon(ui, regular::ARROW_COUNTER_CLOCKWISE, "Deshacer").clicked() {
-                    app.state.say("Deshacer · Fase 1");
+                    app.undo();
                 }
                 if widgets::bar_icon(ui, regular::ARROW_CLOCKWISE, "Rehacer").clicked() {
-                    app.state.say("Rehacer · Fase 1");
+                    app.redo();
                 }
                 ui.add_space(6.0);
                 ui.separator();
@@ -63,7 +68,11 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
                     .corner_radius(6.0)
                     .inner_margin(egui::Margin::symmetric(12, 4))
                     .show(ui, |ui| {
-                        ui.label(RichText::new("Untitled").size(10.5).color(t.text_on_dark));
+                        ui.label(
+                            RichText::new(app.state.project_name())
+                                .size(10.5)
+                                .color(t.text_on_dark),
+                        );
                     });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let generate = ui.add(
@@ -77,7 +86,7 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
                         .min_size(vec2(142.0, 26.0)),
                     );
                     if generate.clicked() {
-                        app.state.say("Generar diseño · Fase 1");
+                        app.primary_generate();
                     }
                     if widgets::bar_icon(ui, regular::MAGNIFYING_GLASS, "Buscar (S)").clicked() {
                         app.state.say("Buscador · Fase 2");

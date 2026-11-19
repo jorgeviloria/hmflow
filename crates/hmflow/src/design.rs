@@ -1,0 +1,361 @@
+//! Punto de diseño, cálculo auditado y journal de la Fase 1.
+
+use std::sync::Arc;
+
+use hm_core::Severity;
+use hm_design::geometry;
+use hm_design::{DesignInput, DesignResult, design, water_density};
+use hm_units::{Quantity, parse_unit};
+
+use crate::mesh::{self, PumpMesh};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct DesignPoint {
+    pub q_m3h: f64,
+    pub h_m: f64,
+    pub n_rpm: f64,
+    pub npsha_m: Option<f64>,
+    pub temperature_c: f64,
+}
+
+impl Default for DesignPoint {
+    fn default() -> Self {
+        Self {
+            q_m3h: 120.0,
+            h_m: 45.0,
+            n_rpm: 2900.0,
+            npsha_m: None,
+            temperature_c: 20.0,
+        }
+    }
+}
+
+pub(crate) const SAMPLES: [(&str, &str, DesignPoint); 4] = [
+    (
+        "Bomba 120/45",
+        "Agua · 120 m³/h · 45 m · 2900 rpm",
+        DesignPoint {
+            q_m3h: 120.0,
+            h_m: 45.0,
+            n_rpm: 2900.0,
+            npsha_m: None,
+            temperature_c: 20.0,
+        },
+    ),
+    (
+        "Agua caliente",
+        "80 °C · 80 m³/h · 40 m · 2900 rpm",
+        DesignPoint {
+            q_m3h: 80.0,
+            h_m: 40.0,
+            n_rpm: 2900.0,
+            npsha_m: Some(6.0),
+            temperature_c: 80.0,
+        },
+    ),
+    (
+        "Alta carga",
+        "60 m³/h · 80 m · 2900 rpm",
+        DesignPoint {
+            q_m3h: 60.0,
+            h_m: 80.0,
+            n_rpm: 2900.0,
+            npsha_m: None,
+            temperature_c: 20.0,
+        },
+    ),
+    (
+        "Gran caudal",
+        "240 m³/h · 30 m · 1450 rpm",
+        DesignPoint {
+            q_m3h: 240.0,
+            h_m: 30.0,
+            n_rpm: 1450.0,
+            npsha_m: Some(5.0),
+            temperature_c: 20.0,
+        },
+    ),
+];
+
+#[derive(Clone, Debug)]
+pub(crate) struct PointForm {
+    pub q: String,
+    pub h: String,
+    pub n: String,
+    pub npsha: String,
+    pub temperature: String,
+}
+
+impl Default for PointForm {
+    fn default() -> Self {
+        Self::from_point(&DesignPoint::default())
+    }
+}
+
+impl PointForm {
+    pub(crate) fn from_point(point: &DesignPoint) -> Self {
+        Self {
+            q: trim_number(point.q_m3h),
+            h: trim_number(point.h_m),
+            n: trim_number(point.n_rpm),
+            npsha: point.npsha_m.map(trim_number).unwrap_or_default(),
+            temperature: trim_number(point.temperature_c),
+        }
+    }
+
+    pub(crate) fn parse(&self) -> Result<DesignPoint, Vec<String>> {
+        let mut errors = Vec::new();
+        let q = number(&self.q, "caudal Q", &mut errors);
+        let h = number(&self.h, "altura H", &mut errors);
+        let n = number(&self.n, "velocidad n", &mut errors);
+        let temperature = number(&self.temperature, "temperatura", &mut errors);
+        let npsha = if self.npsha.trim().is_empty() {
+            None
+        } else {
+            number(&self.npsha, "NPSHa", &mut errors)
+        };
+
+        if q.is_some_and(|value| value <= 0.0) {
+            errors.push("El caudal Q debe ser mayor que cero.".to_string());
+        }
+        if h.is_some_and(|value| value <= 0.0) {
+            errors.push("La altura H debe ser mayor que cero.".to_string());
+        }
+        if n.is_some_and(|value| value <= 0.0) {
+            errors.push("La velocidad n debe ser mayor que cero.".to_string());
+        }
+        if npsha.is_some_and(|value| value < 0.0) {
+            errors.push("El NPSHa no puede ser negativo.".to_string());
+        }
+        if temperature.is_some_and(|value| !(0.0..=150.0).contains(&value)) {
+            errors.push("La temperatura debe estar entre 0 y 150 °C.".to_string());
+        }
+
+        if !errors.is_empty() {
+            return Err(errors);
+        }
+        Ok(DesignPoint {
+            q_m3h: q.unwrap_or_default(),
+            h_m: h.unwrap_or_default(),
+            n_rpm: n.unwrap_or_default(),
+            npsha_m: npsha,
+            temperature_c: temperature.unwrap_or(20.0),
+        })
+    }
+}
+
+fn trim_number(value: f64) -> String {
+    if (value - value.round()).abs() < 1.0e-9 {
+        format!("{value:.0}")
+    } else {
+        format!("{value:.2}")
+    }
+}
+
+fn number(text: &str, label: &str, errors: &mut Vec<String>) -> Option<f64> {
+    let cleaned = text.trim().replace(',', ".");
+    if cleaned.is_empty() {
+        errors.push(format!("Falta {label}."));
+        return None;
+    }
+    match cleaned.parse::<f64>() {
+        Ok(value) if value.is_finite() => Some(value),
+        _ => {
+            errors.push(format!("{label} no es un número válido."));
+            None
+        }
+    }
+}
+
+pub(crate) struct DesignOutcome {
+    pub point: DesignPoint,
+    pub name: String,
+    pub result: DesignResult,
+    pub mesh: Arc<PumpMesh>,
+    pub warnings: Vec<String>,
+}
+
+impl DesignOutcome {
+    pub(crate) fn metrics(&self) -> [(String, String); 6] {
+        [
+            (
+                "D2".to_string(),
+                format!("{:.0} mm", self.result.d2.si * 1000.0),
+            ),
+            ("nq".to_string(), format!("{:.1}", self.result.nq)),
+            (
+                "Eficiencia".to_string(),
+                format!("{:.1} %", self.result.eta * 100.0),
+            ),
+            (
+                "NPSHr".to_string(),
+                format!("{:.2} m", self.result.npshr_design.si),
+            ),
+            (
+                "P eje".to_string(),
+                format!("{:.1} kW", self.result.p_shaft.si / 1000.0),
+            ),
+            (
+                "Álabes".to_string(),
+                format!("{}", self.result.selection.blade_count),
+            ),
+        ]
+    }
+}
+
+pub(crate) fn generate(point: &DesignPoint) -> Result<DesignOutcome, Vec<String>> {
+    let unit = |text: &str| parse_unit(text).map_err(|error| vec![error.to_string()]);
+
+    let q = Quantity::from_si(point.q_m3h / 3600.0, unit("m3/s")?);
+    let h = Quantity::from_si(point.h_m, unit("m")?);
+    let n = Quantity::from_si(point.n_rpm / 60.0, unit("1/s")?);
+    let temperature_k = point.temperature_c + 273.15;
+    let rho = water_density(temperature_k)
+        .ok_or_else(|| vec!["El agua no tiene densidad tabulada a esa temperatura.".to_string()])?;
+    let nu = hm_design::fluid::water_kinematic_viscosity(temperature_k);
+    let input = DesignInput {
+        q,
+        h,
+        n,
+        rho: Quantity::from_si(rho, unit("kg/m3")?),
+        eta_m: 0.95,
+        npsha: point
+            .npsha_m
+            .map(|value| Quantity::from_si(value, unit("m").expect("unidad válida"))),
+        nu,
+    };
+
+    let result = design(&input).map_err(|error| vec![error.to_string()])?;
+    let geometry = geometry::geometry(&input, &result).map_err(|error| vec![error.to_string()])?;
+    let mesh = Arc::new(mesh::pump(&result, &geometry));
+    let warnings = result
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| {
+            matches!(
+                diagnostic.severity,
+                Severity::Warning | Severity::Error | Severity::Blocking
+            )
+        })
+        .map(|diagnostic| format!("{} · {}", diagnostic.code, diagnostic.message))
+        .collect();
+
+    Ok(DesignOutcome {
+        point: *point,
+        name: format!("Bomba {:.0}/{:.0}", point.q_m3h, point.h_m),
+        result,
+        mesh,
+        warnings,
+    })
+}
+
+#[derive(Default)]
+pub(crate) struct Journal {
+    entries: Vec<DesignPoint>,
+    cursor: usize,
+}
+
+impl Journal {
+    pub(crate) fn push(&mut self, point: DesignPoint) {
+        if let Some(current) = self.entries.get(self.cursor)
+            && *current == point
+        {
+            return;
+        }
+        self.entries.truncate(self.cursor + 1);
+        self.entries.push(point);
+        self.cursor = self.entries.len() - 1;
+    }
+
+    pub(crate) fn undo(&mut self) -> Option<DesignPoint> {
+        if self.cursor == 0 {
+            return None;
+        }
+        self.cursor -= 1;
+        self.entries.get(self.cursor).copied()
+    }
+
+    pub(crate) fn redo(&mut self) -> Option<DesignPoint> {
+        let next = self.cursor + 1;
+        self.cursor = next.min(self.entries.len().saturating_sub(1));
+        self.entries.get(self.cursor).copied()
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub(crate) fn position(&self) -> usize {
+        self.cursor
+    }
+
+    pub(crate) fn can_undo(&self) -> bool {
+        self.cursor > 0
+    }
+
+    pub(crate) fn can_redo(&self) -> bool {
+        self.cursor + 1 < self.entries.len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_default_point_generates_a_pump() {
+        let outcome = generate(&DesignPoint::default()).expect("diseño válido");
+        assert!(outcome.result.d2.si > 0.0);
+        assert!(outcome.result.eta > 0.0 && outcome.result.eta < 1.0);
+        assert!(!outcome.mesh.indices.is_empty());
+        assert!(outcome.name.starts_with("Bomba"));
+    }
+
+    #[test]
+    fn every_sample_generates() {
+        for (name, _, point) in SAMPLES {
+            let outcome = generate(&point)
+                .unwrap_or_else(|errors| panic!("{name} no genera: {}", errors.join(", ")));
+            assert!(outcome.result.d2.si > 0.0, "{name}");
+        }
+    }
+
+    #[test]
+    fn the_form_accepts_commas_and_reports_missing_fields() {
+        let form = PointForm {
+            q: "120".into(),
+            h: "45,5".into(),
+            n: "2900".into(),
+            npsha: "".into(),
+            temperature: "20".into(),
+        };
+        let point = form.parse().expect("formulario válido");
+        assert_eq!(point.h_m, 45.5);
+        assert_eq!(point.npsha_m, None);
+
+        let empty = PointForm::default();
+        let form = PointForm {
+            q: empty.q,
+            h: String::new(),
+            n: String::new(),
+            npsha: String::new(),
+            temperature: String::new(),
+        };
+        assert!(!form.parse().unwrap_err().is_empty());
+    }
+
+    #[test]
+    fn the_journal_undoes_and_redoes() {
+        let mut journal = Journal::default();
+        journal.push(DesignPoint::default());
+        journal.push(DesignPoint {
+            h_m: 50.0,
+            ..DesignPoint::default()
+        });
+        assert!(journal.can_undo());
+        assert_eq!(journal.undo().unwrap().h_m, 45.0);
+        assert!(!journal.can_undo());
+        assert_eq!(journal.redo().unwrap().h_m, 50.0);
+        assert!(!journal.can_redo());
+    }
+}

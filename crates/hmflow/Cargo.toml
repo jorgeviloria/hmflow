@@ -20,3 +20,6 @@ bytemuck = { version = "1", features = ["derive"] }
 eframe = "0.37"
 egui-pop-phosphor = "0.15"
 glam = "0.30"
+hm-core = { path = "../hm-core" }
+hm-design = { path = "../hm-design" }
+hm-units = { path = "../hm-units" }

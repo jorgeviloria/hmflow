@@ -3,6 +3,7 @@
 mod app_bar;
 mod browser;
 mod footer;
+mod form;
 mod history;
 mod ribbon;
 mod start;
@@ -24,12 +25,31 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
         .frame(egui::Frame::new().fill(t.viewport))
         .show(ui, |ui| {
             let rect = ui.max_rect();
-            viewport3d::show(ui, rect, &mut app.camera, !app.state.start);
+            viewport3d::show(
+                ui,
+                rect,
+                &mut app.camera,
+                viewport3d::View {
+                    mesh: if app.state.form_for_new {
+                        None
+                    } else {
+                        app.state.project.as_ref().map(|project| &project.mesh)
+                    },
+                    generation: app.state.mesh_generation,
+                    grid: !app.state.start,
+                    overlays: !app.state.start,
+                    empty: (app.state.project.is_none() || app.state.form_for_new)
+                        && !app.state.start,
+                },
+            );
             if app.state.start {
                 start::show(app, ui, rect);
+            } else if app.state.form.is_some() && !app.state.point_modal {
+                form::show_panel(app, ui, rect);
             }
-            if app.state.browser_open {
+            if app.state.browser_open && !app.state.start {
                 browser::show(app, ui, rect);
             }
         });
+    form::show_modal(app, ui.ctx());
 }

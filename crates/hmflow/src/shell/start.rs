@@ -51,8 +51,7 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui, view: egui::Rect) {
                         )
                         .clicked()
                     {
-                        app.state.start = false;
-                        app.state.say("Nuevo proyecto · Fase 1");
+                        app.state.open_new_project();
                     }
                     if ui
                         .add(
@@ -81,36 +80,18 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui, view: egui::Rect) {
                         .color(t.text_weak),
                 );
                 ui.add_space(8.0);
-                let samples = [
-                    (
-                        "Bomba 120/45",
-                        "Agua · 120 m³/h · 45 m · 2900 rpm",
-                        t.accent,
-                        "water",
-                    ),
-                    (
-                        "Agua caliente",
-                        "80 °C · 80 m³/h · 40 m · 2900 rpm",
-                        t.copper,
-                        "hot",
-                    ),
-                    (
-                        "Multietapa",
-                        "50 m³/h · 120 m · 2900 rpm",
-                        t.axis_z,
-                        "multistage",
-                    ),
-                    ("Inline", "60 m³/h · 30 m · 1450 rpm", t.ok, "inline"),
-                ];
+                let colors = [t.accent, t.copper, t.axis_z, t.ok];
+                let samples = crate::design::SAMPLES;
                 let available = ui.available_width();
                 let columns = if available >= 760.0 { 4 } else { 2 };
                 let gap = 8.0;
                 let card_width = (available - gap * (columns - 1) as f32) / columns as f32;
-                for chunk in samples.chunks(columns) {
+                for (chunk_index, chunk) in samples.chunks(columns).enumerate() {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = gap;
-                        for (title, detail, color, id) in chunk {
-                            sample_card(app, ui, card_width, title, detail, *color, id);
+                        for (index, (title, detail, point)) in chunk.iter().enumerate() {
+                            let color = colors[(chunk_index * columns + index) % colors.len()];
+                            sample_card(app, ui, card_width, title, detail, color, *point);
                         }
                     });
                     ui.add_space(gap);
@@ -134,7 +115,7 @@ fn sample_card(
     title: &str,
     detail: &str,
     color: Color32,
-    id: &str,
+    point: crate::design::DesignPoint,
 ) {
     let t = tokens::of(ui.ctx());
     let height = 202.0;
@@ -174,8 +155,7 @@ fn sample_card(
     );
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, title));
     if response.clicked() {
-        app.state.start = false;
-        app.state.say(format!("Ejemplo {id} · Fase 1"));
+        app.load_sample(point);
     }
 }
 

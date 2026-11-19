@@ -4,7 +4,9 @@
 
 mod app;
 mod catalogue;
+mod design;
 mod kit;
+mod mesh;
 mod shell;
 mod state;
 mod viewport3d;

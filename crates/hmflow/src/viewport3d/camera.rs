@@ -64,6 +64,14 @@ impl Camera {
         *self = Camera::default();
     }
 
+    pub(crate) fn frame(&mut self, center: Vec3, radius: f32) {
+        self.yaw = 45.0_f32.to_radians();
+        self.pitch = 22.0_f32.to_radians();
+        self.target = center;
+        let half_fov = (self.fov * 0.5).tan().max(0.05);
+        self.distance = (radius / half_fov * 1.18).clamp(150.0, 8_000.0);
+    }
+
     pub(crate) fn home(&mut self) {
         self.target = Vec3::ZERO;
     }

@@ -40,7 +40,7 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
                             app.state
                                 .status
                                 .clone()
-                                .unwrap_or_else(|| "Sin proyecto · 0 fórmulas · SI".to_string()),
+                                .unwrap_or_else(|| app.state.status_line()),
                         )
                         .size(9.0)
                         .color(t.text_weak),

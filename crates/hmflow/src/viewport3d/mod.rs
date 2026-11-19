@@ -11,15 +11,26 @@ pub(crate) fn install(
     renderer::install(rs, depth_format)
 }
 
+use std::sync::Arc;
+
 use eframe::egui;
 use eframe::egui_wgpu;
 use egui::{Align2, FontId, Rect, RichText, Sense, pos2, vec2};
 use egui_phosphor::regular;
 
 use crate::kit::{self, tokens};
+use crate::mesh::PumpMesh;
 use camera::Camera;
 
-pub(crate) fn show(ui: &mut egui::Ui, rect: Rect, camera: &mut Camera, overlays: bool) {
+pub(crate) struct View<'a> {
+    pub mesh: Option<&'a Arc<PumpMesh>>,
+    pub generation: u64,
+    pub grid: bool,
+    pub overlays: bool,
+    pub empty: bool,
+}
+
+pub(crate) fn show(ui: &mut egui::Ui, rect: Rect, camera: &mut Camera, view: View<'_>) {
     background(ui, rect);
     let response = ui.interact(
         rect,
@@ -44,20 +55,26 @@ pub(crate) fn show(ui: &mut egui::Ui, rect: Rect, camera: &mut Camera, overlays:
         camera.fit();
     }
 
-    if overlays {
+    if view.grid {
         let aspect = rect.width().max(1.0) / rect.height().max(1.0);
-        let callback = renderer::GridCallback {
+        let eye = camera.eye();
+        let callback = renderer::SceneCallback {
             view_proj: camera.view_proj(aspect).to_cols_array_2d(),
+            camera: eye.to_array(),
+            mesh: view.mesh.cloned(),
+            generation: view.generation,
         };
         ui.painter()
             .add(egui_wgpu::Callback::new_paint_callback(rect, callback));
     }
 
-    if overlays {
+    if view.overlays {
         selection_bar(ui, rect);
         orientation_gizmo(ui, rect, camera);
-        navigation_bar(ui, rect, camera);
-        empty_state(ui, rect);
+        navigation_bar(ui, rect, camera, view.mesh);
+        if view.empty {
+            empty_state(ui, rect);
+        }
     } else {
         orientation_gizmo(ui, rect, camera);
     }
@@ -125,7 +142,12 @@ fn orientation_gizmo(ui: &mut egui::Ui, view: Rect, camera: &Camera) {
     }
 }
 
-fn navigation_bar(ui: &mut egui::Ui, view: Rect, camera: &mut Camera) {
+fn navigation_bar(
+    ui: &mut egui::Ui,
+    view: Rect,
+    camera: &mut Camera,
+    mesh: Option<&Arc<PumpMesh>>,
+) {
     let t = tokens::of(ui.ctx());
     let width = 270.0;
     let rect = Rect::from_min_size(
@@ -136,10 +158,16 @@ fn navigation_bar(ui: &mut egui::Ui, view: Rect, camera: &mut Camera) {
         let _ = kit::widgets::icon_button(ui, regular::HAND, "Orbitar");
         let _ = kit::widgets::icon_button(ui, regular::MAGNIFYING_GLASS, "Zoom");
         if kit::widgets::icon_button(ui, regular::CORNERS_OUT, "Encuadrar").clicked() {
-            camera.fit();
+            match mesh {
+                Some(mesh) => camera.frame(mesh.center, mesh.radius),
+                None => camera.fit(),
+            }
         }
         if kit::widgets::icon_button(ui, regular::HOUSE, "Vista home").clicked() {
-            camera.home();
+            match mesh {
+                Some(mesh) => camera.frame(mesh.center, mesh.radius),
+                None => camera.home(),
+            }
         }
         ui.separator();
         ui.label(RichText::new("Estilo ▾").size(9.0).color(t.text_weak));

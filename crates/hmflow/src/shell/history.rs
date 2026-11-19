@@ -22,25 +22,60 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
             ui.horizontal_centered(|ui| {
                 ui.label(RichText::new("History").size(11.0).strong().color(t.text));
                 if widgets::icon_button(ui, regular::SKIP_BACK, "Primero").clicked() {
-                    app.state.say("History · Fase 2");
+                    while app.state.journal.can_undo() {
+                        app.undo();
+                    }
                 }
                 if widgets::icon_button(ui, regular::CARET_LEFT, "Anterior").clicked() {
-                    app.state.say("History · Fase 2");
+                    app.undo();
                 }
                 if widgets::icon_button(ui, regular::CARET_RIGHT, "Siguiente").clicked() {
-                    app.state.say("History · Fase 2");
+                    app.redo();
                 }
                 if widgets::icon_button(ui, regular::SKIP_FORWARD, "Último").clicked() {
-                    app.state.say("History · Fase 2");
+                    while app.state.journal.can_redo() {
+                        app.redo();
+                    }
                 }
                 ui.separator();
-                ui.label(
-                    RichText::new("Cada comando que cambia el modelo aparece aquí.")
-                        .size(9.5)
-                        .color(t.text_weak),
-                );
+                if app.state.journal.len() == 0 {
+                    ui.label(
+                        RichText::new("Cada comando que cambia el modelo aparece aquí.")
+                            .size(9.5)
+                            .color(t.text_weak),
+                    );
+                } else {
+                    egui::Frame::new()
+                        .fill(t.accent.gamma_multiply(0.16))
+                        .stroke(egui::Stroke::new(1.0, t.accent.gamma_multiply(0.45)))
+                        .corner_radius(4.0)
+                        .inner_margin(egui::Margin::symmetric(7, 2))
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new(format!(
+                                    "Punto ×{}",
+                                    app.state.journal.position() + 1
+                                ))
+                                .size(9.0)
+                                .color(t.accent),
+                            );
+                        });
+                    ui.label(
+                        RichText::new("Diseño recalculado y malla actualizada.")
+                            .size(9.0)
+                            .color(t.text_weak),
+                    );
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(RichText::new("0 comandos").size(8.5).color(t.text_weak));
+                    ui.label(
+                        RichText::new(if app.state.journal.len() == 1 {
+                            "1 comando".to_string()
+                        } else {
+                            format!("{} comandos", app.state.journal.len())
+                        })
+                        .size(8.5)
+                        .color(t.text_weak),
+                    );
                 });
             });
         });

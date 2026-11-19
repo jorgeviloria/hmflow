@@ -150,6 +150,12 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         run: cmd_app_settings,
     },
     CommandSpec {
+        id: "app.wizard",
+        label: "Diseñar desde cero",
+        effect: Effect::Ui,
+        run: cmd_app_wizard,
+    },
+    CommandSpec {
         id: "app.search",
         label: "Buscar",
         effect: Effect::Ui,
@@ -549,6 +555,14 @@ fn cmd_app_settings(app: &mut App, _: &Value) -> Result<Value, String> {
     Ok(json!({ "status": "ajustes" }))
 }
 
+fn cmd_app_wizard(app: &mut App, _: &Value) -> Result<Value, String> {
+    app.craft.wizard_open = true;
+    app.craft.wizard_step = 1;
+    app.craft.home = false;
+    app.craft.status = None;
+    Ok(json!({ "status": "wizard" }))
+}
+
 fn cmd_app_search(app: &mut App, _: &Value) -> Result<Value, String> {
     app.craft.palette_open = true;
     app.craft.palette_query.clear();
@@ -570,7 +584,7 @@ mod tests {
     use super::*;
 
     fn app() -> App {
-        App::new()
+        App::new(crate::prefs::Prefs::default())
     }
 
     #[test]
@@ -637,5 +651,14 @@ mod tests {
         assert_eq!(app.journal.len(), 1);
         execute(&mut app, "edit.undo", json!({})).unwrap();
         assert_eq!(app.session.inputs, before);
+    }
+
+    #[test]
+    fn the_wizard_command_opens_the_first_step() {
+        let mut app = app();
+        execute(&mut app, "app.wizard", json!({})).unwrap();
+        assert!(app.craft.wizard_open);
+        assert_eq!(app.craft.wizard_step, 1);
+        assert!(!app.craft.home);
     }
 }

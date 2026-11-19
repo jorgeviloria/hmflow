@@ -337,6 +337,15 @@ pub(crate) static ALL: &[Capability] = &[
         "design.example",
         "Cargar agua, 120 m³/h, 45 m y 2900 rpm",
     ),
+    ready(
+        "ui.project.wizard",
+        "Asistente",
+        Tab::Punto,
+        Panel::Proyecto,
+        egui_phosphor::regular::MAGIC_WAND,
+        "app.wizard",
+        "Diseñar desde cero en tres pasos",
+    ),
     nav(
         "ui.point.q",
         "Q",

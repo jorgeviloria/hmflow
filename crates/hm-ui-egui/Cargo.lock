@@ -1557,6 +1557,7 @@ dependencies = [
  "hm-project",
  "hm-units",
  "rfd",
+ "serde",
  "serde_json",
 ]
 

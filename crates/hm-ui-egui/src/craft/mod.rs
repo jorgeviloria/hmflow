@@ -13,7 +13,7 @@ use egui::{Align, Align2, Color32, FontId, Layout, Rect, RichText, Sense, Stroke
 use egui_phosphor::regular;
 
 use crate::catalogue::{self, Tab};
-use crate::model::Outcome;
+use crate::model::{Field, Outcome};
 use crate::steps::{Step, step_state, step_summary, step_tooltip};
 use crate::theme;
 use crate::{App, blade_beta, commands, curves, icons, inputs, meridian, plan, ribbon, summary};
@@ -32,6 +32,8 @@ pub(crate) struct State {
     pub show_browser: bool,
     pub show_inspector: bool,
     pub home: bool,
+    pub details: [bool; 6],
+    pub units: String,
     pub command: String,
     pub status: Option<String>,
     pub theme_toggle: bool,
@@ -40,6 +42,8 @@ pub(crate) struct State {
     pub palette_selected: usize,
     pub palette_focus: bool,
     pub settings_open: bool,
+    pub wizard_open: bool,
+    pub wizard_step: u8,
 }
 
 impl Default for State {
@@ -49,6 +53,8 @@ impl Default for State {
             show_browser: true,
             show_inspector: true,
             home: true,
+            details: [true; 6],
+            units: "SI".to_string(),
             command: String::new(),
             status: None,
             theme_toggle: false,
@@ -57,6 +63,8 @@ impl Default for State {
             palette_selected: 0,
             palette_focus: false,
             settings_open: false,
+            wizard_open: false,
+            wizard_step: 1,
         }
     }
 }
@@ -82,9 +90,9 @@ enum Act {
     Settings,
     Help,
     Example(&'static str),
+    Wizard,
     Undo,
     Redo,
-    Goto(Tab),
 }
 
 pub(crate) fn ui(app: &mut App, ui: &mut egui::Ui) {
@@ -102,6 +110,8 @@ pub(crate) fn ui(app: &mut App, ui: &mut egui::Ui) {
     shell(app, ui, &mut state);
     palette(app, ui, &mut state);
     settings(app, ui, &mut state);
+    wizard(app, ui, &mut state);
+    sync_prefs(app, &state, ui.ctx());
     app.craft = state;
 }
 
@@ -120,8 +130,16 @@ fn shell(app: &mut App, ui: &mut egui::Ui, state: &mut State) {
             if state.show_browser && !state.home {
                 browser(app, ui, state, rect);
             }
+            let context_height = if state.home {
+                None
+            } else {
+                context_card_height(app, rect.height())
+            };
+            if let Some(height) = context_height {
+                context_card(app, ui, state, rect, height);
+            }
             if state.show_inspector && !state.home {
-                inspector(app, ui, state, rect);
+                inspector(app, ui, state, rect, context_height.unwrap_or(0.0));
             }
         });
 }
@@ -270,6 +288,38 @@ fn ribbon(app: &mut App, ui: &mut egui::Ui, state: &mut State) {
                                     Some(("view.tab", serde_json::json!({ "tab": tab.id() })));
                             }
                         }
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let more = ui.menu_button(RichText::new("»").size(15.0), |ui| {
+                                ui.label(
+                                    RichText::new("Todos los comandos de esta pestaña")
+                                        .size(9.0)
+                                        .strong(),
+                                );
+                                ui.separator();
+                                for (panel, group) in catalogue::panels(state.tab) {
+                                    ui.label(RichText::new(panel.label()).size(9.0).strong());
+                                    for capability in group {
+                                        let enabled = capability.status.is_ready();
+                                        let label =
+                                            format!("{}   {}", capability.icon, capability.label);
+                                        if ui
+                                            .add_enabled(
+                                                enabled,
+                                                egui::Button::new(RichText::new(label).size(10.0)),
+                                            )
+                                            .on_hover_text(capability.tooltip())
+                                            .clicked()
+                                        {
+                                            pending =
+                                                Some((capability.command, capability.params()));
+                                            ui.close();
+                                        }
+                                    }
+                                    ui.separator();
+                                }
+                            });
+                            more.response.on_hover_text("Más comandos de esta pestaña");
+                        });
                     });
                     ui.add_space(2.0);
                     ui.separator();
@@ -559,6 +609,32 @@ fn palette(app: &mut App, ui: &mut egui::Ui, state: &mut State) {
     }
 }
 
+/// Guarda lo que cambió de la ventana. Escribir solo cuando algo cambia evita
+/// tocar el disco en cada fotograma.
+fn sync_prefs(app: &mut App, state: &State, ctx: &egui::Context) {
+    if std::env::var_os("HMF_SCREENSHOT").is_some()
+        || std::env::var_os("HMF_CAPTURE").is_some()
+        || std::env::var_os("HMF_INSPECT").is_some()
+    {
+        return;
+    }
+    let mut prefs = app.prefs.clone();
+    prefs.theme = crate::prefs::theme_name(ctx).to_string();
+    prefs.units = state.units.clone();
+    prefs.show_browser = state.show_browser;
+    prefs.show_inspector = state.show_inspector;
+    prefs.tab = state.tab.id().to_string();
+    prefs.details = state.details;
+    let size = ctx.input(|input| input.viewport_rect().size());
+    if size.x > 1.0 && size.y > 1.0 {
+        prefs.window = Some([size.x, size.y]);
+    }
+    if prefs != app.prefs {
+        app.prefs = prefs.clone();
+        prefs.save();
+    }
+}
+
 /// Ajustes de la ventana. Las preferencias persistentes llegan en la Fase 4.
 fn settings(_app: &mut App, ui: &mut egui::Ui, state: &mut State) {
     if !state.settings_open {
@@ -584,10 +660,34 @@ fn settings(_app: &mut App, ui: &mut egui::Ui, state: &mut State) {
         });
         ui.add_space(8.0);
         ui.separator();
-        ui.label("Unidades: SI (m, m³/h, kW)");
+        ui.label(
+            RichText::new("Unidades de referencia")
+                .size(10.0)
+                .color(p.text_weak),
+        );
+        ui.horizontal(|ui| {
+            if ui
+                .selectable_label(state.units == "SI", "SI (m, m³/h, kW)")
+                .clicked()
+            {
+                state.units = "SI".to_string();
+            }
+            if ui
+                .selectable_label(state.units == "US", "US (ft, gpm, hp)")
+                .clicked()
+            {
+                state.units = "US".to_string();
+            }
+        });
+        ui.label(
+            RichText::new("Las cajas aceptan la unidad que escribas; esto cambia la referencia.")
+                .size(9.0)
+                .color(p.text_weak),
+        );
+        ui.add_space(4.0);
         ui.label(RichText::new("Idioma: español").color(p.text_weak));
         ui.label(
-            RichText::new("Las preferencias persistentes llegan en la Fase 4.")
+            RichText::new("Tema, ventana y unidades se guardan en la carpeta de configuración.")
                 .size(9.0)
                 .color(p.text_weak),
         );
@@ -647,7 +747,7 @@ fn browser(app: &mut App, ui: &mut egui::Ui, state: &mut State, view: Rect) {
             .id_salt("craft_browser")
             .max_height((rect.height() - 150.0).max(80.0))
             .show(ui, |ui| {
-                for step in Step::ALL {
+                for (index, step) in Step::ALL.into_iter().enumerate() {
                     let health = step_state(
                         step,
                         &app.session.inputs,
@@ -673,27 +773,83 @@ fn browser(app: &mut App, ui: &mut egui::Ui, state: &mut State, view: Rect) {
                         FontId::proportional(13.0),
                         color,
                     );
-                    ui.painter().text(
+                    let text_clip =
+                        Rect::from_min_max(row.min, pos2(row.right() - 48.0, row.bottom()));
+                    let painter = ui.painter().with_clip_rect(text_clip);
+                    painter.text(
                         pos2(row.left() + 26.0, row.top() + 5.0),
                         Align2::LEFT_TOP,
                         step.title(),
                         FontId::proportional(11.5),
                         p.text,
                     );
-                    ui.painter().text(
+                    painter.text(
                         pos2(row.left() + 26.0, row.top() + 21.0),
                         Align2::LEFT_TOP,
                         &summary,
                         FontId::proportional(9.0),
                         p.text_weak,
                     );
+                    let counter = if health.errors > 0 {
+                        health.errors.to_string()
+                    } else if health.warnings > 0 {
+                        health.warnings.to_string()
+                    } else {
+                        String::new()
+                    };
+                    let counter_color = if health.errors > 0 { p.error } else { p.warn };
+                    if !counter.is_empty() {
+                        ui.painter().text(
+                            pos2(row.right() - 30.0, row.center().y),
+                            Align2::RIGHT_CENTER,
+                            counter,
+                            FontId::proportional(9.0),
+                            counter_color,
+                        );
+                    }
+                    let eye_rect = Rect::from_center_size(
+                        pos2(row.right() - 12.0, row.center().y),
+                        vec2(16.0, 16.0),
+                    );
+                    let eye = ui.interact(
+                        eye_rect,
+                        ui.scope_id().with(("craft_eye", step.id())),
+                        Sense::click(),
+                    );
+                    ui.painter().text(
+                        eye_rect.center(),
+                        Align2::CENTER_CENTER,
+                        if state.details[index] {
+                            regular::EYE
+                        } else {
+                            regular::EYE_SLASH
+                        },
+                        FontId::proportional(11.0),
+                        p.text_weak,
+                    );
                     response.clone().on_hover_text(step_tooltip(step, &health));
-                    if response.clicked() {
+                    response.context_menu(|ui| {
+                        if ui.button("Ir a este paso").clicked() {
+                            go(app, state, step);
+                            ui.close();
+                        }
+                        if ui.button("Generar diseño").clicked() {
+                            generate(app, state);
+                            ui.close();
+                        }
+                        if step != Step::Point && ui.button("Editar el punto").clicked() {
+                            go(app, state, Step::Point);
+                            ui.close();
+                        }
+                    });
+                    if eye.clicked() {
+                        state.details[index] = !state.details[index];
+                    } else if response.clicked() {
                         app.step = step;
                         state.tab = Tab::from_step(step);
                         state.home = false;
                     }
-                    if selected {
+                    if selected && state.details[index] {
                         for line in subtitles(step, app.outcome.as_ref()) {
                             ui.label(
                                 RichText::new(format!("      {line}"))
@@ -819,7 +975,14 @@ fn viewport(app: &mut App, ui: &mut egui::Ui, state: &mut State, rect: Rect) {
                 egui::ScrollArea::vertical()
                     .id_salt("craft_summary")
                     .show(&mut child, |ui| {
-                        summary::summary(ui, outcome, &mut app.selected);
+                        egui::ScrollArea::horizontal()
+                            .id_salt("craft_summary_h")
+                            .scroll_bar_visibility(
+                                egui::scroll_area::ScrollBarVisibility::AlwaysVisible,
+                            )
+                            .show(ui, |ui| {
+                                summary::summary(ui, outcome, &mut app.selected);
+                            });
                     });
             } else {
                 no_design(&mut child, p.text_weak);
@@ -906,18 +1069,20 @@ fn flow_banner(app: &mut App, state: &mut State, ui: &mut egui::Ui) {
         if app.outcome.is_some() {
             kit::pill(ui, "Vista previa en vivo", p.ok);
         }
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if ui
-                .add(
-                    egui::Button::new(RichText::new("Generar diseño →").strong().size(10.0))
-                        .fill(p.accent)
-                        .corner_radius(6.0),
-                )
-                .clicked()
-            {
-                generate(app, state);
-            }
-        });
+        if ui.available_width() > 180.0 {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui
+                    .add(
+                        egui::Button::new(RichText::new("Generar diseño →").strong().size(10.0))
+                            .fill(p.accent)
+                            .corner_radius(6.0),
+                    )
+                    .clicked()
+                {
+                    generate(app, state);
+                }
+            });
+        }
     });
     ui.add_space(4.0);
     ui.separator();
@@ -965,13 +1130,129 @@ fn nav_bar(ui: &mut egui::Ui, state: &mut State, content: Rect) {
     });
 }
 
-// ---------------------------------------------------------------- inspector
+/// Cuánto ocupa la tarjeta contextual de la derecha, si toca mostrarla.
+fn context_card_height(app: &App, view_height: f32) -> Option<f32> {
+    if app.step == Step::Point {
+        return None;
+    }
+    let max = (view_height - 140.0).max(150.0);
+    if app.step == Step::Performance && app.outcome.is_some() {
+        Some((view_height * 0.32).clamp(160.0, 230.0).min(max))
+    } else {
+        Some((view_height * 0.42).clamp(250.0, 286.0).min(max))
+    }
+}
 
-fn inspector(app: &mut App, ui: &mut egui::Ui, state: &mut State, view: Rect) {
+/// La tarjeta contextual: el punto de diseño mientras miras otra vista, o
+/// los controles de resultados cuando estás en Prestaciones.
+fn context_card(app: &mut App, ui: &mut egui::Ui, state: &mut State, view: Rect, height: f32) {
     let p = theme::palette(ui.ctx());
     let rect = Rect::from_min_size(
         pos2(view.right() - 318.0, view.top() + 8.0),
-        vec2(310.0, view.height() - 16.0),
+        vec2(310.0, height),
+    );
+    let point = app.step != Step::Performance;
+    let title = if point {
+        "PUNTO DE DISEÑO"
+    } else {
+        "RESULTADOS"
+    };
+    kit::card(ui, rect, |ui| {
+        ui.label(RichText::new(title).size(9.0).strong().color(p.text_weak));
+        ui.add_space(3.0);
+        ui.separator();
+        let reserve = if point { 86.0 } else { 54.0 };
+        egui::ScrollArea::vertical()
+            .id_salt("craft_context")
+            .max_height((height - reserve).max(50.0))
+            .show(ui, |ui| {
+                if point {
+                    point_fields(app, ui, height > 260.0);
+                } else {
+                    results_contents(app, ui, state);
+                }
+            });
+        if point {
+            ui.separator();
+            ui.horizontal(|ui| {
+                if ui
+                    .add(
+                        egui::Button::new(RichText::new("Generar diseño").strong())
+                            .fill(p.accent)
+                            .corner_radius(6.0),
+                    )
+                    .clicked()
+                {
+                    generate(app, state);
+                }
+                if ui
+                    .add(egui::Button::new(RichText::new("Punto completo").size(9.0)).frame(false))
+                    .clicked()
+                {
+                    go(app, state, Step::Point);
+                }
+            });
+        }
+    });
+}
+
+fn point_fields(app: &mut App, ui: &mut egui::Ui, tall: bool) {
+    wizard_box(ui, app, Field::Q, "Caudal Q", "120 m3/h");
+    wizard_box(ui, app, Field::H, "Altura H", "45 m");
+    wizard_box(ui, app, Field::N, "Velocidad n", "2900 rpm");
+    if tall {
+        wizard_box(ui, app, Field::Npsha, "NPSHa (opcional)", "15 m");
+        wizard_box(ui, app, Field::Temperature, "Temperatura, °C", "20");
+    }
+}
+
+fn results_contents(app: &mut App, ui: &mut egui::Ui, state: &mut State) {
+    let p = theme::palette(ui.ctx());
+    for figure in ribbon::key_figures(app.outcome.as_ref()) {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(figure.label).size(9.5).color(p.text_weak));
+            ui.label(RichText::new(figure.value).size(10.5).strong());
+        });
+    }
+    ui.add_space(3.0);
+    ui.label(
+        RichText::new("Curvas preliminares; el banco las cierra.")
+            .size(8.5)
+            .color(p.text_weak),
+    );
+    ui.add_space(4.0);
+    if ui
+        .add(egui::Button::new(
+            RichText::new("Exportar informe").size(9.5),
+        ))
+        .clicked()
+    {
+        run(app, state, "file.export_report", serde_json::json!({}));
+    }
+    if ui
+        .add(egui::Button::new(
+            RichText::new("Exportar geometría").size(9.5),
+        ))
+        .clicked()
+    {
+        run(app, state, "file.export_geometry", serde_json::json!({}));
+    }
+    if ui
+        .add(egui::Button::new(RichText::new("Ver curvas").size(9.5)).frame(false))
+        .clicked()
+    {
+        go(app, state, Step::Performance);
+    }
+}
+
+// ---------------------------------------------------------------- inspector
+
+fn inspector(app: &mut App, ui: &mut egui::Ui, state: &mut State, view: Rect, top: f32) {
+    let p = theme::palette(ui.ctx());
+    let offset = if top > 0.0 { top + 8.0 } else { 0.0 };
+    let rect = Rect::from_min_size(
+        pos2(view.right() - 318.0, view.top() + 8.0 + offset),
+        vec2(310.0, (view.height() - 16.0 - offset).max(80.0)),
     );
     let mut generate_clicked = false;
     kit::card(ui, rect, |ui| {
@@ -1106,6 +1387,218 @@ fn inspector(app: &mut App, ui: &mut egui::Ui, state: &mut State, view: Rect) {
     }
 }
 
+/// Un campo del asistente, con su error debajo.
+fn wizard_box(ui: &mut egui::Ui, app: &mut App, field: Field, label: &str, hint: &str) {
+    let p = theme::palette(ui.ctx());
+    ui.label(RichText::new(label).size(10.0).color(p.text_weak));
+    let value = match field {
+        Field::Q => &mut app.session.inputs.q,
+        Field::H => &mut app.session.inputs.h,
+        Field::N => &mut app.session.inputs.n,
+        Field::Npsha => &mut app.session.inputs.npsha,
+        Field::Temperature => &mut app.session.inputs.temperature_c,
+        _ => return,
+    };
+    let changed = egui::Frame::new()
+        .fill(p.paper)
+        .stroke(Stroke::new(1.0, p.grid))
+        .corner_radius(4.0)
+        .inner_margin(egui::Margin::symmetric(6, 3))
+        .show(ui, |ui| {
+            ui.add(
+                egui::TextEdit::singleline(value)
+                    .hint_text(hint)
+                    .desired_width(f32::INFINITY)
+                    .font(FontId::proportional(11.5)),
+            )
+            .changed()
+        })
+        .inner;
+    if changed {
+        app.session.edited();
+        app.recompute();
+    }
+    if let Some(error) = inputs::error_of(&app.errors, field) {
+        ui.label(RichText::new(error).size(9.0).color(p.error));
+    }
+}
+
+/// Asistente de tres pasos: punto, revisar y generar.
+fn wizard(app: &mut App, ui: &mut egui::Ui, state: &mut State) {
+    if !state.wizard_open {
+        return;
+    }
+    let p = theme::palette(ui.ctx());
+    let mut close = false;
+    let mut next = false;
+    let mut back = false;
+    let mut generate_now = false;
+    let mut go_step = None;
+    let response = egui::Modal::new(egui::Id::unique("craft_wizard")).show(ui.ctx(), |ui| {
+        ui.set_width(520.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Diseñar desde cero").size(16.0).strong());
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.button("Cerrar").clicked() {
+                    close = true;
+                }
+            });
+        });
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            for (number, label) in [(1, "Punto"), (2, "Revisar"), (3, "Generar")] {
+                let active = state.wizard_step == number;
+                let ready = number == 1
+                    || (number >= 2 && app.outcome.is_some())
+                    || (number == 3 && app.outcome.is_some());
+                let response = ui
+                    .add_enabled_ui(ready, |ui| {
+                        ui.selectable_label(
+                            active,
+                            RichText::new(format!("{number} · {label}")).size(10.0),
+                        )
+                    })
+                    .inner;
+                if response.clicked() {
+                    state.wizard_step = number;
+                }
+            }
+        });
+        ui.separator();
+        match state.wizard_step {
+            1 => {
+                wizard_box(ui, app, Field::Q, "Caudal Q", "120 m3/h");
+                wizard_box(ui, app, Field::H, "Altura H", "45 m");
+                wizard_box(ui, app, Field::N, "Velocidad n", "2900 rpm");
+                wizard_box(ui, app, Field::Npsha, "NPSHa (opcional)", "15 m");
+                wizard_box(
+                    ui,
+                    app,
+                    Field::Temperature,
+                    "Temperatura del agua, °C",
+                    "20",
+                );
+                ui.add_space(4.0);
+                let valid = app.outcome.is_some() && app.errors.is_empty() && !app.stale();
+                if !valid {
+                    ui.label(
+                        RichText::new("Corrige los campos marcados para continuar.")
+                            .size(9.5)
+                            .color(p.error),
+                    );
+                }
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Cancelar").clicked() {
+                        close = true;
+                    }
+                    if ui
+                        .add_enabled(
+                            valid,
+                            egui::Button::new(RichText::new("Siguiente →").strong()),
+                        )
+                        .clicked()
+                    {
+                        next = true;
+                    }
+                });
+            }
+            2 => {
+                ui.label(RichText::new("Revisa la propuesta").strong());
+                ui.add_space(4.0);
+                for figure in ribbon::key_figures(app.outcome.as_ref()) {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(figure.label).size(10.0).color(p.text_weak));
+                        ui.label(RichText::new(figure.value).size(11.0).strong());
+                    });
+                }
+                ui.add_space(4.0);
+                kit::pill(ui, "Auto", p.accent);
+                ui.label(
+                    RichText::new(
+                        "HMFlow propone estos valores; puedes cambiarlos en el punto de diseño.",
+                    )
+                    .size(9.0)
+                    .color(p.text_weak),
+                );
+                if !app.errors.is_empty() {
+                    ui.label(
+                        RichText::new("Hay campos que corregir antes de generar.")
+                            .size(9.5)
+                            .color(p.error),
+                    );
+                }
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if ui.button("← Atrás").clicked() {
+                        back = true;
+                    }
+                    if ui
+                        .add(
+                            egui::Button::new(RichText::new("Generar diseño").strong())
+                                .fill(p.accent),
+                        )
+                        .clicked()
+                    {
+                        generate_now = true;
+                    }
+                });
+            }
+            _ => {
+                ui.label(RichText::new("Diseño generado").strong());
+                ui.add_space(4.0);
+                for figure in ribbon::key_figures(app.outcome.as_ref()) {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(figure.label).size(10.0).color(p.text_weak));
+                        ui.label(RichText::new(figure.value).size(11.0).strong());
+                    });
+                }
+                ui.add_space(8.0);
+                ui.label(
+                    RichText::new("Siguiente: revisa las dimensiones o abre el meridiano.")
+                        .size(9.0)
+                        .color(p.text_weak),
+                );
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Revisar dimensiones").clicked() {
+                        go_step = Some(Step::Main);
+                    }
+                    if ui.button("Meridiano").clicked() {
+                        go_step = Some(Step::Meridian);
+                    }
+                    if ui.button("Cerrar").clicked() {
+                        close = true;
+                    }
+                });
+            }
+        }
+    });
+    if response.should_close() {
+        close = true;
+    }
+    if close {
+        state.wizard_open = false;
+    }
+    if back {
+        state.wizard_step = 1;
+    }
+    if next {
+        state.wizard_step = 2;
+    }
+    if generate_now {
+        generate(app, state);
+        let ok = app.outcome.is_some() && app.errors.is_empty() && !app.stale();
+        if ok {
+            state.wizard_step = 3;
+        }
+    }
+    if let Some(step) = go_step {
+        state.wizard_open = false;
+        go(app, state, step);
+    }
+}
+
 // ---------------------------------------------------------------- inicio
 
 fn home_card(
@@ -1180,7 +1673,7 @@ fn home_page(app: &mut App, ui: &mut egui::Ui, state: &mut State, content: Rect)
                             "Diseñar desde cero",
                             "Q, H, n, NPSHa y fluido. Cinco campos.",
                             "Empezar →",
-                            Act::Goto(Tab::Punto),
+                            Act::Wizard,
                         ),
                         (
                             "Abrir un proyecto",
@@ -1319,6 +1812,7 @@ fn status_line(app: &App, state: &State) -> String {
         .filter(|diagnostic| diagnostic.is_error())
         .count();
     line.push_str(&format!(" · {errors} errores · {warnings} avisos"));
+    line.push_str(&format!(" · {}", state.units));
     line
 }
 
@@ -1412,25 +1906,9 @@ fn apply(app: &mut App, state: &mut State, _ctx: &egui::Context, act: Option<Act
             "design.example",
             serde_json::json!({ "preset": preset }),
         ),
+        Act::Wizard => run(app, state, "app.wizard", serde_json::json!({})),
         Act::Undo => run(app, state, "edit.undo", serde_json::json!({})),
         Act::Redo => run(app, state, "edit.redo", serde_json::json!({})),
-        Act::Goto(tab) => {
-            if let Some(step) = tab.step() {
-                run(
-                    app,
-                    state,
-                    "view.step",
-                    serde_json::json!({ "step": step.id() }),
-                );
-            } else {
-                run(
-                    app,
-                    state,
-                    "view.tab",
-                    serde_json::json!({ "tab": tab.id() }),
-                );
-            }
-        }
     }
 }
 

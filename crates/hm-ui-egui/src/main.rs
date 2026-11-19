@@ -20,6 +20,7 @@ mod meridian_fillet;
 mod meridian_segments;
 mod model;
 mod plan;
+mod prefs;
 mod ribbon;
 mod session;
 mod step_panel;
@@ -45,24 +46,34 @@ use plan::plan_view;
 use summary::summary;
 
 fn main() -> eframe::Result {
+    let prefs = prefs::Prefs::load();
+    let size = std::env::var("HMF_SIZE")
+        .ok()
+        .and_then(|text| {
+            let (width, height) = text.split_once('x')?;
+            Some([width.parse().ok()?, height.parse().ok()?])
+        })
+        .or(prefs.window)
+        .unwrap_or([1360.0, 860.0]);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("HidroMac Flow")
-            .with_inner_size([1360.0, 860.0])
+            .with_inner_size(size)
             .with_min_inner_size([900.0, 600.0]),
         ..Default::default()
     };
     eframe::run_native(
         "HidroMac Flow",
         options,
-        Box::new(|cc| {
+        Box::new(move |cc| {
             theme::install(&cc.egui_ctx);
+            prefs.apply_theme(&cc.egui_ctx);
             if let Some(preference) =
                 theme::theme_from_env(std::env::var("HMF_THEME").ok().as_deref())
             {
                 cc.egui_ctx.set_theme(preference);
             }
-            Ok(Box::new(App::new()))
+            Ok(Box::new(App::new(prefs.clone())))
         }),
     )
 }
@@ -85,6 +96,8 @@ struct App {
     craft: craft::State,
     /// Comandos ejecutados, para deshacer y rehacer.
     journal: commands::Journal,
+    /// Preferencias persistentes de la ventana.
+    prefs: prefs::Prefs,
     /// `HMF_INSPECT=ruta.json`: volcado del estado de la ventana.
     inspect: Option<std::path::PathBuf>,
     /// Ya se escribió el volcado de `HMF_INSPECT`.
@@ -100,7 +113,7 @@ struct Capture {
 }
 
 impl App {
-    fn new() -> Self {
+    fn new(prefs: prefs::Prefs) -> Self {
         let mut app = Self {
             session: Session::default(),
             outcome: None,
@@ -124,16 +137,32 @@ impl App {
             beta_history: blade_beta::BetaHistory::default(),
             craft: craft::State::default(),
             journal: commands::Journal::default(),
+            prefs,
             inspect: std::env::var_os("HMF_INSPECT").map(Into::into),
             inspected: false,
         };
-        app.craft.tab = catalogue::Tab::from_step(app.step);
+        app.craft.show_browser = app.prefs.show_browser;
+        app.craft.show_inspector = app.prefs.show_inspector;
+        app.craft.details = app.prefs.details;
+        app.craft.units = app.prefs.units.clone();
+        app.craft.tab = catalogue::Tab::from_id(&app.prefs.tab)
+            .unwrap_or_else(|| catalogue::Tab::from_step(app.step));
+        if std::env::var_os("HMF_TAB").is_some() {
+            app.craft.tab = catalogue::Tab::from_step(app.step);
+        } else if let Some(step) = app.craft.tab.step() {
+            app.step = step;
+        }
         if std::env::var_os("HMF_PALETTE").is_some() {
             app.craft.palette_open = true;
             app.craft.palette_focus = true;
         }
         if std::env::var_os("HMF_SETTINGS").is_some() {
             app.craft.settings_open = true;
+        }
+        if let Ok(step) = std::env::var("HMF_WIZARD") {
+            app.craft.wizard_open = true;
+            app.craft.wizard_step = step.parse().unwrap_or(1);
+            app.craft.home = false;
         }
         // Solo para las capturas: `HMF_MERIDIAN="hub_diameter=0 mm;edge_hub=0.4"`.
         if let Ok(text) = std::env::var("HMF_MERIDIAN") {
@@ -216,6 +245,7 @@ impl App {
             "step_title": self.step.title(),
             "tab": tab.id(),
             "tab_label": tab.label(),
+            "units": self.craft.units,
             "home": self.craft.home,
             "browser": self.craft.show_browser,
             "inspector": self.craft.show_inspector,

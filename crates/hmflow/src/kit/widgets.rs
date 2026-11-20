@@ -5,7 +5,7 @@ use egui::epaint::Shadow;
 use egui::text::{LayoutJob, TextFormat};
 use egui::{Color32, FontFamily, FontId, Response, RichText, Stroke, StrokeKind};
 
-use super::tokens;
+use super::{glyphs, tokens};
 
 pub(crate) fn shadow(ui: &egui::Ui, rect: egui::Rect, radius: f32) {
     let shadow = Shadow {
@@ -123,41 +123,42 @@ pub(crate) fn icon_button(ui: &mut egui::Ui, icon: &str, tip: &str) -> Response 
     response
 }
 
-pub(crate) fn ribbon_button(ui: &mut egui::Ui, icon: &str, label: &str, enabled: bool) -> Response {
-    let mut job = LayoutJob {
-        halign: egui::Align::Center,
-        ..Default::default()
+pub(crate) fn ribbon_button(
+    ui: &mut egui::Ui,
+    label: &str,
+    mark: glyphs::Mark,
+    enabled: bool,
+) -> Response {
+    let t = tokens::of(ui.ctx());
+    let sense = if enabled {
+        egui::Sense::click()
+    } else {
+        egui::Sense::hover()
     };
-    job.append(
-        icon,
-        0.0,
-        TextFormat {
-            font_id: phosphor_font(16.0),
-            color: ui.visuals().text_color(),
-            ..Default::default()
-        },
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(66.0, 48.0), sense);
+    if enabled && response.hovered() {
+        ui.painter()
+            .rect_filled(rect, 7.0, t.accent.gamma_multiply(0.16));
+    }
+    let icon = egui::Rect::from_center_size(
+        egui::pos2(rect.center().x, rect.top() + 16.0),
+        egui::vec2(24.0, 24.0),
     );
-    job.append(
-        "\n",
-        0.0,
-        TextFormat {
-            font_id: FontId::new(6.0, FontFamily::Proportional),
-            ..Default::default()
-        },
-    );
-    job.append(
+    let glyph = if !enabled {
+        t.text_weak
+    } else if mark.copper(label) {
+        t.copper
+    } else {
+        t.text
+    };
+    glyphs::paint(ui.painter(), icon, mark, glyph);
+    ui.painter().text(
+        egui::pos2(rect.center().x, rect.bottom() - 7.0),
+        egui::Align2::CENTER_CENTER,
         label,
-        0.0,
-        TextFormat {
-            font_id: FontId::new(9.5, FontFamily::Proportional),
-            color: ui.visuals().text_color(),
-            ..Default::default()
-        },
+        FontId::proportional(9.0),
+        if enabled { t.text } else { t.text_weak },
     );
-    let button = egui::Button::new(job)
-        .min_size(egui::vec2(64.0, 48.0))
-        .corner_radius(6.0);
-    let response = ui.add_enabled(enabled, button);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     response
 }

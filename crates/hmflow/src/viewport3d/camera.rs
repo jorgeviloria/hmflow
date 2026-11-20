@@ -75,6 +75,26 @@ impl Camera {
     pub(crate) fn home(&mut self) {
         self.target = Vec3::ZERO;
     }
+
+    /// Base de la vista: adelante, derecha y arriba. La derecha cae en Y si
+    /// la cámara mira en el eje Z.
+    pub(crate) fn view_basis(&self) -> (Vec3, Vec3, Vec3) {
+        let forward = (self.target - self.eye()).normalize_or_zero();
+        let mut right = forward.cross(Vec3::Z);
+        if right.length_squared() < 1.0e-4 {
+            right = Vec3::Y;
+        }
+        let right = right.normalize_or_zero();
+        let up = right.cross(forward).normalize_or_zero();
+        (forward, right, up)
+    }
+
+    /// Proyección del eje en la pantalla, sin normalizar. El módulo es el
+    /// escorzo: un eje que entra en la cámara queda corto.
+    pub(crate) fn axis_on_screen(&self, axis: Vec3) -> egui::Vec2 {
+        let (_, right, up) = self.view_basis();
+        egui::vec2(axis.dot(right), -axis.dot(up))
+    }
 }
 
 #[cfg(test)]
@@ -101,5 +121,30 @@ mod tests {
         camera.fit();
         assert_eq!(camera.distance, 1100.0);
         assert_eq!(camera.target, Vec3::ZERO);
+    }
+
+    #[test]
+    fn the_iso_view_keeps_each_axis_its_own_length() {
+        let camera = Camera::default();
+        let x = camera.axis_on_screen(Vec3::X).length();
+        let y = camera.axis_on_screen(Vec3::Y).length();
+        let z = camera.axis_on_screen(Vec3::Z).length();
+        assert!((x - y).abs() < 0.02, "x={x} y={y}");
+        assert!((z - x).abs() > 0.05, "z={z} x={x}");
+        for length in [x, y, z] {
+            assert!(length < 1.05, "{length}");
+            assert!(length > 0.5, "{length}");
+        }
+    }
+
+    #[test]
+    fn an_axis_pointing_at_the_camera_collapses() {
+        let camera = Camera {
+            pitch: 89.0_f32.to_radians(),
+            yaw: 0.0,
+            ..Camera::default()
+        };
+        let z = camera.axis_on_screen(Vec3::Z).length();
+        assert!(z < 0.08, "{z}");
     }
 }

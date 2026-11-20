@@ -54,6 +54,12 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
                 browser::show(app, ui, rect);
             }
             spec::show(app, ui, rect);
+            let mesh = if app.state.start || app.state.form_for_new || !app.state.show_impeller {
+                None
+            } else {
+                app.state.project.as_ref().map(|project| &project.mesh)
+            };
+            viewport3d::gizmo(ui, rect, &mut app.camera, mesh);
         });
     form::show_modal(app, ui.ctx());
     sheets::show(app, ui.ctx());

@@ -70,14 +70,20 @@ pub(crate) fn show(ui: &mut egui::Ui, rect: Rect, camera: &mut Camera, view: Vie
 
     if view.overlays {
         selection_bar(ui, rect);
-        orientation_gizmo(ui, rect, camera, view.mesh);
         navigation_bar(ui, rect, camera, view.mesh);
         if view.empty {
             empty_state(ui, rect);
         }
-    } else {
-        orientation_gizmo(ui, rect, camera, view.mesh);
     }
+}
+
+pub(crate) fn gizmo(
+    ui: &mut egui::Ui,
+    view: Rect,
+    camera: &mut Camera,
+    mesh: Option<&Arc<ImpellerMesh>>,
+) {
+    orientation_gizmo(ui, view, camera, mesh);
 }
 
 fn background(ui: &egui::Ui, rect: Rect) {
@@ -125,28 +131,24 @@ fn orientation_gizmo(
     mesh: Option<&Arc<ImpellerMesh>>,
 ) {
     let t = tokens::of(ui.ctx());
-    let center = pos2(view.right() - 78.0, view.top() + 92.0);
+    let radius = 50.0;
+    let center = pos2(view.right() - 68.0, view.top() + 64.0);
+    let disc = Rect::from_center_size(center, vec2(radius * 2.0, radius * 2.0));
+    kit::widgets::shadow(ui, disc, radius);
     let painter = ui.painter();
-    painter.circle_filled(center, 46.0, t.panel.gamma_multiply(0.94));
-    painter.circle_stroke(center, 46.0, egui::Stroke::new(1.0, t.border));
+    painter.circle_filled(center, radius, t.panel.gamma_multiply(0.96));
+    painter.circle_stroke(center, radius, egui::Stroke::new(1.0, t.border));
+    painter.circle_stroke(
+        center,
+        radius - 7.0,
+        egui::Stroke::new(
+            1.0,
+            egui::Color32::from_rgba_unmultiplied(t.border.r(), t.border.g(), t.border.b(), 160),
+        ),
+    );
 
-    let forward = (camera.target - camera.eye()).normalize_or_zero();
-    let mut right = forward.cross(glam::Vec3::Z);
-    if right.length_squared() < 1.0e-4 {
-        right = glam::Vec3::Y;
-    }
-    let right = right.normalize();
-    let up = right.cross(forward).normalize_or_zero();
-    let project = |axis: glam::Vec3| {
-        let flat = vec2(axis.dot(right), -axis.dot(up));
-        if flat.length() < 0.08 {
-            vec2(0.0, -1.0)
-        } else {
-            flat.normalized()
-        }
-    };
-
-    let axes = [
+    let (forward, _, _) = camera.view_basis();
+    let specs = [
         ("X", t.axis_x, glam::Vec3::X, 0.0, 0.0),
         ("Y", t.axis_y, glam::Vec3::Y, 90.0_f32.to_radians(), 0.0),
         (
@@ -157,68 +159,141 @@ fn orientation_gizmo(
             72.0_f32.to_radians(),
         ),
     ];
-    for (label, color, axis, yaw, pitch) in axes {
-        let direction = project(axis);
-        let end = center + direction * 28.0;
-        painter.line_segment([center, end], egui::Stroke::new(1.7, color));
-        painter.circle_filled(end, 5.5, color);
-        painter.text(
-            end + direction * 11.0,
-            Align2::CENTER_CENTER,
-            label,
-            FontId::proportional(9.0),
-            color,
+    let mut axes: Vec<AxisDraw> = specs
+        .into_iter()
+        .map(|(label, color, axis, yaw, pitch)| {
+            let flat = camera.axis_on_screen(axis);
+            AxisDraw {
+                label,
+                color,
+                yaw,
+                pitch,
+                flat,
+                depth: axis.dot(forward),
+            }
+        })
+        .collect();
+    axes.sort_by(|a, b| a.depth.total_cmp(&b.depth));
+
+    let reach = 30.0;
+    let mut snap = None;
+    for axis in &axes {
+        let length = axis.flat.length();
+        if length < 0.18 {
+            let near = axis.depth > 0.0;
+            let ring = if near { 7.5 } else { 4.2 };
+            painter.circle_stroke(center, ring, egui::Stroke::new(1.7, axis.color));
+            if near {
+                painter.circle_filled(center, 3.4, axis.color);
+            }
+            let label_at = center + vec2(0.0, if near { -16.0 } else { 16.0 });
+            painter.text(
+                label_at,
+                Align2::CENTER_CENTER,
+                axis.label,
+                FontId::proportional(10.0),
+                axis.color,
+            );
+            let hit = Rect::from_center_size(center, vec2(18.0, 18.0));
+            if ui
+                .interact(
+                    hit,
+                    ui.scope_id().with(("hmflow_axis", axis.label)),
+                    Sense::click(),
+                )
+                .clicked()
+            {
+                snap = Some((axis.yaw, axis.pitch));
+            }
+            continue;
+        }
+        let dir = axis.flat / length;
+        let tip = center + axis.flat * reach;
+        let tail = center - axis.flat * (reach * 0.42);
+        let shaft = egui::Stroke::new(1.8, axis.color);
+        let tail_color = egui::Color32::from_rgba_unmultiplied(
+            axis.color.r(),
+            axis.color.g(),
+            axis.color.b(),
+            120,
         );
-        let hit = Rect::from_center_size(end, vec2(16.0, 16.0));
+        let tail_stroke = egui::Stroke::new(1.15, tail_color);
+        if axis.depth > 0.0 {
+            painter.line_segment([center, tail], tail_stroke);
+            painter.line_segment([center, tip], shaft);
+        } else {
+            painter.line_segment([center, tip], shaft);
+            painter.line_segment([center, tail], tail_stroke);
+        }
+        painter.circle_filled(tip, 5.4, axis.color);
+        painter.circle_stroke(
+            tip,
+            5.4,
+            egui::Stroke::new(1.0, egui::Color32::from_black_alpha(70)),
+        );
+        painter.text(
+            tip + dir * 12.0,
+            Align2::CENTER_CENTER,
+            axis.label,
+            FontId::proportional(10.0),
+            axis.color,
+        );
+        let hit = Rect::from_center_size(tip, vec2(18.0, 18.0));
         if ui
             .interact(
                 hit,
-                ui.scope_id().with(("hmflow_axis", label)),
+                ui.scope_id().with(("hmflow_axis", axis.label)),
                 Sense::click(),
             )
             .clicked()
         {
-            camera.yaw = yaw;
-            camera.pitch = pitch;
+            snap = Some((axis.yaw, axis.pitch));
         }
     }
+    painter.circle_filled(center, 2.3, t.text_weak);
 
-    let home = pos2(center.x, center.y - 64.0);
-    let home_rect = Rect::from_center_size(home, vec2(22.0, 22.0));
+    let home = center + vec2(0.0, radius - 15.0);
+    let home_rect = Rect::from_center_size(home, vec2(18.0, 16.0));
     let home_hit = ui.interact(
         home_rect,
         ui.scope_id().with("hmflow_gizmo_home"),
         Sense::click(),
     );
-    painter.circle_filled(
-        home,
-        11.0,
-        if home_hit.hovered() {
-            t.accent
-        } else {
-            t.panel_alt
-        },
-    );
-    painter.text(
-        home,
-        Align2::CENTER_CENTER,
-        regular::HOUSE,
-        FontId::new(
-            11.0,
-            egui::FontFamily::Name(std::sync::Arc::from("phosphor")),
-        ),
-        if home_hit.hovered() {
-            egui::Color32::WHITE
-        } else {
-            t.text
-        },
-    );
+    let home_color = if home_hit.hovered() { t.accent } else { t.text };
+    home_mark(painter, home, home_color);
+    if let Some((yaw, pitch)) = snap {
+        camera.yaw = yaw;
+        camera.pitch = pitch;
+    }
     if home_hit.clicked() {
         match mesh {
             Some(mesh) => camera.frame(mesh.center, mesh.radius),
             None => camera.home(),
         }
     }
+}
+
+struct AxisDraw {
+    label: &'static str,
+    color: egui::Color32,
+    yaw: f32,
+    pitch: f32,
+    flat: egui::Vec2,
+    depth: f32,
+}
+
+fn home_mark(painter: &egui::Painter, center: egui::Pos2, color: egui::Color32) {
+    let stroke = egui::Stroke::new(1.35, color);
+    let body = Rect::from_center_size(center + vec2(0.0, 1.6), vec2(8.0, 5.6));
+    painter.rect_stroke(body, 0.8, stroke, egui::StrokeKind::Middle);
+    painter.add(egui::epaint::PathShape::closed_line(
+        vec![
+            egui::pos2(body.left() - 1.3, body.top() + 0.4),
+            egui::pos2(center.x, body.top() - 5.2),
+            egui::pos2(body.right() + 1.3, body.top() + 0.4),
+        ],
+        egui::epaint::PathStroke::new(1.35, color),
+    ));
 }
 
 fn navigation_bar(

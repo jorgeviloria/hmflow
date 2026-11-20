@@ -89,12 +89,41 @@ pub struct ReportBladePoint {
     pub width: Measure,
 }
 
+/// Punto de una fibra en el plano conforme (t, m).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReportConformalPoint {
+    pub r: Measure,
+    pub z: Measure,
+    /// Arco meridional desde el borde de ataque.
+    pub arc: Measure,
+    /// m = ∫ dM/r.
+    pub m: Measure,
+    pub beta: Measure,
+    /// t, el envolvimiento.
+    pub theta: Measure,
+}
+
+/// Fibra integrada sobre su meridiano. Solo con nq > 40.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReportFiber {
+    /// `hub`, `mean` o `shroud`.
+    pub fiber: String,
+    pub wrap_angle: Measure,
+    /// Z·Δθ/(2π).
+    pub overlap: Measure,
+    pub length: Measure,
+    pub blade: Vec<ReportConformalPoint>,
+}
+
 /// Rodete: ángulo de entrada, envolvimiento y línea media.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ReportImpeller {
     pub beta1b: Measure,
     pub wrap_angle: Measure,
     pub blade: Vec<ReportBladePoint>,
+    /// Vacío con nq ≤ 40, y entonces no se escribe.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fibers: Vec<ReportFiber>,
 }
 
 /// Salida de la voluta: lengua y difusor de descarga.
@@ -496,6 +525,28 @@ impl DesignReport {
                         beta: Measure::new(point.beta, "rad"),
                         theta: Measure::new(point.theta, "rad"),
                         width: Measure::new(point.width, "m"),
+                    })
+                    .collect(),
+                fibers: impeller
+                    .fibers
+                    .iter()
+                    .map(|fiber| ReportFiber {
+                        fiber: fiber.fiber.name().to_string(),
+                        wrap_angle: Measure::new(fiber.wrap_angle, "rad"),
+                        overlap: Measure::new(fiber.overlap, "1"),
+                        length: Measure::new(fiber.length, "m"),
+                        blade: fiber
+                            .points
+                            .iter()
+                            .map(|point| ReportConformalPoint {
+                                r: Measure::new(point.r, "m"),
+                                z: Measure::new(point.z, "m"),
+                                arc: Measure::new(point.arc, "m"),
+                                m: Measure::new(point.m, "1"),
+                                beta: Measure::new(point.beta, "rad"),
+                                theta: Measure::new(point.theta, "rad"),
+                            })
+                            .collect(),
                     })
                     .collect(),
             },

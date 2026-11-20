@@ -1,4 +1,7 @@
-use hm_design::geometry::{BLADE_STEPS, BladePoint, blade_length, geometry, wrap_angle};
+use hm_design::geometry::{
+    BLADE_STEPS, BladePoint, Fiber, blade_length, conformal_camber, conformal_length, geometry,
+    wrap_angle,
+};
 use hm_design::{DesignInput, DesignOptions, design, design_with_options};
 use hm_units::parse_quantity;
 
@@ -62,6 +65,12 @@ fn camber_line_matches_the_design_ends() {
     close(last.beta, result.selection.beta2_deg.to_radians(), 1e-12);
     close(first.theta, 0.0, 1e-12);
     close(last.theta, geometry.impeller.wrap_angle, 1e-12);
+    assert!(
+        result.nq <= hm_design::CYLINDRICAL_BLADE_MAX_NQ,
+        "nq {}",
+        result.nq
+    );
+    assert!(geometry.impeller.fibers.is_empty());
     // b(r) = Qth/(2π r cm): B1 en la entrada y B2 en la salida.
     close(first.width, result.b1.si, 1e-9);
     close(last.width, result.b2.si, 1e-9);
@@ -188,6 +197,122 @@ fn blade_length_follows_the_camber_line() {
         1e-12,
     );
     close(blade_length(&[point(0.1, 0.0)]), 0.0, 0.0);
+}
+
+#[test]
+fn conformal_camber_matches_the_radial_integral() {
+    // La tabla D1.A1, sobre una fibra sin desarrollo axial. dM = Δr, así que
+    // θ del plano conforme es el de wrap_angle en cada estación.
+    let table: [(f64, f64); 10] = [
+        (0.0394, 25.00),
+        (0.0450, 24.87),
+        (0.0500, 24.74),
+        (0.0550, 24.62),
+        (0.0600, 24.49),
+        (0.0650, 23.51),
+        (0.0700, 23.51),
+        (0.0800, 23.93),
+        (0.0900, 23.63),
+        (0.0940, 23.50),
+    ];
+    let radial: Vec<(f64, f64)> = table
+        .iter()
+        .map(|(r, beta)| (*r, beta.to_radians()))
+        .collect();
+    let meridional: Vec<(f64, f64)> = radial.iter().map(|(r, _)| (*r, 0.0)).collect();
+    let betas: Vec<f64> = radial.iter().map(|(_, beta)| *beta).collect();
+    let curve = conformal_camber(&meridional, &betas).expect("fibra radial");
+    for end in 1..radial.len() {
+        close(curve[end].theta, wrap_angle(&radial[..=end]), 1e-12);
+    }
+    let blade: Vec<BladePoint> = curve
+        .iter()
+        .map(|point| BladePoint {
+            r: point.r,
+            beta: point.beta,
+            theta: point.theta,
+            width: 0.0,
+        })
+        .collect();
+    close(conformal_length(&curve), blade_length(&blade), 1e-12);
+}
+
+#[test]
+fn constant_beta_is_a_straight_line_in_the_conformal_plane() {
+    let beta = 0.5;
+    let curve = conformal_camber(&[(0.1, 0.0), (0.16, 0.05)], &[beta, beta]).expect("tramo");
+    let slope = (curve[1].m - curve[0].m) / curve[1].theta;
+    close(slope, beta.tan(), 1e-12);
+}
+
+#[test]
+fn an_axial_run_lengthens_the_wrap() {
+    let betas = [0.40, 0.45, 0.50];
+    let radial = conformal_camber(&[(0.05, 0.0), (0.10, 0.0), (0.15, 0.0)], &betas).unwrap();
+    let curved = conformal_camber(&[(0.05, 0.0), (0.10, 0.04), (0.15, 0.09)], &betas).unwrap();
+    assert!(curved.last().unwrap().theta > radial.last().unwrap().theta);
+    assert!(curved.last().unwrap().arc > radial.last().unwrap().arc);
+}
+
+#[test]
+fn conformal_camber_rejects_the_axis_and_a_right_angle() {
+    assert!(conformal_camber(&[(0.0, 0.0), (0.1, 0.0)], &[0.4, 0.4]).is_none());
+    assert!(
+        conformal_camber(
+            &[(0.05, 0.0), (0.1, 0.0)],
+            &[0.4, std::f64::consts::FRAC_PI_2]
+        )
+        .is_none()
+    );
+}
+
+#[test]
+fn above_nq_40_each_fiber_follows_its_meridian() {
+    let input = input("1500 m3/h", "15 m", "1450 rpm");
+    let result = design(&input).unwrap();
+    assert!(result.nq > hm_design::CYLINDRICAL_BLADE_MAX_NQ);
+    let geometry = geometry(&input, &result).unwrap();
+    // La línea cilíndrica sigue siendo la del informe 2D.
+    assert_eq!(geometry.impeller.blade.len(), BLADE_STEPS + 1);
+    let fibers = &geometry.impeller.fibers;
+    assert!(fibers.len() >= 2, "faltan fibras: {}", fibers.len());
+    let shroud = fibers
+        .iter()
+        .find(|fiber| fiber.fiber == Fiber::Shroud)
+        .expect("tapa");
+    let mean = fibers
+        .iter()
+        .find(|fiber| fiber.fiber == Fiber::Mean)
+        .expect("media");
+    close(shroud.points[0].r, result.d1.si / 2.0, 1e-9);
+    close(shroud.points[0].beta, result.inlet_shroud.beta_b, 1e-12);
+    close(
+        shroud.points.last().unwrap().beta,
+        result.outlet_shroud.beta_b,
+        1e-12,
+    );
+    close(shroud.points.last().unwrap().r, result.d2.si / 2.0, 1e-9);
+    close(shroud.points[0].theta, 0.0, 1e-12);
+    close(shroud.points[0].m, 0.0, 1e-12);
+    // La tapa entra axial y sale radial: el arco supera el salto de radio.
+    let span = shroud.points.last().unwrap().r - shroud.points[0].r;
+    assert!(shroud.points.last().unwrap().arc > span);
+    close(
+        shroud.overlap,
+        f64::from(result.selection.blade_count) * shroud.wrap_angle / (2.0 * std::f64::consts::PI),
+        1e-12,
+    );
+    close(mean.points[0].beta, result.inlet_mean.beta_b, 1e-12);
+    close(
+        mean.points.last().unwrap().beta,
+        result.outlet_mean.beta_b,
+        1e-12,
+    );
+    assert!(shroud.length > 0.0);
+    for pair in shroud.points.windows(2) {
+        assert!(pair[1].m >= pair[0].m);
+        assert!(pair[1].theta >= pair[0].theta);
+    }
 }
 
 mod beta_bow {

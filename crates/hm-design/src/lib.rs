@@ -20,9 +20,9 @@ mod viscous;
 
 pub use fluid::{WATER_DENSITY_RANGE_C, water_density};
 pub use report::{
-    DesignReport, Measure, REPORT_FORMAT, REPORT_VERSION, ReportBladePoint, ReportGeometry,
-    ReportHydraulics, ReportImpeller, ReportImpellerLosses, ReportMechanics, ReportPoint,
-    ReportSection, ReportViscous, ReportVoluteOutlet,
+    DesignReport, Measure, REPORT_FORMAT, REPORT_VERSION, ReportBladePoint, ReportConformalPoint,
+    ReportFiber, ReportGeometry, ReportHydraulics, ReportImpeller, ReportImpellerLosses,
+    ReportMechanics, ReportPoint, ReportSection, ReportViscous, ReportVoluteOutlet,
 };
 pub use viscous::{
     REFERENCE_WATER_NU, VISCOUS_EFFICIENCY_LOSS, VISCOUS_HEAD_LOSS, ViscousCorrection,
@@ -5029,7 +5029,9 @@ fn diagnostics_for(
                          (Gülich 2020, p. 413)",
                         result.nq
                     ),
-                    "La línea media del informe es ese ángulo.".to_string(),
+                    "La línea media del informe es ese ángulo. El θ de cada fibra se integra \
+                     sobre su meridiano."
+                        .to_string(),
                 )
             } else {
                 (
@@ -5041,7 +5043,8 @@ fn diagnostics_for(
                         band("El cubo", hub_deg),
                         band("La tapa", shroud_deg),
                     ),
-                    "Esos ángulos son el metal de cada fibra. La curva del informe es la línea media."
+                    "Esos ángulos son el metal de cada fibra. La curva del informe es la línea \
+                     media; el θ de cada fibra se integra sobre su meridiano."
                         .to_string(),
                 )
             }
@@ -5052,7 +5055,9 @@ fn diagnostics_for(
                      (Gülich 2020, p. 413)",
                     result.nq
                 ),
-                "Sin β2 fijado, cada fibra busca el ángulo que iguala el cu·r.".to_string(),
+                "Sin β2 fijado, cada fibra busca el ángulo que iguala el cu·r. Su θ se \
+                 integra sobre el meridiano."
+                    .to_string(),
             )
         } else {
             (
@@ -5062,7 +5067,8 @@ fn diagnostics_for(
                      alcanza el cu·r medio entre 1° y 89° (Gülich 2020, p. 413)",
                     result.nq
                 ),
-                "Usa la línea media del informe solo como punto de partida del álabe 3D."
+                "Usa la línea media del informe solo como punto de partida. El θ de cada \
+                 fibra se integra sobre su meridiano."
                     .to_string(),
             )
         };

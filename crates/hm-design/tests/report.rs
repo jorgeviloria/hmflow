@@ -270,9 +270,36 @@ fn geometry_block_is_si_and_round_trips() {
         assert!(measure.value.is_finite());
     }
     assert_eq!(geometry.impeller.blade.len(), shape.impeller.blade.len());
+    assert!(geometry.impeller.fibers.is_empty());
     let text = serde_json::to_string(&report).unwrap();
     let back: DesignReport = serde_json::from_str(&text).unwrap();
     assert_eq!(back, report);
+    let value = serde_json::to_value(&report).unwrap();
+    assert!(value["geometry"]["impeller"].get("fibers").is_none());
+}
+
+#[test]
+fn above_nq_40_the_report_lists_each_conformal_fiber() {
+    let input = DesignInput {
+        q: parse_quantity("1500 m3/h").unwrap(),
+        h: parse_quantity("15 m").unwrap(),
+        n: parse_quantity("1450 rpm").unwrap(),
+        ..input()
+    };
+    let result = design(&input).unwrap();
+    let shape = hm_design::geometry::geometry(&input, &result).unwrap();
+    let report = DesignReport::new(&input, &result, 5, Vec::new()).with_geometry(&shape);
+    let fibers = &report.geometry.unwrap().impeller.fibers;
+    assert!(fibers.len() >= 2);
+    for fiber in fibers {
+        assert!(fiber.wrap_angle.value.is_finite());
+        assert_eq!(fiber.wrap_angle.unit, "rad");
+        assert_eq!(fiber.overlap.unit, "1");
+        assert_eq!(fiber.length.unit, "m");
+        assert!(!fiber.blade.is_empty());
+        assert_eq!(fiber.blade[0].m.unit, "1");
+        assert_eq!(fiber.blade[0].theta.value, 0.0);
+    }
 }
 
 #[test]

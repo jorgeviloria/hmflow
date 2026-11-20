@@ -51,6 +51,62 @@ pub struct BladePoint {
     pub width: f64,
 }
 
+/// Fibra del álabe sobre la que se integra el plano conforme.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fiber {
+    /// Tapa trasera.
+    Hub,
+    /// Línea media del canal: el punto medio entre tapa y cubo.
+    Mean,
+    /// Tapa delantera.
+    Shroud,
+}
+
+impl Fiber {
+    /// Nombre en el informe: `hub`, `mean` o `shroud`.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Hub => "hub",
+            Self::Mean => "mean",
+            Self::Shroud => "shroud",
+        }
+    }
+}
+
+/// Punto de una fibra en el plano conforme (t, m).
+///
+/// m = ∫ dM/r y t = θ. dM = √(Δr² + Δz²) es el arco meridional. En ese plano
+/// tan β = dm/dt: un tramo de β constante es una recta.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConformalPoint {
+    /// Radio, m.
+    pub r: f64,
+    /// Cota axial, m. El meridiano mide z desde el plano de entrada.
+    pub z: f64,
+    /// Arco meridional desde el borde de ataque, m.
+    pub arc: f64,
+    /// Ordenada conforme m = ∫ dM/r.
+    pub m: f64,
+    /// Ángulo del álabe con la dirección periférica, rad.
+    pub beta: f64,
+    /// Abscisa conforme t, rad: el envolvimiento desde el borde de ataque.
+    pub theta: f64,
+}
+
+/// Línea media de una fibra, integrada en su meridiano.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FiberCamber {
+    pub fiber: Fiber,
+    pub points: Vec<ConformalPoint>,
+    /// θ en el borde de salida, rad.
+    pub wrap_angle: f64,
+    /// Z·Δθ/(2π): cuántos pasos angulares cubre la fibra.
+    pub overlap: f64,
+    /// Longitud de la línea media en el espacio, m: ∫ √(dM² + (r dθ)²).
+    pub length: f64,
+}
+
 /// Geometría del rodete.
 #[derive(Debug, Clone)]
 pub struct ImpellerGeometry {
@@ -60,6 +116,9 @@ pub struct ImpellerGeometry {
     pub wrap_angle: f64,
     /// Línea media de la entrada (r1) a la salida (r2).
     pub blade: Vec<BladePoint>,
+    /// Fibras en el plano conforme. Vacío con nq ≤ 40: ahí el diseño es el
+    /// álabe cilíndrico de [`Self::blade`].
+    pub fibers: Vec<FiberCamber>,
 }
 
 /// Salida de la voluta: lengua y difusor hasta la tubuladura.
@@ -88,6 +147,9 @@ fn evaluate(registry: &Registry, id: &str, pairs: &[(&str, Quantity)]) -> Result
     Ok(registry.evaluate(id, &inputs)?.si)
 }
 
+/// Radio mínimo del plano conforme, m. Por debajo, dm = dM/r no está definido.
+const CONFORMAL_MIN_RADIUS: f64 = 1.0e-4;
+
 /// Ángulo de envolvimiento de una línea media dada por pares (r, β),
 /// integrando θ = ∫ dr/(r tan β) por trapecios, como el método punto a punto
 /// de Srinivasan 2017 (tabla D1.A3).
@@ -113,6 +175,81 @@ pub fn blade_length(points: &[BladePoint]) -> f64 {
             let radial = pair[1].r - pair[0].r;
             let mean_radius = 0.5 * (pair[0].r + pair[1].r);
             radial.hypot(mean_radius * (pair[1].theta - pair[0].theta))
+        })
+        .sum()
+}
+
+/// Línea media en el plano conforme (t, m).
+///
+/// `meridional` son puntos (r, z) en metros, del borde de ataque al de salida.
+/// `betas` es el ángulo del metal en cada uno, en radianes y desde la
+/// tangente. Hacen falta al menos dos puntos, los dos vectores del mismo
+/// largo, r por encima de [`CONFORMAL_MIN_RADIUS`] y β en (0, π/2).
+///
+/// dθ = dM / (r tan β), con dM = √(Δr² + Δz²), integrado por el mismo trapecio
+/// que [`wrap_angle`]. En una fibra radial (z constante y r creciente) θ
+/// coincide estación por estación con esa integral, porque dM = Δr. m = ∫ dM/r
+/// es la ordenada; con β constante en un tramo, Δm/Δθ = tan β.
+pub fn conformal_camber(meridional: &[(f64, f64)], betas: &[f64]) -> Option<Vec<ConformalPoint>> {
+    if meridional.len() < 2 || meridional.len() != betas.len() {
+        return None;
+    }
+    let open = 0.0..std::f64::consts::FRAC_PI_2;
+    if meridional
+        .iter()
+        .any(|(r, z)| !r.is_finite() || !z.is_finite() || *r <= CONFORMAL_MIN_RADIUS)
+        || betas.iter().any(|beta| !open.contains(beta))
+    {
+        return None;
+    }
+
+    let mut points = Vec::with_capacity(meridional.len());
+    points.push(ConformalPoint {
+        r: meridional[0].0,
+        z: meridional[0].1,
+        arc: 0.0,
+        m: 0.0,
+        beta: betas[0],
+        theta: 0.0,
+    });
+    for index in 1..meridional.len() {
+        let (r0, z0, arc0, m0, beta0, theta0) = {
+            let previous = &points[index - 1];
+            (
+                previous.r,
+                previous.z,
+                previous.arc,
+                previous.m,
+                previous.beta,
+                previous.theta,
+            )
+        };
+        let (r, z) = meridional[index];
+        let arc_step = (r - r0).hypot(z - z0);
+        let mean_inverse_radius = 0.5 * (1.0 / r0 + 1.0 / r);
+        let theta_step =
+            0.5 * (1.0 / (r0 * beta0.tan()) + 1.0 / (r * betas[index].tan())) * arc_step;
+        points.push(ConformalPoint {
+            r,
+            z,
+            arc: arc0 + arc_step,
+            m: m0 + mean_inverse_radius * arc_step,
+            beta: betas[index],
+            theta: theta0 + theta_step,
+        });
+    }
+    Some(points)
+}
+
+/// Longitud de una fibra conforme, m: ∫ √(dM² + (r̄·Δθ)²). En una fibra
+/// radial coincide con [`blade_length`].
+pub fn conformal_length(points: &[ConformalPoint]) -> f64 {
+    points
+        .windows(2)
+        .map(|pair| {
+            let meridional = (pair[1].r - pair[0].r).hypot(pair[1].z - pair[0].z);
+            let mean_radius = 0.5 * (pair[0].r + pair[1].r);
+            meridional.hypot(mean_radius * (pair[1].theta - pair[0].theta))
         })
         .sum()
 }
@@ -178,6 +315,91 @@ pub fn camber_line_shaped(
     points
 }
 
+/// Fibras de cubo, media y tapa. El cubo se omite si llega al eje: ahí el
+/// plano conforme no está definido. La media es la del canal, el punto medio
+/// entre las dos tapas, no la fibra que parte el área del ojo.
+fn fiber_cambers(result: &DesignResult) -> Result<Vec<FiberCamber>, DesignError> {
+    let channel = crate::meridian::meridional_model(result)?.channel();
+    if channel.len() < 2 {
+        return Err(DesignError::Input(
+            "el meridiano no deja una fibra entre los dos bordes".to_string(),
+        ));
+    }
+    let bow = result.selection.blade_bow_deg;
+    let blades = f64::from(result.selection.blade_count);
+    let spans = [
+        (
+            Fiber::Hub,
+            result.inlet_hub.beta_b,
+            result.outlet_hub.beta_b,
+        ),
+        (
+            Fiber::Mean,
+            result.inlet_mean.beta_b,
+            result.outlet_mean.beta_b,
+        ),
+        (
+            Fiber::Shroud,
+            result.inlet_shroud.beta_b,
+            result.outlet_shroud.beta_b,
+        ),
+    ];
+    let mut fibers = Vec::with_capacity(spans.len());
+    for (fiber, beta1, beta2) in spans {
+        let meridional: Vec<(f64, f64)> = channel
+            .iter()
+            .map(|station| {
+                let [z_mm, r_mm] = match fiber {
+                    Fiber::Hub => station.hub_point,
+                    Fiber::Mean => [station.z, station.r],
+                    Fiber::Shroud => station.shroud_point,
+                };
+                (r_mm / 1000.0, z_mm / 1000.0)
+            })
+            .collect();
+        if meridional.iter().any(|(r, _)| *r <= CONFORMAL_MIN_RADIUS) {
+            if fiber == Fiber::Hub {
+                continue;
+            }
+            return Err(DesignError::Input(format!(
+                "la fibra {} pasa por el eje y el plano conforme no está definido",
+                fiber.name()
+            )));
+        }
+        let mut arc = vec![0.0];
+        for pair in meridional.windows(2) {
+            let last = arc[arc.len() - 1];
+            arc.push(last + (pair[1].0 - pair[0].0).hypot(pair[1].1 - pair[0].1));
+        }
+        let total = arc[arc.len() - 1];
+        if total <= 0.0 {
+            return Err(DesignError::Input(format!(
+                "la fibra {} no tiene desarrollo meridional",
+                fiber.name()
+            )));
+        }
+        let betas: Vec<f64> = arc
+            .iter()
+            .map(|length| beta_profile(beta1, beta2, bow, length / total))
+            .collect();
+        let Some(points) = conformal_camber(&meridional, &betas) else {
+            return Err(DesignError::Input(format!(
+                "la fibra {} no admite el plano conforme: hace falta r > 0 y β entre 0° y 90°",
+                fiber.name()
+            )));
+        };
+        let wrap_angle = points.last().map_or(0.0, |point| point.theta);
+        fibers.push(FiberCamber {
+            fiber,
+            length: conformal_length(&points),
+            overlap: blades * wrap_angle / (2.0 * std::f64::consts::PI),
+            wrap_angle,
+            points,
+        });
+    }
+    Ok(fibers)
+}
+
 /// Geometría del rodete y de la salida de la voluta de un diseño.
 pub fn geometry(input: &DesignInput, result: &DesignResult) -> Result<Geometry, DesignError> {
     let registry = Registry::all();
@@ -197,6 +419,13 @@ pub fn geometry(input: &DesignInput, result: &DesignResult) -> Result<Geometry, 
         },
     );
     let wrap = blade.last().map_or(0.0, |point| point.theta);
+    // Por encima de nq 40 el álabe no es cilíndrico: cada fibra integra θ sobre
+    // su curva del meridiano. Por debajo manda la línea de arriba.
+    let fibers = if result.nq > crate::CYLINDRICAL_BLADE_MAX_NQ {
+        fiber_cambers(result)?
+    } else {
+        Vec::new()
+    };
 
     // Con carcasa no hay voluta del modelo: ni se calcula ni puede parar el diseño.
     let model = result
@@ -213,6 +442,7 @@ pub fn geometry(input: &DesignInput, result: &DesignResult) -> Result<Geometry, 
             beta1b,
             wrap_angle: wrap,
             blade,
+            fibers,
         },
         outlet: VoluteOutlet {
             cutwater_radius: k3 * result.d2.si / 2.0,

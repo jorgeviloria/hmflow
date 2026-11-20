@@ -375,3 +375,30 @@ fn meridian_edits_of_reads_the_edge_shape() {
     // Un texto que no se entiende no cambia la forma (la validación lo señala).
     assert_eq!(mode("spline"), EdgeMode::Channel);
 }
+
+#[test]
+fn meridian_edits_of_reads_the_edge_extent_and_signed_delta() {
+    use hm_design::meridian::{EdgeExtent, MeridianEdits, meridional_model_with};
+
+    let edits = hm_engine::meridian_edits_of(&hm_project::Meridian {
+        edge_extent: "delta_r".into(),
+        edge_extent_delta: "-2.5 mm".into(),
+        ..hm_project::Meridian::default()
+    });
+    assert_eq!(edits.edge_extent, EdgeExtent::DeltaR);
+    assert_eq!(edits.edge_extent_delta, Some(-2.5));
+
+    let case = duty_case("175 m3/h", "70 m", "2900 rpm");
+    let result = analyzed(&case).result;
+    let model = meridional_model_with(
+        &result,
+        &MeridianEdits {
+            edge_extent: edits.edge_extent,
+            edge_extent_delta: edits.edge_extent_delta,
+            ..MeridianEdits::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(model.params.edge_extent, EdgeExtent::DeltaR);
+    assert_eq!(model.params.edge_extent_delta, Some(-2.5));
+}

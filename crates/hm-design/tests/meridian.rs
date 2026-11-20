@@ -1945,6 +1945,170 @@ fn the_channel_is_the_default_edge_mode() {
 }
 
 #[test]
+fn the_edge_extent_can_hold_axial_or_radial_difference() {
+    use hm_design::meridian::EdgeExtent;
+
+    let result = design(&input()).unwrap();
+    let axial = meridional_model_with(
+        &result,
+        &MeridianEdits {
+            edge_extent: EdgeExtent::DeltaZ,
+            edge_extent_delta: Some(0.0),
+            ..MeridianEdits::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(axial.params.edge_extent, EdgeExtent::DeltaZ);
+    assert_eq!(axial.params.edge_extent_delta, Some(0.0));
+    assert!((axial.params.edge_points[0][0] - axial.params.edge_points[1][0]).abs() < 1e-8);
+
+    let radial = meridional_model_with(
+        &result,
+        &MeridianEdits {
+            edge_extent: EdgeExtent::DeltaR,
+            edge_extent_delta: Some(0.0),
+            ..MeridianEdits::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(radial.params.edge_extent, EdgeExtent::DeltaR);
+    assert_eq!(radial.params.edge_extent_delta, Some(0.0));
+    assert!((radial.params.edge_points[0][1] - radial.params.edge_points[1][1]).abs() < 1e-8);
+}
+
+#[test]
+fn an_unreachable_edge_extent_delta_is_an_error() {
+    use hm_design::meridian::EdgeExtent;
+
+    let result = design(&input()).unwrap();
+    let error = meridional_model_with(
+        &result,
+        &MeridianEdits {
+            edge_extent: EdgeExtent::DeltaZ,
+            edge_extent_delta: Some(1.0e6),
+            ..MeridianEdits::default()
+        },
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("Δz = 1000000.00 mm"), "{error}");
+}
+
+#[test]
+fn dragging_an_edge_endpoint_preserves_or_sets_its_extent() {
+    use hm_design::meridian::{ControlPoint, EdgeExtent, Moved, Wall};
+
+    let result = design(&input()).unwrap();
+    let model = meridional_model_with(
+        &result,
+        &MeridianEdits {
+            edge_extent: EdgeExtent::DeltaZ,
+            edge_extent_delta: Some(-4.0),
+            ..MeridianEdits::default()
+        },
+    )
+    .unwrap();
+    let shroud_line = points(&model, Wall::Shroud.name());
+    let moved_shroud = model.moved(
+        ControlPoint {
+            wall: Wall::Shroud,
+            index: 0,
+        },
+        shroud_line[20],
+    );
+    let Moved::EdgeExtent {
+        shroud_fraction,
+        hub_fraction,
+        delta,
+    } = moved_shroud
+    else {
+        panic!("el modo Δz debe mover ambos extremos");
+    };
+    assert_eq!(delta, -4.0);
+    let moved = meridional_model_with(
+        &result,
+        &MeridianEdits {
+            edge_shroud: Some(shroud_fraction),
+            edge_hub: Some(hub_fraction),
+            edge_extent: EdgeExtent::DeltaZ,
+            edge_extent_delta: Some(delta),
+            ..MeridianEdits::default()
+        },
+    )
+    .unwrap();
+    assert!((moved.params.edge_points[0][0] - moved.params.edge_points[1][0] - delta).abs() < 1e-7);
+
+    let hub_line = points(&model, Wall::Hub.name());
+    let moved_hub = model.moved(
+        ControlPoint {
+            wall: Wall::Hub,
+            index: 0,
+        },
+        hub_line[20],
+    );
+    let Moved::EdgeExtent {
+        shroud_fraction,
+        hub_fraction,
+        delta,
+    } = moved_hub
+    else {
+        panic!("el modo Δz debe mover ambos extremos");
+    };
+    let moved = meridional_model_with(
+        &result,
+        &MeridianEdits {
+            edge_shroud: Some(shroud_fraction),
+            edge_hub: Some(hub_fraction),
+            edge_extent: EdgeExtent::DeltaZ,
+            edge_extent_delta: Some(delta),
+            ..MeridianEdits::default()
+        },
+    )
+    .unwrap();
+    assert!((moved.params.edge_points[0][0] - moved.params.edge_points[1][0] - delta).abs() < 1e-7);
+
+    let radial = meridional_model_with(
+        &result,
+        &MeridianEdits {
+            edge_extent: EdgeExtent::DeltaR,
+            edge_extent_delta: Some(0.0),
+            ..MeridianEdits::default()
+        },
+    )
+    .unwrap();
+    let shroud_line = points(&radial, Wall::Shroud.name());
+    let moved = radial.moved(
+        ControlPoint {
+            wall: Wall::Shroud,
+            index: 0,
+        },
+        shroud_line[20],
+    );
+    let Moved::EdgeExtent {
+        shroud_fraction,
+        hub_fraction,
+        delta,
+    } = moved
+    else {
+        panic!("el modo Δr debe mover ambos extremos");
+    };
+    let radial = meridional_model_with(
+        &result,
+        &MeridianEdits {
+            edge_shroud: Some(shroud_fraction),
+            edge_hub: Some(hub_fraction),
+            edge_extent: EdgeExtent::DeltaR,
+            edge_extent_delta: Some(delta),
+            ..MeridianEdits::default()
+        },
+    )
+    .unwrap();
+    assert!(
+        (radial.params.edge_points[0][1] - radial.params.edge_points[1][1] - delta).abs() < 1e-7
+    );
+}
+
+#[test]
 fn the_line_mode_gives_a_straight_edge_between_the_same_ends() {
     for result in [
         design(&input()).unwrap(),

@@ -79,6 +79,13 @@ pub struct Meridian {
     pub edge_shroud: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub edge_hub: String,
+    /// Relación de los extremos del borde de ataque: vacío o `independent`,
+    /// `delta_z` o `delta_r`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub edge_extent: String,
+    /// Diferencia fija tapa−cubo de la coordenada elegida, con unidad.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub edge_extent_delta: String,
     /// Forma automática del borde de ataque: vacío o `channel`, el que sigue el
     /// canal; `line`, la recta entre sus dos extremos. Lo escrito en `edge`
     /// manda sobre ella (la Bézier editada parte de la forma elegida).
@@ -489,6 +496,8 @@ impl Meridian {
             &self.hub_diameter,
             &self.edge_shroud,
             &self.edge_hub,
+            &self.edge_extent,
+            &self.edge_extent_delta,
             &self.edge_shape,
         ]
         .iter()
@@ -1085,6 +1094,25 @@ fn check_meridian(diagnostics: &mut Diagnostics, meridian: &Meridian) {
         problem(
             "edge_shape".to_string(),
             format!("debe ser channel o line: {shape}"),
+        );
+    }
+    let extent = meridian.edge_extent.trim();
+    if !matches!(extent, "" | "independent" | "delta_z" | "delta_r") {
+        problem(
+            "edge_extent".to_string(),
+            format!("debe ser independent, delta_z o delta_r: {extent}"),
+        );
+    }
+    let extent_delta = meridian.edge_extent_delta.trim();
+    if !extent_delta.is_empty()
+        && let Err(text) = length_value(extent_delta)
+    {
+        problem("edge_extent_delta".to_string(), text);
+    }
+    if matches!(extent, "" | "independent") && !extent_delta.is_empty() {
+        problem(
+            "edge_extent_delta".to_string(),
+            "solo se usa con edge_extent = delta_z o delta_r".to_string(),
         );
     }
     let edge = &meridian.edge;

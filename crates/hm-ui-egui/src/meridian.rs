@@ -9,8 +9,9 @@ use egui_plot::{Legend, Plot, PlotPoint, Points};
 
 use crate::curves::line;
 use hm_design::meridian::{
-    AUTO_END_ANGLE, AUTO_START_ANGLE, CUT_NAME, ChannelStation, ControlPoint, EdgeMode, HubCutEdit,
-    MeridianEdits, MeridionalModel, Moved, Wall, meridional_model, meridional_model_with,
+    AUTO_END_ANGLE, AUTO_START_ANGLE, CUT_NAME, ChannelStation, ControlPoint, EdgeExtent, EdgeMode,
+    HubCutEdit, MeridianEdits, MeridionalModel, Moved, Wall, meridional_model,
+    meridional_model_with,
 };
 use hm_design::{DesignError, DesignResult};
 use hm_project::{Meridian, MeridianWall};
@@ -873,7 +874,7 @@ fn wall_boxes(
     let parsed = hm_engine::meridian_edits_of(boxes);
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new("Entrada").strong());
-        let fields: [(&str, &mut String, bool, String, &str); 3] = [
+        let fields: [(&str, &mut String, bool, String, &str, bool); 3] = [
             (
                 "dH",
                 &mut boxes.hub_diameter,
@@ -883,6 +884,7 @@ fn wall_boxes(
                 }),
                 "Diámetro del cubo en el plano de entrada, con unidad: de 0 (el cubo arranca en el \
                  eje) a menos que d1. Vacío: el que da el área del 1D con el borde radial.",
+                true,
             ),
             (
                 "Borde en tapa",
@@ -892,6 +894,7 @@ fn wall_boxes(
                 "Dónde se apoya el borde de ataque sobre la tapa delantera: fracción de su longitud \
                  desde el plano de entrada, de 0 a 0,9. Vacío: 0, el ojo. La curva sigue aguas \
                  arriba del borde.",
+                true,
             ),
             (
                 "Borde en cubo",
@@ -901,9 +904,10 @@ fn wall_boxes(
                 "Dónde se apoya el borde de ataque sobre el cubo: fracción de su longitud desde el \
                  plano de entrada, de 0 a 0,9. Vacío: la que iguala el momento estático S = ∫ r ds \
                  del cubo y de la tapa (criterio S).",
+                parsed.edge_extent == EdgeExtent::Independent,
             ),
         ];
-        for (label, text, unread, hint, help) in fields {
+        for (label, text, unread, hint, help, enabled) in fields {
             let bad = unread && !text.trim().is_empty();
             ui.label(RichText::new(label).small());
             let mut field = egui::TextEdit::singleline(text)
@@ -913,7 +917,14 @@ fn wall_boxes(
             if bad {
                 field = field.text_color(ui.visuals().error_fg_color);
             }
-            changed |= ui.add(field).on_hover_text(help).changed();
+            changed |= ui
+                .add_enabled(enabled, field)
+                .on_hover_text(if enabled {
+                    help.to_string()
+                } else {
+                    "Este extremo sigue la diferencia Δz/Δr fijada. Arrastra el punto del cubo o edita la diferencia.".to_string()
+                })
+                .changed();
         }
     });
     // El borde de ataque como Bézier de 5 puntos, en el marco de su cuerda.
@@ -934,6 +945,53 @@ fn wall_boxes(
         .unwrap_or_default();
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new("Borde de ataque").strong());
+        ui.label(RichText::new("Alineación").small());
+        let extent = edge_extent_of(boxes);
+        egui::ComboBox::from_id_salt("edge_extent")
+            .selected_text(extent.name())
+            .show_ui(ui, |ui| {
+                for choice in EdgeExtent::ALL {
+                    if ui
+                        .selectable_label(extent == choice, choice.name())
+                        .on_hover_text(choice.help())
+                        .clicked()
+                    {
+                        changed |= set_edge_extent(boxes, choice, current);
+                    }
+                }
+            })
+            .response
+            .on_hover_text("Al mover un extremo, conserva la diferencia axial o radial entre tapa y cubo.");
+        if extent != EdgeExtent::Independent {
+            let parsed = hm_engine::meridian_edits_of(boxes);
+            let hint = auto.map_or_else(
+                || "diferencia actual (auto)".to_string(),
+                |model| {
+                    model
+                        .params
+                        .edge_extent_delta
+                        .map_or_else(String::new, |delta| format!("{} (auto)", length_text(delta)))
+                },
+            );
+            let bad = parsed.edge_extent_delta.is_none() && !boxes.edge_extent_delta.trim().is_empty();
+            let mut field = egui::TextEdit::singleline(&mut boxes.edge_extent_delta)
+                .id_salt("edge_extent_delta")
+                .hint_text(hint)
+                .desired_width(100.0);
+            if bad {
+                field = field.text_color(ui.visuals().error_fg_color);
+            }
+            let label = match extent {
+                EdgeExtent::DeltaZ => "Δz",
+                EdgeExtent::DeltaR => "Δr",
+                EdgeExtent::Independent => unreachable!(),
+            };
+            ui.label(RichText::new(label).small());
+            changed |= ui
+                .add(field)
+                .on_hover_text("Diferencia firmada tapa−cubo, con unidad. Vacía: la diferencia actual.")
+                .changed();
+        }
         let shape = edge_shape_of(boxes);
         ui.label(RichText::new("Forma").small());
         egui::ComboBox::from_id_salt("edge_shape")
@@ -1183,6 +1241,22 @@ fn write_moved(boxes: &mut Meridian, control: ControlPoint, moved: Moved) -> boo
         *target = text;
         return changed;
     }
+    if let Moved::EdgeExtent {
+        shroud_fraction,
+        delta,
+        ..
+    } = moved
+    {
+        let shroud = format!("{shroud_fraction:.3}");
+        let delta = length_text(delta);
+        let changed = boxes.edge_shroud != shroud
+            || !boxes.edge_hub.is_empty()
+            || boxes.edge_extent_delta != delta;
+        boxes.edge_shroud = shroud;
+        boxes.edge_hub.clear();
+        boxes.edge_extent_delta = delta;
+        return changed;
+    }
     if control.index >= 5 {
         let texts = &mut boxes.edge;
         let updates: Vec<(&mut String, String)> = match (moved, control.index) {
@@ -1215,7 +1289,9 @@ fn write_moved(boxes: &mut Meridian, control: ControlPoint, moved: Moved) -> boo
     }
     let texts = wall_mut(boxes, control.wall);
     let updates: Vec<(&mut String, String)> = match (moved, control.index) {
-        (Moved::Fraction(_) | Moved::EdgePoint { .. }, _) => return false,
+        (Moved::Fraction(_) | Moved::EdgeExtent { .. } | Moved::EdgePoint { .. }, _) => {
+            return false;
+        }
         (Moved::Point([z, r]), _) => vec![
             (&mut texts.p2_z, length_text(z)),
             (&mut texts.p2_r, length_text(r)),
@@ -1274,8 +1350,49 @@ fn wall_mut(boxes: &mut Meridian, wall: Wall) -> &mut MeridianWall {
 fn edge_is_automatic(boxes: &Meridian) -> bool {
     boxes.edge_shroud.trim().is_empty()
         && boxes.edge_hub.trim().is_empty()
+        && edge_extent_of(boxes) == EdgeExtent::Independent
+        && boxes.edge_extent_delta.trim().is_empty()
         && boxes.edge_shape.trim().is_empty()
         && boxes.edge.is_empty()
+}
+
+fn edge_extent_of(boxes: &Meridian) -> EdgeExtent {
+    match boxes.edge_extent.trim() {
+        "delta_z" => EdgeExtent::DeltaZ,
+        "delta_r" => EdgeExtent::DeltaR,
+        _ => EdgeExtent::Independent,
+    }
+}
+
+fn set_edge_extent(
+    boxes: &mut Meridian,
+    extent: EdgeExtent,
+    current: Option<&MeridionalModel>,
+) -> bool {
+    if edge_extent_of(boxes) == extent {
+        return false;
+    }
+    match extent {
+        EdgeExtent::Independent => {
+            boxes.edge_extent.clear();
+            boxes.edge_extent_delta.clear();
+        }
+        EdgeExtent::DeltaZ | EdgeExtent::DeltaR => {
+            boxes.edge_extent = if extent == EdgeExtent::DeltaZ {
+                "delta_z".to_string()
+            } else {
+                "delta_r".to_string()
+            };
+            boxes.edge_extent_delta = current.map_or_else(String::new, |model| {
+                let axis = if extent == EdgeExtent::DeltaZ { 0 } else { 1 };
+                length_text(model.params.edge_points[0][axis] - model.params.edge_points[1][axis])
+            });
+            // En modo acoplado, la diferencia fija determina el extremo del
+            // cubo; no se conserva una fracción que lo contradiga.
+            boxes.edge_hub.clear();
+        }
+    }
+    true
 }
 
 /// La forma del borde de ataque que se elige en la interfaz.
@@ -1379,6 +1496,8 @@ fn reset_edge(boxes: &mut Meridian) -> bool {
     }
     boxes.edge_shroud.clear();
     boxes.edge_hub.clear();
+    boxes.edge_extent.clear();
+    boxes.edge_extent_delta.clear();
     boxes.edge_shape.clear();
     boxes.edge = hm_project::MeridianEdge::default();
     true
@@ -1414,13 +1533,24 @@ fn edge_reading(model: &MeridionalModel, edits: &MeridianEdits) -> String {
     } else {
         "canal"
     };
-    let mode = if p.edge_auto.hub_auto {
-        "automático"
-    } else {
-        "fijado"
+    let mode = match (p.edge_extent, p.edge_auto.hub_auto) {
+        (EdgeExtent::Independent, true) => "automático",
+        (EdgeExtent::Independent, false) => "fijado",
+        (EdgeExtent::DeltaZ | EdgeExtent::DeltaR, _) => "acoplado",
+    };
+    let extent = match p.edge_extent {
+        EdgeExtent::Independent => "extremos independientes".to_string(),
+        EdgeExtent::DeltaZ => format!(
+            "Δz constante {}",
+            p.edge_extent_delta.map_or_else(String::new, length_text)
+        ),
+        EdgeExtent::DeltaR => format!(
+            "Δr constante {}",
+            p.edge_extent_delta.map_or_else(String::new, length_text)
+        ),
     };
     format!(
-        "Borde de ataque, criterio S: S cubo = {:.0} mm² · S tapa = {:.0} mm² · cubo {mode} ({:.3}) · forma {shape}",
+        "Borde de ataque: S cubo = {:.0} mm² · S tapa = {:.0} mm² · cubo {mode} ({:.3}) · forma {shape} · {extent}",
         p.edge_auto.s_hub, p.edge_auto.s_shroud, p.edge_hub
     )
 }
@@ -2189,6 +2319,36 @@ mod tests {
     }
 
     #[test]
+    fn dragging_a_coupled_edge_endpoint_writes_the_anchor_and_delta() {
+        let mut boxes = Meridian {
+            edge_extent: "delta_z".into(),
+            edge_extent_delta: "-4 mm".into(),
+            ..Meridian::default()
+        };
+        let shroud = ControlPoint {
+            wall: Wall::Shroud,
+            index: 0,
+        };
+        assert!(write_moved(
+            &mut boxes,
+            shroud,
+            Moved::EdgeExtent {
+                shroud_fraction: 0.25,
+                hub_fraction: 0.5,
+                delta: -4.0,
+            }
+        ));
+        assert_eq!(boxes.edge_shroud, "0.250");
+        assert!(boxes.edge_hub.is_empty());
+        assert_eq!(boxes.edge_extent_delta, "-4.00 mm");
+        let edits = hm_engine::meridian_edits_of(&boxes);
+        assert_eq!(edits.edge_extent, EdgeExtent::DeltaZ);
+        assert_eq!(edits.edge_extent_delta, Some(-4.0));
+        assert_eq!(edits.edge_shroud, Some(0.25));
+        assert_eq!(edits.edge_hub, None);
+    }
+
+    #[test]
     fn dragging_the_edge_points_writes_their_boxes() {
         let mut boxes = Meridian::default();
         let control = |index| ControlPoint {
@@ -2465,6 +2625,34 @@ mod tests {
         assert!(set_edge_shape(&mut boxes, EdgeChoice::Channel, None));
         assert!(boxes.edge_shape.is_empty());
         assert_eq!(edge_shape_of(&boxes), EdgeChoice::Channel);
+    }
+
+    #[test]
+    fn choosing_a_fixed_extent_keeps_the_current_edge_and_clears_the_hub_fraction() {
+        let result = edge_design();
+        let before = meridional_model(&result).unwrap();
+        let mut boxes = Meridian {
+            edge_hub: "0.5".into(),
+            ..Meridian::default()
+        };
+        assert!(set_edge_extent(
+            &mut boxes,
+            EdgeExtent::DeltaZ,
+            Some(&before)
+        ));
+        assert_eq!(boxes.edge_extent, "delta_z");
+        assert!(boxes.edge_hub.is_empty());
+        let edits = hm_engine::meridian_edits_of(&boxes);
+        assert_eq!(edits.edge_extent, EdgeExtent::DeltaZ);
+        let after = meridional_model_with(&result, &edits).unwrap();
+        assert!((after.params.edge_points[0][0] - before.params.edge_points[0][0]).abs() < 0.02);
+        assert!((after.params.edge_points[1][0] - before.params.edge_points[1][0]).abs() < 0.02);
+        assert!(
+            (after.params.edge_extent_delta.unwrap()
+                - (before.params.edge_points[0][0] - before.params.edge_points[1][0]))
+                .abs()
+                < 0.01
+        );
     }
 
     #[test]

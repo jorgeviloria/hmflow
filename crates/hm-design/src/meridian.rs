@@ -187,6 +187,52 @@ pub enum EdgeMode {
     Line,
 }
 
+/// Cómo se conserva la posición relativa de los extremos del borde de ataque.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum EdgeExtent {
+    /// Tapa y cubo se pueden posicionar por separado.
+    #[default]
+    Independent,
+    /// Al mover un extremo, se conserva Δz = z_tapa − z_cubo.
+    DeltaZ,
+    /// Al mover un extremo, se conserva Δr = r_tapa − r_cubo.
+    DeltaR,
+}
+
+impl EdgeExtent {
+    pub const ALL: [Self; 3] = [Self::Independent, Self::DeltaZ, Self::DeltaR];
+
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Independent => "Independiente",
+            Self::DeltaZ => "Δz constante",
+            Self::DeltaR => "Δr constante",
+        }
+    }
+
+    #[must_use]
+    pub const fn help(self) -> &'static str {
+        match self {
+            Self::Independent => "Los extremos en tapa y cubo se editan por separado.",
+            Self::DeltaZ => {
+                "Al mover un extremo, conserva Δz = z_tapa − z_cubo. Δz = 0 sitúa ambos en la misma coordenada axial."
+            }
+            Self::DeltaR => {
+                "Al mover un extremo, conserva Δr = r_tapa − r_cubo. Δr = 0 sitúa ambos en el mismo radio."
+            }
+        }
+    }
+
+    const fn axis(self) -> Option<usize> {
+        match self {
+            Self::Independent => None,
+            Self::DeltaZ => Some(0),
+            Self::DeltaR => Some(1),
+        }
+    }
+}
+
 /// Lo editado del corte.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct MeridianEdits {
@@ -200,6 +246,11 @@ pub struct MeridianEdits {
     /// dos paredes (criterio S).
     pub edge_shroud: Option<f64>,
     pub edge_hub: Option<f64>,
+    /// Relación entre los extremos del borde de ataque.
+    pub edge_extent: EdgeExtent,
+    /// Diferencia fija `tapa − cubo` sobre la coordenada elegida, en mm.
+    /// Vacío: la diferencia de los extremos actuales.
+    pub edge_extent_delta: Option<f64>,
     /// La forma automática del borde de ataque: la de los valores de `edge`
     /// que no se escriben.
     pub edge_mode: EdgeMode,
@@ -336,6 +387,10 @@ pub struct MeridianParams {
     pub edge_points: [[f64; 2]; 2],
     /// La forma automática del borde de ataque.
     pub edge_mode: EdgeMode,
+    /// Relación aplicada entre los extremos del borde de ataque.
+    pub edge_extent: EdgeExtent,
+    /// Diferencia aplicada `tapa − cubo` en mm, o `None` si son independientes.
+    pub edge_extent_delta: Option<f64>,
     /// La Bézier del borde de ataque con lo aplicado.
     pub edge: EdgeShape,
     /// Inclinación resultante del borde con la radial, en grados: positiva si
@@ -404,6 +459,12 @@ pub enum Moved {
     /// El extremo del borde de ataque: fracción de la longitud de la curva
     /// desde el plano de entrada, dentro de [`EDGE_FRACTION_RANGE`].
     Fraction(f64),
+    /// Ambos extremos al mover uno con una diferencia axial o radial fija.
+    EdgeExtent {
+        shroud_fraction: f64,
+        hub_fraction: f64,
+        delta: f64,
+    },
     /// P2 del borde de ataque en el marco de la cuerda: a lo largo (0 a 1) y
     /// separado de ella (mm, con signo).
     EdgePoint { along: f64, offset: f64 },
@@ -598,9 +659,18 @@ impl MeridionalModel {
             let line = self
                 .curve(control.wall.name())
                 .map_or(&[][..], |curve| &curve.points[..]);
-            return Moved::Fraction(
-                arc_fraction(line, pointer).clamp(EDGE_FRACTION_RANGE.0, EDGE_FRACTION_RANGE.1),
-            );
+            let fraction =
+                arc_fraction(line, pointer).clamp(EDGE_FRACTION_RANGE.0, EDGE_FRACTION_RANGE.1);
+            if let Some(axis) = self.params.edge_extent.axis() {
+                return self
+                    .moved_edge_extent(control.wall, fraction, axis)
+                    .unwrap_or(Moved::EdgeExtent {
+                        shroud_fraction: self.params.edge_shroud,
+                        hub_fraction: self.params.edge_hub,
+                        delta: self.params.edge_extent_delta.unwrap_or(0.0),
+                    });
+            }
+            return Moved::Fraction(fraction);
         }
         if control.index >= 5 {
             let edge = &self.params.edge;
@@ -679,6 +749,56 @@ impl MeridionalModel {
                 .clamp(ANGLE_RANGE.0, ANGLE_RANGE.1),
             length: dz.hypot(dr).max(MIN_ARM),
         }
+    }
+
+    fn moved_edge_extent(&self, wall: Wall, wanted: f64, axis: usize) -> Option<Moved> {
+        let shroud = &self.curve(Wall::Shroud.name())?.points;
+        let hub = &self.curve(Wall::Hub.name())?.points;
+        let delta = self.params.edge_extent_delta?;
+        let shroud_range = coordinate_range(shroud, axis)?;
+        let hub_range = coordinate_range(hub, axis)?;
+        let (shroud_fraction, hub_fraction) = match wall {
+            Wall::Shroud => {
+                let feasible = (
+                    shroud_range.0.max(hub_range.0 + delta),
+                    shroud_range.1.min(hub_range.1 + delta),
+                );
+                if feasible.0 > feasible.1 {
+                    return None;
+                }
+                let wanted_coordinate = point_at_fraction(shroud, wanted)?[axis];
+                let coordinate = wanted_coordinate.clamp(feasible.0, feasible.1);
+                (
+                    fraction_at_coordinate(shroud, axis, coordinate, wanted)?,
+                    fraction_at_coordinate(hub, axis, coordinate - delta, self.params.edge_hub)?,
+                )
+            }
+            Wall::Hub => {
+                let feasible = (
+                    hub_range.0.max(shroud_range.0 - delta),
+                    hub_range.1.min(shroud_range.1 - delta),
+                );
+                if feasible.0 > feasible.1 {
+                    return None;
+                }
+                let wanted_coordinate = point_at_fraction(hub, wanted)?[axis];
+                let coordinate = wanted_coordinate.clamp(feasible.0, feasible.1);
+                (
+                    fraction_at_coordinate(
+                        shroud,
+                        axis,
+                        coordinate + delta,
+                        self.params.edge_shroud,
+                    )?,
+                    fraction_at_coordinate(hub, axis, coordinate, wanted)?,
+                )
+            }
+        };
+        Some(Moved::EdgeExtent {
+            shroud_fraction,
+            hub_fraction,
+            delta,
+        })
     }
 
     /// El contorno del canal para decidir si el borde de ataque cabe: la tapa
@@ -909,6 +1029,20 @@ pub fn meridional_model_with(
         .edge_hub
         .map(|value| fraction(Some(value), "sobre el cubo"))
         .transpose()?;
+    if edits
+        .edge_extent_delta
+        .is_some_and(|delta| !delta.is_finite())
+    {
+        return Err(DesignError::Input(
+            "meridiano: la diferencia del borde de ataque tiene que ser finita".to_string(),
+        ));
+    }
+    if edits.edge_extent == EdgeExtent::Independent && edits.edge_extent_delta.is_some() {
+        return Err(DesignError::Input(
+            "meridiano: la diferencia del borde de ataque solo se usa con Δz o Δr constantes"
+                .to_string(),
+        ));
+    }
     let z_e = ZE_A * inlet_width * result.nq.powf(ZE_X);
     let r_ds = RDS_RATIO * inlet_width;
 
@@ -934,16 +1068,43 @@ pub fn meridional_model_with(
         ));
     }
 
-    // Borde de ataque: la tapa en su fracción (0 es el ojo) y el cubo donde su
-    // momento estático iguala al de la tapa, salvo que esté escrito.
-    let (edge_hub, edge_auto) = edge_hub_fraction(&front, &rear, edge_shroud, written_hub);
-
     // El borde de ataque se apoya sobre las dos curvas, que siguen aguas arriba.
     let on_curve = |line: &[[f64; 2]], fraction: f64| {
         let lengths = cumulative(line);
         at_length(line, &lengths, fraction * lengths[lengths.len() - 1])
     };
-    let edge_points = [on_curve(&front, edge_shroud), on_curve(&rear, edge_hub)];
+    // Borde de ataque: la tapa en su fracción (0 es el ojo) y el cubo donde su
+    // momento estático iguala al de la tapa, salvo que esté escrito.
+    let (initial_hub, initial_edge_auto) =
+        edge_hub_fraction(&front, &rear, edge_shroud, written_hub);
+    let shroud_point = on_curve(&front, edge_shroud);
+    let initial_hub_point = on_curve(&rear, initial_hub);
+    let edge_extent_delta = if let Some(axis) = edits.edge_extent.axis() {
+        let delta = edits
+            .edge_extent_delta
+            .unwrap_or(shroud_point[axis] - initial_hub_point[axis]);
+        let hub_fraction = if edits.edge_extent_delta.is_some() {
+            let target = shroud_point[axis] - delta;
+            fraction_at_coordinate(&rear, axis, target, initial_hub).ok_or_else(|| {
+                DesignError::Input(format!(
+                    "meridiano: no se puede mantener Δ{} = {delta:.2} mm entre tapa y cubo dentro de la curva",
+                    if axis == 0 { "z" } else { "r" }
+                ))
+            })?
+        } else {
+            initial_hub
+        };
+        Some((hub_fraction, delta))
+    } else {
+        None
+    };
+    let edge_hub = edge_extent_delta.map_or(initial_hub, |(hub, _)| hub);
+    let edge_auto = if edge_extent_delta.is_some() {
+        edge_hub_fraction(&front, &rear, edge_shroud, Some(edge_hub)).1
+    } else {
+        initial_edge_auto
+    };
+    let edge_points = [shroud_point, on_curve(&rear, edge_hub)];
     let (shroud_edge, hub_edge) = (edge_points[0], edge_points[1]);
     // Sin nada escrito, la Bézier es el ajuste al borde que sigue el canal.
     let automatic = match edits.edge_mode {
@@ -1018,6 +1179,8 @@ pub fn meridional_model_with(
             edge_auto,
             edge_points,
             edge_mode: edits.edge_mode,
+            edge_extent: edits.edge_extent,
+            edge_extent_delta: edge_extent_delta.map(|(_, delta)| delta),
             edge,
             edge_angle,
             edge_length,
@@ -1947,6 +2110,116 @@ fn at_length(line: &[[f64; 2]], lengths: &[f64], target: f64) -> [f64; 2] {
         }
     }
     line[line.len() - 1]
+}
+
+fn point_at_fraction(line: &[[f64; 2]], fraction: f64) -> Option<[f64; 2]> {
+    if line.len() < 2 {
+        return None;
+    }
+    let lengths = cumulative(line);
+    let total = *lengths.last()?;
+    (total > 0.0).then(|| {
+        at_length(
+            line,
+            &lengths,
+            fraction.clamp(EDGE_FRACTION_RANGE.0, EDGE_FRACTION_RANGE.1) * total,
+        )
+    })
+}
+
+/// Rango de una coordenada de la curva dentro de las posiciones admitidas
+/// para el borde de ataque.
+fn coordinate_range(line: &[[f64; 2]], axis: usize) -> Option<(f64, f64)> {
+    if line.len() < 2 {
+        return None;
+    }
+    let lengths = cumulative(line);
+    let total = *lengths.last()?;
+    if total <= 0.0 {
+        return None;
+    }
+    let low = EDGE_FRACTION_RANGE.0 * total;
+    let high = EDGE_FRACTION_RANGE.1 * total;
+    let mut min = at_length(line, &lengths, low)[axis];
+    let mut max = min;
+    let mut include = |point: [f64; 2]| {
+        min = min.min(point[axis]);
+        max = max.max(point[axis]);
+    };
+    include(at_length(line, &lengths, high));
+    for (point, length) in line.iter().zip(&lengths) {
+        if *length > low && *length < high {
+            include(*point);
+        }
+    }
+    Some((min, max))
+}
+
+/// Fracción de arco donde la curva alcanza una coordenada, eligiendo la
+/// intersección más cercana a `preferred_fraction` si la curva la cruza más de
+/// una vez. Solo considera el intervalo permitido del borde de ataque.
+fn fraction_at_coordinate(
+    line: &[[f64; 2]],
+    axis: usize,
+    coordinate: f64,
+    preferred_fraction: f64,
+) -> Option<f64> {
+    if line.len() < 2 || !coordinate.is_finite() {
+        return None;
+    }
+    let lengths = cumulative(line);
+    let total = *lengths.last()?;
+    if total <= 0.0 {
+        return None;
+    }
+    let allowed_low = EDGE_FRACTION_RANGE.0 * total;
+    let allowed_high = EDGE_FRACTION_RANGE.1 * total;
+    let tolerance = 1.0e-9;
+    let mut best: Option<(f64, f64)> = None;
+
+    for (index, pair) in line.windows(2).enumerate() {
+        let segment_low = lengths[index].max(allowed_low);
+        let segment_high = lengths[index + 1].min(allowed_high);
+        if segment_low > segment_high {
+            continue;
+        }
+        let segment_length = lengths[index + 1] - lengths[index];
+        if segment_length <= 0.0 {
+            continue;
+        }
+        let to_point = |distance: f64| {
+            let t = (distance - lengths[index]) / segment_length;
+            [
+                pair[0][0] + t * (pair[1][0] - pair[0][0]),
+                pair[0][1] + t * (pair[1][1] - pair[0][1]),
+            ]
+        };
+        let a = to_point(segment_low);
+        let b = to_point(segment_high);
+        let (ca, cb) = (a[axis], b[axis]);
+        let (fraction, found) = if (cb - ca).abs() <= tolerance {
+            let found = (coordinate - ca).abs() <= tolerance;
+            (
+                (preferred_fraction * total).clamp(segment_low, segment_high) / total,
+                found,
+            )
+        } else if coordinate >= ca.min(cb) - tolerance && coordinate <= ca.max(cb) + tolerance {
+            let t = ((coordinate - ca) / (cb - ca)).clamp(0.0, 1.0);
+            (
+                (segment_low + t * (segment_high - segment_low)) / total,
+                true,
+            )
+        } else {
+            (0.0, false)
+        };
+        if found {
+            let distance = (fraction - preferred_fraction).abs();
+            if best.is_none_or(|(best_distance, _)| distance < best_distance) {
+                best = Some((distance, fraction));
+            }
+        }
+    }
+    best.map(|(_, fraction)| fraction)
 }
 
 fn geometry_failed(error: hm_geometry::GeometryError) -> DesignError {

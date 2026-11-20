@@ -1013,3 +1013,58 @@ fn the_edge_shape_round_trips_and_is_checked() {
     });
     assert!(bad.iter().any(|m| m.contains("edge_shape")), "{bad:?}");
 }
+
+#[test]
+fn the_edge_extent_round_trips_and_validates_its_signed_delta() {
+    let project = with(Meridian {
+        edge_extent: "delta_z".into(),
+        edge_extent_delta: "-4 mm".into(),
+        ..Meridian::default()
+    });
+    let written = project.to_toml().unwrap();
+    assert!(written.contains("edge_extent = \"delta_z\""), "{written}");
+    assert!(
+        written.contains("edge_extent_delta = \"-4 mm\""),
+        "{written}"
+    );
+    let back = Project::from_toml(&written).unwrap();
+    assert_eq!(back.meridian.as_ref().unwrap().edge_extent, "delta_z");
+    assert_eq!(back.meridian.as_ref().unwrap().edge_extent_delta, "-4 mm");
+    assert!(Meridian::default().is_empty());
+    assert!(
+        !Meridian {
+            edge_extent: "delta_r".into(),
+            ..Meridian::default()
+        }
+        .is_empty()
+    );
+    for (mode, delta) in [
+        ("", ""),
+        ("independent", ""),
+        ("delta_z", ""),
+        ("delta_r", "0 mm"),
+        ("delta_z", "-4 mm"),
+    ] {
+        let found = problems(Meridian {
+            edge_extent: mode.into(),
+            edge_extent_delta: delta.into(),
+            ..Meridian::default()
+        });
+        assert!(found.is_empty(), "{mode:?} {delta:?}: {found:?}");
+    }
+    for (mode, delta, invalid_field) in [
+        ("slope", "", "edge_extent"),
+        ("independent", "2 mm", "edge_extent_delta"),
+        ("delta_z", "2 s", "edge_extent_delta"),
+    ] {
+        let found = problems(Meridian {
+            edge_extent: mode.into(),
+            edge_extent_delta: delta.into(),
+            ..Meridian::default()
+        });
+        assert!(
+            found.iter().any(|message| message.contains(invalid_field)),
+            "{mode:?} {delta:?}: {found:?}"
+        );
+    }
+}

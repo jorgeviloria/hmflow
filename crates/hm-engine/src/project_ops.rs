@@ -2,7 +2,7 @@
 
 use hm_core::PumpType;
 use hm_design::meridian::{
-    CutMode, EdgeEdit, EdgeMode, HubCutEdit, MeridianEdits, MeridionalModel, WallEdit,
+    CutMode, EdgeEdit, EdgeExtent, EdgeMode, HubCutEdit, MeridianEdits, MeridionalModel, WallEdit,
     meridional_model_with,
 };
 use hm_design::plan::{PlanModel, plan_model};
@@ -330,6 +330,12 @@ pub fn meridian_edits_of(section: &hm_project::Meridian) -> MeridianEdits {
         hub_diameter: length_mm(&section.hub_diameter).filter(|value| *value >= 0.0),
         edge_shroud: fraction(&section.edge_shroud),
         edge_hub: fraction(&section.edge_hub),
+        edge_extent: match section.edge_extent.trim() {
+            "delta_z" => EdgeExtent::DeltaZ,
+            "delta_r" => EdgeExtent::DeltaR,
+            _ => EdgeExtent::Independent,
+        },
+        edge_extent_delta: length_mm(&section.edge_extent_delta),
         edge_mode: if section.edge_shape.trim() == "line" {
             EdgeMode::Line
         } else {

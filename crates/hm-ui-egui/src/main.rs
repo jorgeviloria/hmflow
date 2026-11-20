@@ -197,6 +197,10 @@ impl App {
                     Some(("hub_diameter", value)) => boxes.hub_diameter = value.trim().into(),
                     Some(("edge_shroud", value)) => boxes.edge_shroud = value.trim().into(),
                     Some(("edge_hub", value)) => boxes.edge_hub = value.trim().into(),
+                    Some(("edge_extent", value)) => boxes.edge_extent = value.trim().into(),
+                    Some(("edge_extent_delta", value)) => {
+                        boxes.edge_extent_delta = value.trim().into()
+                    }
                     Some(("edge_p2_along", value)) => boxes.edge.p2_along = value.trim().into(),
                     Some(("edge_p2_offset", value)) => boxes.edge.p2_offset = value.trim().into(),
                     Some(("edge_start_angle", value)) => {

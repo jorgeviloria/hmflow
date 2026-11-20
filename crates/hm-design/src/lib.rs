@@ -149,6 +149,9 @@ pub struct OutletSpan {
     pub matched: bool,
     /// Velocidad relativa, m/s: √(cm2² + (u − cu)²). cm2 es el de la salida.
     pub w: f64,
+    /// Espesor del borde de salida que entró en τ, m: la mitad del metal de
+    /// la fibra (Gülich 2020, tabla 14.3, ec. T14.3.2).
+    pub thickness: f64,
 }
 
 /// Triángulo de entrada de una fibra, sin prerrotación.
@@ -164,6 +167,10 @@ pub struct InletSpan {
     pub beta_f: f64,
     pub incidence: f64,
     pub tau: f64,
+    /// Espesor normal a la línea media que entró en τ, m. Sin dato escrito
+    /// es el nominal de Gülich, el mismo en las tres fibras. Un cubo
+    /// degenerado guarda 0: τ se fuerza a 1 y el espesor no entra.
+    pub thickness: f64,
     pub u: f64,
     pub cm: f64,
     pub radius: f64,
@@ -1073,6 +1080,16 @@ pub struct DesignOptions {
     /// Desviación de β en la tapa. Mismo criterio que la del cubo.
     pub beta_bow1_shroud_deg: Option<f64>,
     pub beta_bow2_shroud_deg: Option<f64>,
+    /// Espesor de metal del álabe en el cubo, m, normal a la línea media.
+    /// Sin dato, el nominal de Gülich (tabla 14.3). El bloqueo de esa fibra
+    /// lo usa en la entrada; en la salida usa la mitad (ec. T14.3.2).
+    pub blade_thickness_hub: Option<f64>,
+    /// Espesor de metal del álabe en la tapa, m. Mismo criterio que el cubo.
+    /// La fibra media lleva el promedio de los dos: el triángulo que
+    /// dimensiona no privilegia un extremo. Ese promedio no es una página
+    /// de Gülich; es el mismo criterio con que el deslizamiento junta cubo
+    /// y tapa.
+    pub blade_thickness_shroud: Option<f64>,
     /// Número de lenguas de la voluta zLe: 1 en una voluta simple (por
     /// defecto), 2 en una doble. Con un zLe par se evita un Z par (Gülich
     /// p. 491).
@@ -1185,6 +1202,23 @@ impl DesignOptions {
                     message: format!(
                         "`{name}` = {value} no es válido; debe estar entre {} y {} grados",
                         BETA_BOW_RANGE_DEG.0, BETA_BOW_RANGE_DEG.1
+                    ),
+                });
+            }
+        }
+
+        for (name, value) in [
+            ("blade_thickness_hub", self.blade_thickness_hub),
+            ("blade_thickness_shroud", self.blade_thickness_shroud),
+        ] {
+            if let Some(value) = value
+                && (!value.is_finite() || value <= 0.0 || value > BLADE_THICKNESS_MAX)
+            {
+                return Err(FieldError {
+                    name,
+                    message: format!(
+                        "`{name}` = {value} no es válido; debe ser mayor que 0 y hasta \
+                         {BLADE_THICKNESS_MAX} m"
                     ),
                 });
             }
@@ -1457,6 +1491,11 @@ const EYE_TO_IMPELLER: f64 = 0.85;
 /// Metal del paso por encima del cual τ se congela: 60 % del paso.
 const BLADE_BLOCKAGE_LIMIT: f64 = 0.6;
 
+/// Tope del espesor de álabe escrito, m. El nominal de Gülich cabe holgado
+/// en un rodete de hasta 5 m. El tope rechaza un valor en metros donde iban
+/// milímetros. No es una página de Gülich.
+const BLADE_THICKNESS_MAX: f64 = 0.5;
+
 /// J por defecto cuando se fijan las velocidades de entrada y no el diámetro
 /// del álabe. Es el de D1.A1 (Srinivasan 2017, p. 415), no una tabla de nq.
 const DEFAULT_EYE_RATIO: f64 = 1.03;
@@ -1558,6 +1597,16 @@ pub fn blade_blockage(blade_count: u32, thickness: f64, diameter: f64, beta_rad:
     let sin_beta = beta_rad.sin().abs().max(1e-4);
     let metal = f64::from(blade_count) * thickness / (std::f64::consts::PI * diameter * sin_beta);
     1.0 / (1.0 - metal.min(BLADE_BLOCKAGE_LIMIT))
+}
+
+/// Metal del álabe en cubo, fibra media y tapa, m.
+///
+/// Sin espesor escrito, los tres son el nominal de Gülich. La fibra media
+/// es el promedio de los extremos.
+fn fiber_metal(nominal: f64, hub: Option<f64>, shroud: Option<f64>) -> (f64, f64, f64) {
+    let hub = hub.unwrap_or(nominal);
+    let shroud = shroud.unwrap_or(nominal);
+    (hub, 0.5 * (hub + shroud), shroud)
 }
 
 /// Frase que explica que el caudal queda fuera del rango del ηh estadístico.
@@ -2084,8 +2133,13 @@ struct OutletGeometry {
     blade_count: u32,
     beta2_deg: f64,
     tau2: f64,
-    /// Espesor nominal del álabe, m. El borde de salida es la mitad.
-    thickness: f64,
+    /// Metal en el cubo, m. El borde de salida de la fibra es la mitad.
+    hub: f64,
+    /// Metal de la fibra media, m. Su mitad es el espesor del triángulo que
+    /// dimensiona.
+    mean: f64,
+    /// Metal en la tapa, m.
+    shroud: f64,
 }
 
 /// Pedido de salida. `blade_count` y `beta2_rad` vacíos activan el recorrido.
@@ -2106,6 +2160,10 @@ struct OutletRequest {
     incidence_deg: f64,
     cm0: f64,
     u1: f64,
+    /// Espesor escrito del cubo, m. Vacío: el nominal de Gülich.
+    metal_hub: Option<f64>,
+    /// Espesor escrito de la tapa, m. Vacío: el nominal de Gülich.
+    metal_shroud: Option<f64>,
 }
 
 /// Z y β2. Con Z manual se resuelve solo β2. Con β2 manual, Z se queda en
@@ -2126,8 +2184,11 @@ fn select_outlet(
         0.0
     };
     let solve = |z: u32| -> Result<OutletGeometry, DesignError> {
-        let (_, thickness, trailing) =
-            mechanics::blade_thicknesses(z, request.u2, request.nq, request.d2)?;
+        let (_, nominal, _) = mechanics::blade_thicknesses(z, request.u2, request.nq, request.d2)?;
+        let (hub, mean, shroud) = fiber_metal(nominal, request.metal_hub, request.metal_shroud);
+        // El triángulo que da la altura usa la fibra media. El inductor
+        // necesita el β1 de la tapa, que es el del álabe 2D.
+        let trailing = mean / 2.0;
         let mut slip = request.slip;
         if slip.model == SlipModel::Inducer {
             let (beta1, _) = leading_edge(
@@ -2136,7 +2197,7 @@ fn select_outlet(
                 request.cm0,
                 request.u1,
                 request.d1,
-                thickness,
+                shroud,
                 z,
             )?;
             slip.beta1_rad = Some(beta1);
@@ -2165,7 +2226,9 @@ fn select_outlet(
             blade_count: z,
             beta2_deg,
             tau2,
-            thickness,
+            hub,
+            mean,
+            shroud,
         })
     };
 
@@ -2242,6 +2305,7 @@ fn golden_section_min(mut f: impl FnMut(f64) -> f64, mut a: f64, mut b: f64) -> 
 }
 
 /// Lo que comparten cubo y tapa al cerrar sus triángulos.
+#[derive(Clone, Copy)]
 struct SpanShared<'a> {
     context: &'a SlipContext,
     blade_count: u32,
@@ -2336,6 +2400,7 @@ fn outlet_span(
             radius_ratio: eps,
             matched: reached,
             w: shared.cm2.hypot(u - cu),
+            thickness: shared.trailing,
         })
     };
 
@@ -2381,12 +2446,20 @@ fn outlet_spans(
     hub_eps: f64,
     mean_eps: f64,
     shroud_eps: f64,
+    trailing: (f64, f64, f64),
 ) -> Result<(OutletSpan, OutletSpan, OutletSpan), DesignError> {
     let radius = shared.d2 / 2.0;
+    let at = |eps, thickness| {
+        let local = SpanShared {
+            trailing: thickness,
+            ..*shared
+        };
+        outlet_span(registry, &local, eps, radius)
+    };
     Ok((
-        outlet_span(registry, shared, hub_eps, radius)?,
-        outlet_span(registry, shared, mean_eps, radius)?,
-        outlet_span(registry, shared, shroud_eps, radius)?,
+        at(hub_eps, trailing.0)?,
+        at(mean_eps, trailing.1)?,
+        at(shroud_eps, trailing.2)?,
     ))
 }
 
@@ -2734,6 +2807,7 @@ fn inlet_span(
     cm: f64,
     u: f64,
     diameter: f64,
+    thickness: f64,
 ) -> InletSpan {
     let incidence = incidence_deg.to_radians();
     InletSpan {
@@ -2741,6 +2815,7 @@ fn inlet_span(
         beta_f: beta_b - incidence,
         incidence,
         tau,
+        thickness,
         u,
         cm,
         radius: diameter / 2.0,
@@ -3404,6 +3479,8 @@ fn design_once(
             incidence_deg,
             cm0: selection.cm0,
             u1: u1.si,
+            metal_hub: options.blade_thickness_hub,
+            metal_shroud: options.blade_thickness_shroud,
         },
     )
     .map_err(|error| match error {
@@ -3421,7 +3498,7 @@ fn design_once(
         selection.cm0,
         u1.si,
         d1.si,
-        outlet.thickness,
+        outlet.shroud,
         selection.blade_count,
     )?;
     // β1B = arctan(τ·cm0/u1) + i1. Por encima de 90° la ec. (6.17) cambia de
@@ -3435,7 +3512,15 @@ fn design_once(
         )));
     }
     slip_context.beta1_rad = Some(beta1b);
-    let inlet_shroud = inlet_span(beta1b, tau1, incidence_deg, selection.cm0, u1.si, d1.si);
+    let inlet_shroud = inlet_span(
+        beta1b,
+        tau1,
+        incidence_deg,
+        selection.cm0,
+        u1.si,
+        d1.si,
+        outlet.shroud,
+    );
     let inlet_hub = if hub > 1.0e-4 && d1.si > hub {
         let u_hub = u1.si * hub / d1.si;
         let (beta_hub, tau_hub) = leading_edge(
@@ -3444,16 +3529,25 @@ fn design_once(
             selection.cm0,
             u_hub,
             hub,
-            outlet.thickness,
+            outlet.hub,
             selection.blade_count,
         )?;
-        inlet_span(beta_hub, tau_hub, incidence_deg, selection.cm0, u_hub, hub)
+        inlet_span(
+            beta_hub,
+            tau_hub,
+            incidence_deg,
+            selection.cm0,
+            u_hub,
+            hub,
+            outlet.hub,
+        )
     } else {
         inlet_span(
             std::f64::consts::FRAC_PI_2,
             1.0,
             incidence_deg,
             selection.cm0,
+            0.0,
             0.0,
             0.0,
         )
@@ -3470,7 +3564,7 @@ fn design_once(
         selection.cm0,
         u_mean,
         d_mean,
-        outlet.thickness,
+        outlet.mean,
         selection.blade_count,
     )?;
     let inlet_mean = inlet_span(
@@ -3480,6 +3574,7 @@ fn design_once(
         selection.cm0,
         u_mean,
         d_mean,
+        outlet.mean,
     );
 
     let beta2 = Quantity::from_si(selection.beta2_deg.to_radians(), unit("deg")?);
@@ -3876,7 +3971,7 @@ fn design_once(
             u2: u2.si,
             cm2: cm2.si,
             d2: d2.si,
-            trailing: outlet.thickness / 2.0,
+            trailing: outlet.mean / 2.0,
             momentum: cu2.si * d2.si / 2.0,
             beta_mean: selection.beta2_deg.to_radians(),
             equalize: nq > CYLINDRICAL_BLADE_MAX_NQ && options.beta2_rad.is_none(),
@@ -3884,6 +3979,7 @@ fn design_once(
         hub_eps,
         mean_eps,
         radius_ratio,
+        (outlet.hub / 2.0, outlet.mean / 2.0, outlet.shroud / 2.0),
     )?;
     // Cada fibra puede llevar su propia desviación de β. La del cubo y la de la
     // tapa se comprueban con los ángulos de su triángulo, que no son los del

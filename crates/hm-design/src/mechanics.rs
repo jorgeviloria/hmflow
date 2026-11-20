@@ -175,8 +175,9 @@ fn evaluate(registry: &Registry, id: &str, pairs: &[(&str, Quantity)]) -> Result
 /// Espesor nominal del álabe, el relativo e* y el del borde de salida, m.
 ///
 /// e = máx(e*·d2, 0,015·d2, 0,003 m) y el borde de salida es e/2
-/// (Gülich 2020, tabla 14.3). Lo comparten el triángulo de salida y esta
-/// mecánica, para que el bloqueo τ y el espesor informado no se separen.
+/// (Gülich 2020, tabla 14.3). Es el metal por defecto del bloqueo τ, el
+/// mismo en cubo y tapa. Un espesor escrito sustituye al nominal en esa
+/// fibra; esta función sigue informando el de la tabla.
 pub fn blade_thicknesses(
     blade_count: u32,
     u2: f64,

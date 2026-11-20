@@ -417,6 +417,12 @@ impl DesignReport {
             ("beta1_hub", result.inlet_hub.beta_b, "rad"),
             ("beta1_mean", result.inlet_mean.beta_b, "rad"),
             ("beta1_shroud", result.inlet_shroud.beta_b, "rad"),
+            ("e1_hub", result.inlet_hub.thickness, "m"),
+            ("e1_mean", result.inlet_mean.thickness, "m"),
+            ("e1_shroud", result.inlet_shroud.thickness, "m"),
+            ("e2_hub", result.outlet_hub.thickness, "m"),
+            ("e2_mean", result.outlet_mean.thickness, "m"),
+            ("e2_shroud", result.outlet_shroud.thickness, "m"),
         ] {
             results.insert(name.to_string(), Measure::new(value, unit));
         }

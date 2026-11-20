@@ -990,6 +990,96 @@ fn explicit_volumetric_efficiency_replaces_the_estimate() {
 }
 
 #[test]
+fn blockage_uses_each_fibers_metal() {
+    // El nominal de Gülich es el metal por defecto. Un espesor escrito entra
+    // en τ de esa fibra: entero en la entrada y la mitad en la salida.
+    let duty = input("120 m3/h", "45 m", "2900 rpm");
+    let fixed = DesignOptions {
+        blade_count: Some(7),
+        beta2_rad: Some(25.0_f64.to_radians()),
+        phi: Some(0.1),
+        c0: Some(3.0),
+        ..DesignOptions::default()
+    };
+    let base = design_with_options(&duty, &fixed).unwrap();
+    let book = hm_design::mechanics::mechanics(
+        &duty,
+        &base,
+        hm_design::mechanics::DEFAULT_SHAFT_SHEAR_STRESS,
+    )
+    .unwrap()
+    .blade_thickness;
+    for span in [base.inlet_hub, base.inlet_mean, base.inlet_shroud] {
+        close(span.thickness, book, 1e-12);
+        let tau = hm_design::blade_blockage(
+            base.selection.blade_count,
+            span.thickness,
+            span.radius * 2.0,
+            span.beta_b,
+        );
+        close(span.tau, tau, 1e-12);
+    }
+    for span in [base.outlet_hub, base.outlet_mean, base.outlet_shroud] {
+        close(span.thickness, book / 2.0, 1e-12);
+    }
+
+    let hub_metal = book * 2.0;
+    let thick = design_with_options(
+        &duty,
+        &DesignOptions {
+            blade_thickness_hub: Some(hub_metal),
+            ..fixed.clone()
+        },
+    )
+    .unwrap();
+    let still_book = hm_design::mechanics::mechanics(
+        &duty,
+        &thick,
+        hm_design::mechanics::DEFAULT_SHAFT_SHEAR_STRESS,
+    )
+    .unwrap()
+    .blade_thickness;
+    close(still_book, book, 1e-12);
+    close(thick.inlet_hub.thickness, hub_metal, 1e-12);
+    close(thick.inlet_shroud.thickness, book, 1e-12);
+    close(thick.inlet_mean.thickness, 0.5 * (hub_metal + book), 1e-12);
+    close(thick.outlet_hub.thickness, hub_metal / 2.0, 1e-12);
+    close(thick.outlet_shroud.thickness, book / 2.0, 1e-12);
+    close(
+        thick.outlet_mean.thickness,
+        0.5 * (hub_metal + book) / 2.0,
+        1e-12,
+    );
+    assert!(thick.inlet_hub.tau > base.inlet_hub.tau);
+    assert!(thick.inlet_hub.beta_b > base.inlet_hub.beta_b);
+    close(thick.beta1b, base.beta1b, 1e-12);
+    close(thick.inlet_shroud.tau, base.inlet_shroud.tau, 1e-12);
+    assert!(thick.cu2.si < base.cu2.si);
+
+    let report = DesignReport::new(&duty, &thick, 0, Vec::new());
+    close(report.results["e1_hub"].value, hub_metal, 1e-12);
+    assert_eq!(report.results["e1_hub"].unit, "m");
+    close(
+        report.results["e2_mean"].value,
+        thick.outlet_mean.thickness,
+        1e-12,
+    );
+
+    for bad in [0.0, -0.01, f64::NAN, f64::INFINITY] {
+        let error = design_with_options(
+            &duty,
+            &DesignOptions {
+                blade_thickness_shroud: Some(bad),
+                ..fixed.clone()
+            },
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("blade_thickness_shroud"), "{error}");
+    }
+}
+
+#[test]
 fn inlet_throat_area_shrinks_with_blade_blockage() {
     // zLa·A1q = A1·sen β1B/τ1: el metal de los álabes cierra la garganta.
     let beta = 20f64.to_radians();

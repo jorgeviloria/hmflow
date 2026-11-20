@@ -462,6 +462,30 @@ $ hmflow-cli report suction-custom.hmf --curve-points 11
       "value": 101.556119099,
       "unit": "1"
     },
+    "e1_hub": {
+      "value": 0.00321180111597,
+      "unit": "m"
+    },
+    "e1_mean": {
+      "value": 0.00321180111597,
+      "unit": "m"
+    },
+    "e1_shroud": {
+      "value": 0.00321180111597,
+      "unit": "m"
+    },
+    "e2_hub": {
+      "value": 0.00160590055798,
+      "unit": "m"
+    },
+    "e2_mean": {
+      "value": 0.00160590055798,
+      "unit": "m"
+    },
+    "e2_shroud": {
+      "value": 0.00160590055798,
+      "unit": "m"
+    },
     "eta": {
       "value": 0.841555642913,
       "unit": "1"
@@ -1072,6 +1096,10 @@ $ hmflow-cli report suction-custom.hmf --curve-points 11
           "width": {
             "value": 0.0242586165135,
             "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00321180111597,
+            "unit": "m"
           }
         },
         {
@@ -1089,6 +1117,10 @@ $ hmflow-cli report suction-custom.hmf --curve-points 11
           },
           "width": {
             "value": 0.0235490334031,
+            "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00313427290618,
             "unit": "m"
           }
         },
@@ -1108,6 +1140,10 @@ $ hmflow-cli report suction-custom.hmf --curve-points 11
           "width": {
             "value": 0.0229082244261,
             "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00305646812466,
+            "unit": "m"
           }
         },
         {
@@ -1125,6 +1161,10 @@ $ hmflow-cli report suction-custom.hmf --curve-points 11
           },
           "width": {
             "value": 0.0223283880016,
+            "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00297838431329,
             "unit": "m"
           }
         },
@@ -1144,6 +1184,10 @@ $ hmflow-cli report suction-custom.hmf --curve-points 11
           "width": {
             "value": 0.0218029451269,
             "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00290001903579,
+            "unit": "m"
           }
         },
         {
@@ -1161,6 +1205,10 @@ $ hmflow-cli report suction-custom.hmf --curve-points 11
           },
           "width": {
             "value": 0.0213263154587,
+            "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00282136986884,
             "unit": "m"
           }
         },
@@ -1180,6 +1228,10 @@ $ hmflow-cli report suction-custom.hmf --curve-points 11
           "width": {
             "value": 0.020893741439,
             "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00274243439495,
+            "unit": "m"
           }
         },
         {
@@ -1197,6 +1249,10 @@ $ hmflow-cli report suction-custom.hmf --curve-points 11
           },
           "width": {
             "value": 0.0205011489134,
+            "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00266321019675,
             "unit": "m"
           }
         },
@@ -1216,6 +1272,10 @@ $ hmflow-cli report suction-custom.hmf --curve-points 11
           "width": {
             "value": 0.0201450357682,
             "unit": "m"
+          },
+          "thickness": {
+            "value": 0.0025836948523,
+            "unit": "m"
           }
         },
         {
@@ -1233,6 +1293,10 @@ $ hmflow-cli report suction-custom.hmf --curve-points 11
           },
           "width": {
             "value": 0.0198223822953,
+            "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00250388593126,
             "unit": "m"
           }
         },
@@ -1252,6 +1316,10 @@ $ hmflow-cli report suction-custom.hmf --curve-points 11
           "width": {
             "value": 0.0195305785694,
             "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00242378099166,
+            "unit": "m"
           }
         },
         {
@@ -1269,6 +1337,10 @@ $ hmflow-cli report suction-custom.hmf --curve-points 11
           },
           "width": {
             "value": 0.0192673652614,
+            "unit": "m"
+          },
+          "thickness": {
+            "value": 0.0023433775772,
             "unit": "m"
           }
         },
@@ -1288,6 +1360,10 @@ $ hmflow-cli report suction-custom.hmf --curve-points 11
           "width": {
             "value": 0.0190307851623,
             "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00226267321493,
+            "unit": "m"
           }
         },
         {
@@ -1305,6 +1381,10 @@ $ hmflow-cli report suction-custom.hmf --curve-points 11
           },
           "width": {
             "value": 0.01881914331,
+            "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00218166541322,
             "unit": "m"
           }
         },
@@ -1324,6 +1404,10 @@ $ hmflow-cli report suction-custom.hmf --curve-points 11
           "width": {
             "value": 0.0186309740916,
             "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00210035166008,
+            "unit": "m"
           }
         },
         {
@@ -1341,6 +1425,10 @@ $ hmflow-cli report suction-custom.hmf --curve-points 11
           },
           "width": {
             "value": 0.0184650140445,
+            "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00201872942152,
             "unit": "m"
           }
         },
@@ -1360,6 +1448,10 @@ $ hmflow-cli report suction-custom.hmf --curve-points 11
           "width": {
             "value": 0.0183201793584,
             "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00193679614025,
+            "unit": "m"
           }
         },
         {
@@ -1377,6 +1469,10 @@ $ hmflow-cli report suction-custom.hmf --curve-points 11
           },
           "width": {
             "value": 0.018195547289,
+            "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00185454923437,
             "unit": "m"
           }
         },
@@ -1396,6 +1492,10 @@ $ hmflow-cli report suction-custom.hmf --curve-points 11
           "width": {
             "value": 0.0180903408621,
             "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00177198609627,
+            "unit": "m"
           }
         },
         {
@@ -1414,6 +1514,10 @@ $ hmflow-cli report suction-custom.hmf --curve-points 11
           "width": {
             "value": 0.0180039163767,
             "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00168910409153,
+            "unit": "m"
           }
         },
         {
@@ -1431,6 +1535,10 @@ $ hmflow-cli report suction-custom.hmf --curve-points 11
           },
           "width": {
             "value": 0.01793575332,
+            "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00160590055798,
             "unit": "m"
           }
         }

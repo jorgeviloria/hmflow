@@ -480,6 +480,30 @@ $ hmflow-cli report ref.hmf --curve-points 11
       "value": 101.556119099,
       "unit": "1"
     },
+    "e1_hub": {
+      "value": 0.00321180111597,
+      "unit": "m"
+    },
+    "e1_mean": {
+      "value": 0.00321180111597,
+      "unit": "m"
+    },
+    "e1_shroud": {
+      "value": 0.00321180111597,
+      "unit": "m"
+    },
+    "e2_hub": {
+      "value": 0.00160590055798,
+      "unit": "m"
+    },
+    "e2_mean": {
+      "value": 0.00160590055798,
+      "unit": "m"
+    },
+    "e2_shroud": {
+      "value": 0.00160590055798,
+      "unit": "m"
+    },
     "eta": {
       "value": 0.841555641994,
       "unit": "1"
@@ -1128,6 +1152,10 @@ $ hmflow-cli report ref.hmf --curve-points 11
           "width": {
             "value": 0.0241561813435,
             "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00321180111597,
+            "unit": "m"
           }
         },
         {
@@ -1145,6 +1173,10 @@ $ hmflow-cli report ref.hmf --curve-points 11
           },
           "width": {
             "value": 0.0234586268909,
+            "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00313414411618,
             "unit": "m"
           }
         },
@@ -1164,6 +1196,10 @@ $ hmflow-cli report ref.hmf --curve-points 11
           "width": {
             "value": 0.0228283403875,
             "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00305622284193,
+            "unit": "m"
           }
         },
         {
@@ -1181,6 +1217,10 @@ $ hmflow-cli report ref.hmf --curve-points 11
           },
           "width": {
             "value": 0.0222577621615,
+            "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00297803503428,
             "unit": "m"
           }
         },
@@ -1200,6 +1240,10 @@ $ hmflow-cli report ref.hmf --curve-points 11
           "width": {
             "value": 0.0217405091922,
             "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00289957845783,
+            "unit": "m"
           }
         },
         {
@@ -1217,6 +1261,10 @@ $ hmflow-cli report ref.hmf --curve-points 11
           },
           "width": {
             "value": 0.0212711612466,
+            "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00282085089212,
             "unit": "m"
           }
         },
@@ -1236,6 +1284,10 @@ $ hmflow-cli report ref.hmf --curve-points 11
           "width": {
             "value": 0.0208450925907,
             "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00274185012492,
+            "unit": "m"
           }
         },
         {
@@ -1253,6 +1305,10 @@ $ hmflow-cli report ref.hmf --curve-points 11
           },
           "width": {
             "value": 0.0204583383927,
+            "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00266257394674,
             "unit": "m"
           }
         },
@@ -1272,6 +1328,10 @@ $ hmflow-cli report ref.hmf --curve-points 11
           "width": {
             "value": 0.020107487815,
             "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00258302014638,
+            "unit": "m"
           }
         },
         {
@@ -1289,6 +1349,10 @@ $ hmflow-cli report ref.hmf --curve-points 11
           },
           "width": {
             "value": 0.0197895978445,
+            "unit": "m"
+          },
+          "thickness": {
+            "value": 0.0025031865073,
             "unit": "m"
           }
         },
@@ -1308,6 +1372,10 @@ $ hmflow-cli report ref.hmf --curve-points 11
           "width": {
             "value": 0.0195021233855,
             "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00242307080452,
+            "unit": "m"
           }
         },
         {
@@ -1325,6 +1393,10 @@ $ hmflow-cli report ref.hmf --curve-points 11
           },
           "width": {
             "value": 0.0192428602222,
+            "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00234267080211,
             "unit": "m"
           }
         },
@@ -1344,6 +1416,10 @@ $ hmflow-cli report ref.hmf --curve-points 11
           "width": {
             "value": 0.0190098982536,
             "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00226198425097,
+            "unit": "m"
           }
         },
         {
@@ -1361,6 +1437,10 @@ $ hmflow-cli report ref.hmf --curve-points 11
           },
           "width": {
             "value": 0.0188015829941,
+            "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00218100888696,
             "unit": "m"
           }
         },
@@ -1380,6 +1460,10 @@ $ hmflow-cli report ref.hmf --curve-points 11
           "width": {
             "value": 0.0186164837856,
             "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00209974242927,
+            "unit": "m"
           }
         },
         {
@@ -1397,6 +1481,10 @@ $ hmflow-cli report ref.hmf --curve-points 11
           },
           "width": {
             "value": 0.0184533675014,
+            "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00201818257897,
             "unit": "m"
           }
         },
@@ -1416,6 +1504,10 @@ $ hmflow-cli report ref.hmf --curve-points 11
           "width": {
             "value": 0.0183111767865,
             "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00193632701776,
+            "unit": "m"
           }
         },
         {
@@ -1433,6 +1525,10 @@ $ hmflow-cli report ref.hmf --curve-points 11
           },
           "width": {
             "value": 0.0181890120804,
+            "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00185417340682,
             "unit": "m"
           }
         },
@@ -1452,6 +1548,10 @@ $ hmflow-cli report ref.hmf --curve-points 11
           "width": {
             "value": 0.0180861168243,
             "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00177171938572,
+            "unit": "m"
           }
         },
         {
@@ -1470,6 +1570,10 @@ $ hmflow-cli report ref.hmf --curve-points 11
           "width": {
             "value": 0.0180018653848,
             "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00168896257156,
+            "unit": "m"
           }
         },
         {
@@ -1487,6 +1591,10 @@ $ hmflow-cli report ref.hmf --curve-points 11
           },
           "width": {
             "value": 0.01793575332,
+            "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00160590055798,
             "unit": "m"
           }
         }

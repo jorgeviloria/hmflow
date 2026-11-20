@@ -30,7 +30,7 @@ Diseño preliminar end-suction OH1/OH2
 [Warning] HM-DES-026: la recirculación a la entrada puede empezar en 0.60·Qd (±0.1), dentro de la región preferente desde 0.7·Qd (Gülich 2020, p. 237)
         sugerencia: Evita operar por debajo de ese caudal o confírmalo con ensayo.
 [Info] HM-DES-024: con nq = 72.3 la línea media sigue siendo la del β2 medio. A la salida, el cubo usa 23.3° y la tapa 31.0° para dejar el mismo cu·r (Gülich 2020, p. 413).
-        sugerencia: Esos ángulos son el metal de cada fibra. La curva del informe es la línea media.
+        sugerencia: Esos ángulos son el metal de cada fibra. La curva del informe es la línea media; el θ de cada fibra se integra sobre su meridiano.
 [Warning] HM-DES-012: NPSHa no indicado; no se evaluó el margen de cavitación
         sugerencia: Indica el NPSH disponible de la instalación (--npsha en design, npsha en [operating]).
 escrito sweep-high.hmf

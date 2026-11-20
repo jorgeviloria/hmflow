@@ -452,6 +452,30 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
       "value": 101.556119099,
       "unit": "1"
     },
+    "e1_hub": {
+      "value": 0.00321180111597,
+      "unit": "m"
+    },
+    "e1_mean": {
+      "value": 0.00321180111597,
+      "unit": "m"
+    },
+    "e1_shroud": {
+      "value": 0.00321180111597,
+      "unit": "m"
+    },
+    "e2_hub": {
+      "value": 0.00160590055798,
+      "unit": "m"
+    },
+    "e2_mean": {
+      "value": 0.00160590055798,
+      "unit": "m"
+    },
+    "e2_shroud": {
+      "value": 0.00160590055798,
+      "unit": "m"
+    },
     "eta": {
       "value": 0.808707214753,
       "unit": "1"
@@ -1100,6 +1124,10 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
           "width": {
             "value": 0.0241292796798,
             "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00321180111597,
+            "unit": "m"
           }
         },
         {
@@ -1117,6 +1145,10 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
           },
           "width": {
             "value": 0.0234348726575,
+            "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00313411014486,
             "unit": "m"
           }
         },
@@ -1136,6 +1168,10 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
           "width": {
             "value": 0.0228073415565,
             "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00305615815288,
+            "unit": "m"
           }
         },
         {
@@ -1153,6 +1189,10 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
           },
           "width": {
             "value": 0.0222391893712,
+            "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00297794293223,
             "unit": "m"
           }
         },
@@ -1172,6 +1212,10 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
           "width": {
             "value": 0.0217240839056,
             "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00289946229896,
+            "unit": "m"
           }
         },
         {
@@ -1189,6 +1233,10 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
           },
           "width": {
             "value": 0.0212566464914,
+            "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00282071408463,
             "unit": "m"
           }
         },
@@ -1208,6 +1256,10 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
           "width": {
             "value": 0.0208322856481,
             "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00274169612956,
+            "unit": "m"
           }
         },
         {
@@ -1225,6 +1277,10 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
           },
           "width": {
             "value": 0.0204470649757,
+            "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00266240627748,
             "unit": "m"
           }
         },
@@ -1244,6 +1300,10 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
           "width": {
             "value": 0.0200975973949,
             "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00258284237109,
+            "unit": "m"
           }
         },
         {
@@ -1261,6 +1321,10 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
           },
           "width": {
             "value": 0.0197809598705,
+            "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00250300224851,
             "unit": "m"
           }
         },
@@ -1280,6 +1344,10 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
           "width": {
             "value": 0.0194946242064,
             "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00242288374022,
+            "unit": "m"
           }
         },
         {
@@ -1297,6 +1365,10 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
           },
           "width": {
             "value": 0.0192364005639,
+            "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00234248466656,
             "unit": "m"
           }
         },
@@ -1316,6 +1388,10 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
           "width": {
             "value": 0.019004391138,
             "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00226180283558,
+            "unit": "m"
           }
         },
         {
@@ -1333,6 +1409,10 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
           },
           "width": {
             "value": 0.0187969520154,
+            "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00218083604117,
             "unit": "m"
           }
         },
@@ -1352,6 +1432,10 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
           "width": {
             "value": 0.0186126616731,
             "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00209958206145,
+            "unit": "m"
           }
         },
         {
@@ -1369,6 +1453,10 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
           },
           "width": {
             "value": 0.018450294917,
+            "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00201803865742,
             "unit": "m"
           }
         },
@@ -1388,6 +1476,10 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
           "width": {
             "value": 0.018308801314,
             "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00193620357164,
+            "unit": "m"
           }
         },
         {
@@ -1405,6 +1497,10 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
           },
           "width": {
             "value": 0.0181872873722,
+            "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00185407452713,
             "unit": "m"
           }
         },
@@ -1424,6 +1520,10 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
           "width": {
             "value": 0.0180850018803,
             "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00177164922641,
+            "unit": "m"
           }
         },
         {
@@ -1442,6 +1542,10 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
           "width": {
             "value": 0.0180013239389,
             "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00168892535046,
+            "unit": "m"
           }
         },
         {
@@ -1459,6 +1563,10 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
           },
           "width": {
             "value": 0.01793575332,
+            "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00160590055798,
             "unit": "m"
           }
         }

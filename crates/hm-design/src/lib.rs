@@ -144,6 +144,24 @@ pub struct OutletSpan {
     pub matched: bool,
 }
 
+/// Triángulo de entrada de una fibra, sin prerrotación.
+///
+/// `beta_b` = atan(τ·cm/u) + i1, la misma incidencia en todas las fibras.
+/// cm es la meridional media del ojo. u = ω·r. La fibra media es la que
+/// parte en dos el área libre. Ángulos en radianes, desde la tangente.
+/// `u` y `cm` en m/s, `radius` en m.
+#[derive(Debug, Clone, Copy)]
+pub struct InletSpan {
+    pub beta_b: f64,
+    /// Ángulo del flujo, atan(τ·cm/u).
+    pub beta_f: f64,
+    pub incidence: f64,
+    pub tau: f64,
+    pub u: f64,
+    pub cm: f64,
+    pub radius: f64,
+}
+
 /// Resultado del diseño preliminar.
 #[derive(Debug, Clone)]
 pub struct DesignResult {
@@ -186,8 +204,15 @@ pub struct DesignResult {
     pub w1: Quantity,
     /// Velocidad relativa a la salida: `w2 = √(cm2² + (u2 − cu2)²)`.
     pub w2: Quantity,
-    /// Ángulo del álabe a la entrada, rad (`design.blade_inlet_angle`).
+    /// Ángulo del álabe a la entrada en la tapa, rad (`design.blade_inlet_angle`).
+    /// Es [`Self::inlet_shroud`]. La línea media 2D usa este ángulo.
     pub beta1b: f64,
+    /// Entrada del cubo.
+    pub inlet_hub: InletSpan,
+    /// Entrada de la fibra que parte el área del ojo.
+    pub inlet_mean: InletSpan,
+    /// Entrada de la tapa. `beta_b` coincide con [`Self::beta1b`].
+    pub inlet_shroud: InletSpan,
     /// Caudal de entrada sin choque QSF (Gülich ec. 6.17).
     pub shockless_flow: Quantity,
     /// Caudal con w1 = w1q, QW (Gülich ec. 6.18).
@@ -2617,6 +2642,26 @@ fn leading_edge(
     Ok((beta, tau))
 }
 
+fn inlet_span(
+    beta_b: f64,
+    tau: f64,
+    incidence_deg: f64,
+    cm: f64,
+    u: f64,
+    diameter: f64,
+) -> InletSpan {
+    let incidence = incidence_deg.to_radians();
+    InletSpan {
+        beta_b,
+        beta_f: beta_b - incidence,
+        incidence,
+        tau,
+        u,
+        cm,
+        radius: diameter / 2.0,
+    }
+}
+
 /// Calcula un diseño preliminar end-suction.
 pub fn design(input: &DesignInput) -> Result<DesignResult, DesignError> {
     design_with_options(input, &DesignOptions::default())
@@ -3271,6 +3316,52 @@ fn design_once(
         selection.blade_count,
     )?;
     slip_context.beta1_rad = Some(beta1b);
+    let inlet_shroud = inlet_span(beta1b, tau1, incidence_deg, selection.cm0, u1.si, d1.si);
+    let inlet_hub = if hub > 1.0e-4 && d1.si > hub {
+        let u_hub = u1.si * hub / d1.si;
+        let (beta_hub, tau_hub) = leading_edge(
+            &registry,
+            incidence_deg,
+            selection.cm0,
+            u_hub,
+            hub,
+            outlet.thickness,
+            selection.blade_count,
+        )?;
+        inlet_span(beta_hub, tau_hub, incidence_deg, selection.cm0, u_hub, hub)
+    } else {
+        inlet_span(
+            std::f64::consts::FRAC_PI_2,
+            1.0,
+            incidence_deg,
+            selection.cm0,
+            0.0,
+            0.0,
+        )
+    };
+    let d_mean = (0.5 * (hub * hub + d1.si * d1.si)).sqrt();
+    let u_mean = if d1.si > 0.0 {
+        u1.si * d_mean / d1.si
+    } else {
+        u1.si
+    };
+    let (beta_mean, tau_mean) = leading_edge(
+        &registry,
+        incidence_deg,
+        selection.cm0,
+        u_mean,
+        d_mean,
+        outlet.thickness,
+        selection.blade_count,
+    )?;
+    let inlet_mean = inlet_span(
+        beta_mean,
+        tau_mean,
+        incidence_deg,
+        selection.cm0,
+        u_mean,
+        d_mean,
+    );
 
     let beta2 = Quantity::from_si(selection.beta2_deg.to_radians(), unit("deg")?);
     let radius_ratio = if d2.si > 0.0 {
@@ -3703,6 +3794,9 @@ fn design_once(
         w1,
         w2,
         beta1b,
+        inlet_hub,
+        inlet_mean,
+        inlet_shroud,
         shockless_flow: with_unit(shockless_flow, &m3s),
         throat_flow: with_unit(throat_flow, &m3s),
         inlet_deceleration,

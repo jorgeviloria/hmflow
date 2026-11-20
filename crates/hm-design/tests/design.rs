@@ -1,4 +1,4 @@
-use hm_design::geometry::{BLADE_STEPS, blade_length, camber_line};
+use hm_design::geometry::{BLADE_STEPS, DEFAULT_INCIDENCE_DEG, blade_length, camber_line};
 use hm_design::{
     CYLINDRICAL_BLADE_MAX_NQ, DesignInput, DesignOptions, PARAM_SPECS, REFERENCE_WATER_NU,
     blade_loading_allowable, default_mechanical_efficiency, design, design_with_options,
@@ -2227,6 +2227,54 @@ fn inlet_flow_angle_warns_outside_12_to_17_degrees() {
         .unwrap();
     assert_eq!(format!("{:?}", note.severity), "Info");
     assert!(note.message.contains("no es una ecuación de Gülich"));
+}
+
+#[test]
+fn inlet_angle_follows_the_radius_of_each_fiber() {
+    let result = design(&input("120 m3/h", "45 m", "2900 rpm")).unwrap();
+    let shroud = result.inlet_shroud;
+    let mean = result.inlet_mean;
+    let hub = result.inlet_hub;
+    close(shroud.beta_b, result.beta1b, 1e-12);
+    close(shroud.radius, result.d1.si / 2.0, 1e-12);
+    close(
+        mean.radius * mean.radius,
+        0.5 * (hub.radius * hub.radius + shroud.radius * shroud.radius),
+        1e-12,
+    );
+    assert!(hub.radius < mean.radius && mean.radius < shroud.radius);
+    assert!(hub.beta_b > mean.beta_b && mean.beta_b > shroud.beta_b);
+    let incidence = DEFAULT_INCIDENCE_DEG.to_radians();
+    for span in [hub, mean, shroud] {
+        close(span.incidence, incidence, 1e-12);
+        close(span.beta_b - span.beta_f, incidence, 1e-12);
+        close(span.cm, result.selection.cm0, 1e-12);
+        close(span.u, result.u1.si * span.radius / shroud.radius, 1e-9);
+        close(span.beta_f, (span.tau * span.cm / span.u).atan(), 1e-9);
+    }
+}
+
+#[test]
+fn zero_incidence_is_the_flow_angle_on_every_fiber() {
+    let duty = input("120 m3/h", "45 m", "2900 rpm");
+    let shockless = design_with_options(
+        &duty,
+        &DesignOptions {
+            incidence_deg: Some(0.0),
+            ..DesignOptions::default()
+        },
+    )
+    .unwrap();
+    for span in [
+        shockless.inlet_hub,
+        shockless.inlet_mean,
+        shockless.inlet_shroud,
+    ] {
+        close(span.beta_b, span.beta_f, 1e-12);
+    }
+    let usual = design(&duty).unwrap();
+    assert!(usual.inlet_hub.beta_b > shockless.inlet_hub.beta_b);
+    assert!(usual.inlet_shroud.beta_b > shockless.inlet_shroud.beta_b);
 }
 
 #[test]

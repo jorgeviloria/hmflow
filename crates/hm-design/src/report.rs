@@ -385,6 +385,9 @@ impl DesignReport {
             ("torque_max", result.torque_max.si, "N*m"),
             ("beta2_hub", result.outlet_hub.beta_b, "rad"),
             ("beta2_shroud", result.outlet_shroud.beta_b, "rad"),
+            ("beta1_hub", result.inlet_hub.beta_b, "rad"),
+            ("beta1_mean", result.inlet_mean.beta_b, "rad"),
+            ("beta1_shroud", result.inlet_shroud.beta_b, "rad"),
         ] {
             results.insert(name.to_string(), Measure::new(value, unit));
         }

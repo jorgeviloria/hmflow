@@ -1,6 +1,6 @@
 use hm_design::geometry::{
-    BLADE_STEPS, BladePoint, Fiber, blade_length, chord_thickness, conformal_camber,
-    conformal_length, geometry, wrap_angle,
+    BLADE_STEPS, BLADE_STEPS_SHAPED, BladeAbscissa, BladePoint, Fiber, blade_length,
+    chord_thickness, conformal_camber, conformal_length, geometry, wrap_angle,
 };
 use hm_design::{DesignInput, DesignOptions, design, design_with_options};
 use hm_units::parse_quantity;
@@ -432,6 +432,122 @@ fn a_beta_hold_flattens_the_edges_and_leaves_the_triangle() {
 }
 
 #[test]
+fn a_conformal_abscissa_keeps_the_edges_and_moves_beta_inside() {
+    use hm_design::geometry::beta_profile;
+
+    // B1 está por debajo de nq 40: una sola línea, la del álabe cilíndrico.
+    let duty = input("1060 gpm", "83 m", "1750 rpm");
+    let plain = design(&duty).unwrap();
+    assert!(plain.nq <= hm_design::CYLINDRICAL_BLADE_MAX_NQ);
+    assert_eq!(plain.selection.beta_abscissa, BladeAbscissa::Radius);
+    let conformal = design_with_options(
+        &duty,
+        &DesignOptions {
+            beta_abscissa: Some(BladeAbscissa::Conformal),
+            ..DesignOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(conformal.selection.beta_abscissa, BladeAbscissa::Conformal);
+
+    let plain_geometry = geometry(&duty, &plain).unwrap();
+    let conformal_geometry = geometry(&duty, &conformal).unwrap();
+    let plain_blade = &plain_geometry.impeller.blade;
+    let blade = &conformal_geometry.impeller.blade;
+    // La abscisa conforme deja de ser lineal en r: se muestrea más fino, pero
+    // los extremos y los radios de cada punto no se mueven.
+    assert_eq!(blade.len(), BLADE_STEPS_SHAPED + 1);
+    close(blade[0].beta, plain_blade[0].beta, 1e-12);
+    close(
+        blade.last().unwrap().beta,
+        plain_blade.last().unwrap().beta,
+        1e-12,
+    );
+    close(blade[0].r, plain_blade[0].r, 1e-12);
+    close(
+        blade.last().unwrap().r,
+        plain_blade.last().unwrap().r,
+        1e-12,
+    );
+
+    let mid = blade.len() / 2;
+    let (r1, r2) = (plain_blade[0].r, plain_blade.last().unwrap().r);
+    let fraction = (blade[mid].r / r1).ln() / (r2 / r1).ln();
+    let expected = beta_profile(
+        plain_blade[0].beta,
+        plain_blade.last().unwrap().beta,
+        (0.0, 0.0),
+        fraction,
+    );
+    close(blade[mid].beta, expected, 1e-12);
+    assert!((blade[mid].beta - plain_blade[BLADE_STEPS / 2].beta).abs() > 1e-4);
+    assert!(
+        (conformal_geometry.impeller.wrap_angle - plain_geometry.impeller.wrap_angle).abs() > 1e-4
+    );
+    // El triángulo y el número de álabes no son la abscisa de β.
+    assert_eq!(conformal.d2.si, plain.d2.si);
+    assert_eq!(conformal.selection.beta2_deg, plain.selection.beta2_deg);
+    assert_eq!(conformal.selection.blade_count, plain.selection.blade_count);
+}
+
+#[test]
+fn a_conformal_abscissa_repartes_beta_por_m_en_cada_fibra() {
+    use hm_design::geometry::beta_profile;
+
+    let duty = input("360 m3/h", "20 m", "1450 rpm");
+    let plain = design(&duty).unwrap();
+    assert!(plain.nq > hm_design::CYLINDRICAL_BLADE_MAX_NQ);
+    assert_eq!(plain.selection.beta_abscissa, BladeAbscissa::Arc);
+    let conformal = design_with_options(
+        &duty,
+        &DesignOptions {
+            beta_abscissa: Some(BladeAbscissa::Conformal),
+            ..DesignOptions::default()
+        },
+    )
+    .unwrap();
+    let plain_geometry = geometry(&duty, &plain).unwrap();
+    let conformal_geometry = geometry(&duty, &conformal).unwrap();
+    let mut moved = false;
+    for name in [Fiber::Hub, Fiber::Mean, Fiber::Shroud] {
+        let before = fiber(&plain_geometry, name);
+        let after = fiber(&conformal_geometry, name);
+        assert_eq!(after.points.len(), before.points.len());
+        close(after.points[0].beta, before.points[0].beta, 1e-12);
+        close(
+            after.points.last().unwrap().beta,
+            before.points.last().unwrap().beta,
+            1e-12,
+        );
+        let total = after.points.last().unwrap().m;
+        for (old, new) in before.points.iter().zip(&after.points) {
+            // β sigue el mismo perfil; lo que cambia es la fracción, que en
+            // esta abscisa es m/m_total.
+            let expected = beta_profile(
+                before.points[0].beta,
+                before.points.last().unwrap().beta,
+                (0.0, 0.0),
+                new.m / total,
+            );
+            close(new.beta, expected, 1e-12);
+            if (new.beta - old.beta).abs() > 1e-8 {
+                moved = true;
+            }
+        }
+        assert!(
+            (after.wrap_angle - before.wrap_angle).abs() > 1e-6,
+            "{} no cambió de envolvimiento",
+            name.name()
+        );
+    }
+    assert!(moved, "la abscisa conforme no movió β en el interior");
+    assert_ne!(
+        conformal_geometry.impeller.blade,
+        plain_geometry.impeller.blade
+    );
+}
+
+#[test]
 fn a_shroud_bow_that_leaves_beta_under_the_minimum_names_its_parameter() {
     let input = input("360 m3/h", "20 m", "1450 rpm");
     let options = DesignOptions {
@@ -450,8 +566,8 @@ fn a_shroud_bow_that_leaves_beta_under_the_minimum_names_its_parameter() {
 
 mod beta_bow {
     use hm_design::geometry::{
-        BLADE_STEPS, BLADE_STEPS_SHAPED, beta_hold_fraction, beta_profile, camber_line,
-        camber_line_shaped,
+        BLADE_STEPS, BLADE_STEPS_SHAPED, BladeAbscissa, beta_hold_fraction, beta_profile,
+        camber_line, camber_line_shaped,
     };
 
     const B1: f64 = 0.35;
@@ -465,6 +581,7 @@ mod beta_bow {
             0.02,
             bow,
             (0.0, 0.0),
+            BladeAbscissa::Radius,
             BLADE_STEPS_SHAPED,
         )
     }
@@ -492,6 +609,7 @@ mod beta_bow {
             0.02,
             (0.0, 0.0),
             (0.0, 0.0),
+            BladeAbscissa::Radius,
             BLADE_STEPS,
         );
         assert_eq!(old, new);
@@ -515,6 +633,7 @@ mod beta_bow {
             0.02,
             bow,
             hold,
+            BladeAbscissa::Radius,
             BLADE_STEPS_SHAPED,
         );
         let at = |fraction: f64| {

@@ -103,6 +103,10 @@ pub struct DesignSelection {
     /// (0, 0) es la curva de siempre. La misma fracción vale en el álabe
     /// cilíndrico y en las tres fibras. No es una página de Gülich.
     pub blade_hold: (f64, f64),
+    /// Abscisa sobre la que se reparte β: radio, arco meridional o m
+    /// conforme ([`geometry::BladeAbscissa`]). Sin dato, el radio en el
+    /// álabe cilíndrico (nq ≤ 40) y el arco en las fibras (nq > 40).
+    pub beta_abscissa: geometry::BladeAbscissa,
 }
 
 /// Pérdidas del rodete de Gülich 2020, tabla 3.8 (1), referidas a u2²/2g.
@@ -1085,14 +1089,21 @@ pub struct DesignOptions {
     pub beta_bow1_shroud_deg: Option<f64>,
     pub beta_bow2_shroud_deg: Option<f64>,
     /// Fracción de la abscisa en la que β se queda en β del borde de ataque.
-    /// La abscisa es r en el álabe cilíndrico y el arco meridional en cada
-    /// fibra. Sin dato, 0: no hay tramo plano. Entre 0 y 1, sin el 1, y con
+    /// La abscisa es la de [`Self::beta_abscissa`]: sin dato, r en el álabe
+    /// cilíndrico y el arco meridional en cada fibra. Sin dato, 0: no hay
+    /// tramo plano. Entre 0 y 1, sin el 1, y con
     /// [`Self::beta_hold2`] la suma es menor que 1. No es una página de
     /// Gülich: el arco cúbico no deja un tramo plano sin mover sus manijas.
     pub beta_hold1: Option<f64>,
     /// Fracción de la abscisa en la que β se queda en β del borde de salida.
     /// Mismo criterio que [`Self::beta_hold1`].
     pub beta_hold2: Option<f64>,
+    /// Abscisa sobre la que se reparte β ([`geometry::BladeAbscissa`]). Sin
+    /// dato, el radio en el álabe cilíndrico (nq ≤ 40) y el arco meridional
+    /// en las fibras (nq > 40), que es lo de siempre. No mueve los extremos
+    /// ni cambia la definición de θ; mueve dónde caen la desviación cúbica y
+    /// el tramo plano. No es una página de Gülich.
+    pub beta_abscissa: Option<geometry::BladeAbscissa>,
     /// Espesor de metal del álabe en el cubo, m, normal a la línea media.
     /// Sin dato, el nominal de Gülich (tabla 14.3). El bloqueo de esa fibra
     /// lo usa en la entrada; en la salida usa la mitad (ec. T14.3.2).
@@ -1598,6 +1609,13 @@ fn base_selection(
         blade_bow_hub_deg: (0.0, 0.0),
         blade_bow_shroud_deg: (0.0, 0.0),
         blade_hold: (0.0, 0.0),
+        // Sin dato, la abscisa natural de cada modo: el radio en el álabe
+        // cilíndrico y el arco meridional en las fibras.
+        beta_abscissa: if nq > CYLINDRICAL_BLADE_MAX_NQ {
+            geometry::BladeAbscissa::Arc
+        } else {
+            geometry::BladeAbscissa::Radius
+        },
     })
 }
 
@@ -3138,6 +3156,7 @@ fn design_once(
         blade_bow_hub_deg: blade_bow_hub,
         blade_bow_shroud_deg: blade_bow_shroud,
         blade_hold,
+        beta_abscissa: options.beta_abscissa.unwrap_or(table.beta_abscissa),
     };
     // R3 = k3·D2/2 (Srinivasan 2017, ec. 5.7) con k3 por defecto el dz/d2
     // mínimo de Gülich 2020, tabla 10.2, para pulsaciones de presión bajas.
@@ -3951,7 +3970,8 @@ fn design_once(
         qth.si,
         blade_bow,
         selection.blade_hold,
-        geometry::blade_step_count(blade_bow, selection.blade_hold),
+        selection.beta_abscissa,
+        geometry::blade_step_count(blade_bow, selection.blade_hold, selection.beta_abscissa),
     );
     let blades = f64::from(selection.blade_count);
     let impeller_losses = options

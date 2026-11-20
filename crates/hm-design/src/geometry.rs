@@ -28,10 +28,11 @@ pub const BLADE_STEPS: usize = 20;
 pub const BLADE_STEPS_SHAPED: usize = 200;
 
 /// Tramos de la línea media. Con la recta de siempre bastan [`BLADE_STEPS`];
-/// con desviación o con un tramo plano hacen falta [`BLADE_STEPS_SHAPED`].
+/// con desviación, con un tramo plano o con la abscisa conforme (β deja de
+/// ser lineal en r) hacen falta [`BLADE_STEPS_SHAPED`].
 #[must_use]
-pub fn blade_step_count(bow_deg: (f64, f64), hold: (f64, f64)) -> usize {
-    if bow_deg == (0.0, 0.0) && hold == (0.0, 0.0) {
+pub fn blade_step_count(bow_deg: (f64, f64), hold: (f64, f64), abscissa: BladeAbscissa) -> usize {
+    if bow_deg == (0.0, 0.0) && hold == (0.0, 0.0) && abscissa != BladeAbscissa::Conformal {
         BLADE_STEPS
     } else {
         BLADE_STEPS_SHAPED
@@ -87,6 +88,26 @@ impl Fiber {
             Self::Shroud => "shroud",
         }
     }
+}
+
+/// Abscisa sobre la que se reparte β del borde de ataque al de salida.
+///
+/// No mueve los extremos ni cambia la definición de θ, que se integra con el
+/// β local. Cambia dónde caen la desviación cúbica de [`beta_profile`] y el
+/// tramo plano de [`beta_hold_fraction`]. Es una decisión de hmflow: el libro
+/// no elige la abscisa. Sin dato, el álabe cilíndrico usa el radio y las
+/// fibras (nq > 40) el arco meridional, que es lo de siempre.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BladeAbscissa {
+    /// Radio. En el álabe cilíndrico es la abscisa de siempre; en una fibra
+    /// no radial, la r de cada estación.
+    Radius,
+    /// Arco meridional. En el álabe cilíndrico coincide con el radio, porque
+    /// no hay z; en las fibras es la abscisa de siempre.
+    Arc,
+    /// Ordenada conforme m = ∫ dM/r. En el álabe cilíndrico es
+    /// ln(r/r1)/ln(r2/r1).
+    Conformal,
 }
 
 /// Punto de una fibra en el plano conforme (t, m).
@@ -197,6 +218,62 @@ pub fn blade_length(points: &[BladePoint]) -> f64 {
         .sum()
 }
 
+/// Arco meridional y ordenada conforme m = ∫ dM/r acumulados desde el borde
+/// de ataque, una pareja por estación. Los dos empiezan en 0 y crecen con
+/// dM = √(Δr² + Δz²) y el trapecio de 1/r. Hace falta r > 0.
+fn meridional_ordinates(meridional: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let mut ordinates = Vec::with_capacity(meridional.len());
+    if meridional.is_empty() {
+        return ordinates;
+    }
+    ordinates.push((0.0, 0.0));
+    for pair in meridional.windows(2) {
+        let (r0, z0) = pair[0];
+        let (r1, z1) = pair[1];
+        let step = (r1 - r0).hypot(z1 - z0);
+        let (arc, m) = ordinates[ordinates.len() - 1];
+        ordinates.push((arc + step, m + 0.5 * (1.0 / r0 + 1.0 / r1) * step));
+    }
+    ordinates
+}
+
+/// Fracción 0..1 de `abscissa` en cada estación meridional. `ordinates` es el
+/// arco y la m acumulados de [`meridional_ordinates`]. Una abscisa que no
+/// crece deja todas las fracciones en 0, como [`wrap_angle`].
+fn abscissa_fractions(
+    meridional: &[(f64, f64)],
+    ordinates: &[(f64, f64)],
+    abscissa: BladeAbscissa,
+) -> Vec<f64> {
+    let Some((first, _)) = meridional.first() else {
+        return Vec::new();
+    };
+    let Some((last, _)) = meridional.last() else {
+        return Vec::new();
+    };
+    let fraction = |value: f64, total: f64| if total > 0.0 { value / total } else { 0.0 };
+    match abscissa {
+        BladeAbscissa::Radius => {
+            let span = last - first;
+            meridional
+                .iter()
+                .map(|(r, _)| fraction(r - first, span))
+                .collect()
+        }
+        BladeAbscissa::Arc => {
+            let total = ordinates.last().map_or(0.0, |(arc, _)| *arc);
+            ordinates
+                .iter()
+                .map(|(arc, _)| fraction(*arc, total))
+                .collect()
+        }
+        BladeAbscissa::Conformal => {
+            let total = ordinates.last().map_or(0.0, |(_, m)| *m);
+            ordinates.iter().map(|(_, m)| fraction(*m, total)).collect()
+        }
+    }
+}
+
 /// Línea media en el plano conforme (t, m).
 ///
 /// `meridional` son puntos (r, z) en metros, del borde de ataque al de salida.
@@ -231,30 +308,22 @@ pub fn conformal_camber(meridional: &[(f64, f64)], betas: &[f64]) -> Option<Vec<
         theta: 0.0,
         thickness: 0.0,
     });
+    let ordinates = meridional_ordinates(meridional);
     for index in 1..meridional.len() {
-        let (r0, z0, arc0, m0, beta0, theta0) = {
-            let previous = &points[index - 1];
-            (
-                previous.r,
-                previous.z,
-                previous.arc,
-                previous.m,
-                previous.beta,
-                previous.theta,
-            )
-        };
+        let previous = &points[index - 1];
         let (r, z) = meridional[index];
-        let arc_step = (r - r0).hypot(z - z0);
-        let mean_inverse_radius = 0.5 * (1.0 / r0 + 1.0 / r);
-        let theta_step =
-            0.5 * (1.0 / (r0 * beta0.tan()) + 1.0 / (r * betas[index].tan())) * arc_step;
+        let arc_step = ordinates[index].0 - ordinates[index - 1].0;
+        let theta_step = 0.5
+            * (1.0 / (previous.r * previous.beta.tan()) + 1.0 / (r * betas[index].tan()))
+            * arc_step;
+        let theta = previous.theta + theta_step;
         points.push(ConformalPoint {
             r,
             z,
-            arc: arc0 + arc_step,
-            m: m0 + mean_inverse_radius * arc_step,
+            arc: ordinates[index].0,
+            m: ordinates[index].1,
             beta: betas[index],
-            theta: theta0 + theta_step,
+            theta,
             thickness: 0.0,
         });
     }
@@ -277,8 +346,8 @@ pub fn conformal_length(points: &[ConformalPoint]) -> f64 {
 /// Espesor normal a la línea media, m, a la fracción `fraction` de la cuerda.
 ///
 /// La cuerda es el desarrollo de la línea media, de 0 en el ataque a 1 en la
-/// salida. No es la abscisa de β: esa sigue siendo r en el álabe cilíndrico y
-/// el arco meridional en una fibra, y elegir m conforme, arco o r queda fuera.
+/// salida. No es la abscisa de β ([`BladeAbscissa`]): el espesor se reparte
+/// por el desarrollo, no por r, el arco o m.
 ///
 /// Lineal entre los dos bordes. No es una página de Gülich: la tabla 14.3 fija
 /// el nominal y el borde de salida en la mitad del metal; cómo se reparte por
@@ -314,12 +383,12 @@ fn assign_fiber_thickness(points: &mut [ConformalPoint], leading: f64, trailing:
     }
 }
 
-/// β a la fracción `fraction` (0 a 1) de r, en rad: la recta de `beta1` a
-/// `beta2` más una desviación cúbica. La desviación es la Bézier con puntos de
-/// control (0, 0), (1/3, d1), (2/3, d2) y (1, 0), con `bow_deg` = (d1, d2) en
-/// grados. Como los controles en r están equiespaciados, r es lineal en el
-/// parámetro y se evalúa directamente en la fracción. Sin desviación es la
-/// recta de siempre. Un tramo plano en los bordes no entra aquí: se aplica
+/// β a la fracción `fraction` (0 a 1) de la abscisa de [`BladeAbscissa`], en
+/// rad: la recta de `beta1` a `beta2` más una desviación cúbica. La desviación
+/// es la Bézier con puntos de control (0, 0), (1/3, d1), (2/3, d2) y (1, 0),
+/// con `bow_deg` = (d1, d2) en grados. Los controles están equiespaciados en
+/// la abscisa, así que la fracción se evalúa directamente. Sin desviación es
+/// la recta de siempre. Un tramo plano en los bordes no entra aquí: se aplica
 /// antes, con [`beta_hold_fraction`], para no torcer estas manijas.
 pub fn beta_profile(beta1: f64, beta2: f64, bow_deg: (f64, f64), fraction: f64) -> f64 {
     let f = fraction;
@@ -330,12 +399,11 @@ pub fn beta_profile(beta1: f64, beta2: f64, bow_deg: (f64, f64), fraction: f64) 
 
 /// Fracción de la curva de β cuando hay un tramo plano en cada borde.
 ///
-/// `hold` = (ataque, salida) es la fracción de la abscisa que ya usa el álabe
-/// (r en el cilíndrico, arco meridional en una fibra) en la que β se queda en
-/// el ángulo de ese borde. (0, 0) devuelve `fraction` y la curva no se mueve.
-/// En el tramo del medio el arco cúbico sigue igual: el plano no se finge
-/// moviendo las manijas. La unión puede tener un quiebro de β. No es una
-/// página de Gülich. La abscisa misma (m conforme, arco o r) no se elige aquí.
+/// `hold` = (ataque, salida) es la fracción de la abscisa de
+/// [`BladeAbscissa`] en la que β se queda en el ángulo de ese borde. (0, 0)
+/// devuelve `fraction` y la curva no se mueve. En el tramo del medio el arco
+/// cúbico sigue igual: el plano no se finge moviendo las manijas. La unión
+/// puede tener un quiebro de β. No es una página de Gülich.
 ///
 /// Si los dos tramos no dejan hueco (`hold.0 + hold.1` ≥ 1), devuelve
 /// `fraction`. El diseño ya rechaza ese caso.
@@ -369,12 +437,32 @@ pub fn camber_line(
     qth: f64,
     steps: usize,
 ) -> Vec<BladePoint> {
-    camber_line_shaped(radii, betas, cms, qth, (0.0, 0.0), (0.0, 0.0), steps)
+    camber_line_shaped(
+        radii,
+        betas,
+        cms,
+        qth,
+        (0.0, 0.0),
+        (0.0, 0.0),
+        BladeAbscissa::Radius,
+        steps,
+    )
 }
 
 /// Como [`camber_line`], con la desviación cúbica de β de [`beta_profile`]
-/// (`bow_deg` en grados) y el tramo plano de [`beta_hold_fraction`]. Los
-/// extremos y las anchuras no cambian. `hold` = (0, 0) es la curva de antes.
+/// (`bow_deg` en grados), el tramo plano de [`beta_hold_fraction`] y la
+/// abscisa de [`BladeAbscissa`]. Los extremos y las anchuras no cambian.
+/// `hold` = (0, 0) y `abscissa` = [`BladeAbscissa::Radius`] son la curva de
+/// antes.
+///
+/// En el álabe cilíndrico el arco meridional es el radio, así que `Arc` y
+/// `Radius` dan la misma línea; `Conformal` reparte β por ln(r/r1). Los
+/// puntos se siguen muestreando equiespaciados en r: cambia el β de cada uno,
+/// no dónde caen.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "los tres pares de extremos y la forma de la curva β, sin estado"
+)]
 pub fn camber_line_shaped(
     (r1, r2): (f64, f64),
     (beta1, beta2): (f64, f64),
@@ -382,6 +470,7 @@ pub fn camber_line_shaped(
     qth: f64,
     bow_deg: (f64, f64),
     hold: (f64, f64),
+    abscissa: BladeAbscissa,
     steps: usize,
 ) -> Vec<BladePoint> {
     let steps = steps.max(1);
@@ -389,7 +478,16 @@ pub fn camber_line_shaped(
     for index in 0..=steps {
         let fraction = index as f64 / steps as f64;
         let r = r1 + (r2 - r1) * fraction;
-        let beta = beta_profile(beta1, beta2, bow_deg, beta_hold_fraction(fraction, hold));
+        let abscissa_fraction = match abscissa {
+            BladeAbscissa::Radius | BladeAbscissa::Arc => fraction,
+            BladeAbscissa::Conformal => (r / r1).ln() / (r2 / r1).ln(),
+        };
+        let beta = beta_profile(
+            beta1,
+            beta2,
+            bow_deg,
+            beta_hold_fraction(abscissa_fraction, hold),
+        );
         let cm = cm1 + (cm2 - cm1) * fraction;
         let theta = match points.last() {
             Some(previous) => {
@@ -465,12 +563,8 @@ fn fiber_cambers(result: &DesignResult) -> Result<Vec<FiberCamber>, DesignError>
                 fiber.name()
             )));
         }
-        let mut arc = vec![0.0];
-        for pair in meridional.windows(2) {
-            let last = arc[arc.len() - 1];
-            arc.push(last + (pair[1].0 - pair[0].0).hypot(pair[1].1 - pair[0].1));
-        }
-        let total = arc[arc.len() - 1];
+        let ordinates = meridional_ordinates(&meridional);
+        let total = ordinates.last().map_or(0.0, |(arc, _)| *arc);
         if total <= 0.0 {
             return Err(DesignError::Input(format!(
                 "la fibra {} no tiene desarrollo meridional",
@@ -482,12 +576,12 @@ fn fiber_cambers(result: &DesignResult) -> Result<Vec<FiberCamber>, DesignError>
             Fiber::Mean => result.selection.blade_bow_deg,
             Fiber::Shroud => result.selection.blade_bow_shroud_deg,
         };
-        // El mismo tramo plano en las tres fibras. La abscisa sigue siendo el
-        // arco meridional: elegir m conforme o r es otro hueco.
+        // El mismo tramo plano y la misma abscisa en las tres fibras.
         let hold = result.selection.blade_hold;
-        let betas: Vec<f64> = arc
+        let fractions = abscissa_fractions(&meridional, &ordinates, result.selection.beta_abscissa);
+        let betas: Vec<f64> = fractions
             .iter()
-            .map(|length| beta_profile(beta1, beta2, bow, beta_hold_fraction(length / total, hold)))
+            .map(|fraction| beta_profile(beta1, beta2, bow, beta_hold_fraction(*fraction, hold)))
             .collect();
         let Some(mut points) = conformal_camber(&meridional, &betas) else {
             return Err(DesignError::Input(format!(
@@ -518,6 +612,7 @@ pub fn geometry(input: &DesignInput, result: &DesignResult) -> Result<Geometry, 
     let beta1b = result.beta1b;
     let bow = result.selection.blade_bow_deg;
     let hold = result.selection.blade_hold;
+    let abscissa = result.selection.beta_abscissa;
     let mut blade = camber_line_shaped(
         (result.d1.si / 2.0, result.d2.si / 2.0),
         (beta1b, result.selection.beta2_deg.to_radians()),
@@ -525,11 +620,12 @@ pub fn geometry(input: &DesignInput, result: &DesignResult) -> Result<Geometry, 
         result.qth.si,
         bow,
         hold,
-        blade_step_count(bow, hold),
+        abscissa,
+        blade_step_count(bow, hold, abscissa),
     );
     // El álabe cilíndrico es una sola sección, la de la tapa: su β1 es el del
     // álabe 2D. Por encima de nq 40 esa línea no es el diseño; las tres fibras
-    // llevan cada una su metal. La abscisa de β no se elige aquí.
+    // llevan cada una su metal.
     assign_blade_thickness(
         &mut blade,
         result.inlet_shroud.thickness,

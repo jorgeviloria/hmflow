@@ -22,16 +22,28 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
                 ui.label(RichText::new(">").monospace().size(11.0).color(t.text_weak));
                 let response = ui.add(
                     egui::TextEdit::singleline(&mut app.state.command)
-                        .hint_text("Escribe un comando… (S para buscar)")
+                        .hint_text("Escribe un comando… (⌘K para buscar)")
                         .desired_width(420.0)
                         .font(FontId::proportional(10.0)),
                 );
                 if response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
                     let command = app.state.command.trim().to_string();
-                    if !command.is_empty() {
-                        app.state.say(format!("{command} · Fase 2"));
-                    }
                     app.state.command.clear();
+                    match command.to_lowercase().as_str() {
+                        "" => {}
+                        "nuevo" => app.command("Nuevo"),
+                        "punto" | "fluido" => app.command("Punto"),
+                        "rodete" | "alabes" | "álabes" => app.command("Álabes"),
+                        "resultados" | "voluta" => app.command("Resultados"),
+                        "generar" => app.command("Generar"),
+                        "inicio" => app.command("Inicio"),
+                        "buscar" => app.command("Buscar"),
+                        "abrir" => app.command("Abrir"),
+                        "guardar" => app.command("Guardar"),
+                        _ => app
+                            .state
+                            .say("No conozco ese comando. ⌘K abre la lista de los que sí existen."),
+                    }
                 }
                 ui.separator();
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

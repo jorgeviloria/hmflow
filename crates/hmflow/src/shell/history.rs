@@ -7,6 +7,18 @@ use egui_phosphor::regular;
 use crate::app::App;
 use crate::kit::{tokens, widgets};
 
+fn history_kind(app: &App) -> &'static str {
+    match app.state.project.as_ref() {
+        Some(project)
+            if project.point.blade_count.is_some() || project.point.beta2_deg.is_some() =>
+        {
+            "Rodete"
+        }
+        Some(_) => "Punto",
+        None => "Punto",
+    }
+}
+
 pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
     let t = tokens::of(ui.ctx());
     egui::Panel::bottom("hmflow_history")
@@ -53,7 +65,8 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
                         .show(ui, |ui| {
                             ui.label(
                                 RichText::new(format!(
-                                    "Punto ×{}",
+                                    "{} ×{}",
+                                    history_kind(app),
                                     app.state.journal.position() + 1
                                 ))
                                 .size(9.0)

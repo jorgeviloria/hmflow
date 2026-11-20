@@ -10,7 +10,7 @@ use crate::kit::{tokens, widgets};
 
 pub(crate) fn show(app: &mut App, ui: &mut egui::Ui, view: egui::Rect) {
     let t = tokens::of(ui.ctx());
-    let left = if app.state.browser_open { 316.0 } else { 16.0 };
+    let left = if app.state.browser_open { 292.0 } else { 16.0 };
     let safe = egui::Rect::from_min_max(
         pos2(view.left() + left, view.top() + 8.0),
         pos2(view.right() - 16.0, view.bottom() - 8.0),
@@ -63,7 +63,7 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui, view: egui::Rect) {
                         )
                         .clicked()
                     {
-                        app.state.say("Abrir · Fase 1");
+                        app.command("Abrir…");
                     }
                 });
                 ui.add_space(16.0);

@@ -1,4 +1,4 @@
-//! Visor 3D vacío: cámara, rejilla, gizmo y barras flotantes.
+//! Visor 3D: cámara, rejilla, gizmo y barras flotantes.
 
 pub(crate) mod camera;
 mod grid;
@@ -70,13 +70,13 @@ pub(crate) fn show(ui: &mut egui::Ui, rect: Rect, camera: &mut Camera, view: Vie
 
     if view.overlays {
         selection_bar(ui, rect);
-        orientation_gizmo(ui, rect, camera);
+        orientation_gizmo(ui, rect, camera, view.mesh);
         navigation_bar(ui, rect, camera, view.mesh);
         if view.empty {
             empty_state(ui, rect);
         }
     } else {
-        orientation_gizmo(ui, rect, camera);
+        orientation_gizmo(ui, rect, camera, view.mesh);
     }
 }
 
@@ -118,27 +118,106 @@ fn selection_bar(ui: &mut egui::Ui, view: Rect) {
     });
 }
 
-fn orientation_gizmo(ui: &mut egui::Ui, view: Rect, camera: &Camera) {
+fn orientation_gizmo(
+    ui: &mut egui::Ui,
+    view: Rect,
+    camera: &mut Camera,
+    mesh: Option<&Arc<ImpellerMesh>>,
+) {
     let t = tokens::of(ui.ctx());
-    let center = pos2(view.right() - 78.0, view.top() + 78.0);
+    let center = pos2(view.right() - 78.0, view.top() + 92.0);
     let painter = ui.painter();
-    painter.circle_filled(center, 44.0, t.panel);
-    painter.circle_stroke(center, 44.0, egui::Stroke::new(1.0, t.border));
+    painter.circle_filled(center, 46.0, t.panel.gamma_multiply(0.94));
+    painter.circle_stroke(center, 46.0, egui::Stroke::new(1.0, t.border));
+
+    let forward = (camera.target - camera.eye()).normalize_or_zero();
+    let mut right = forward.cross(glam::Vec3::Z);
+    if right.length_squared() < 1.0e-4 {
+        right = glam::Vec3::Y;
+    }
+    let right = right.normalize();
+    let up = right.cross(forward).normalize_or_zero();
+    let project = |axis: glam::Vec3| {
+        let flat = vec2(axis.dot(right), -axis.dot(up));
+        if flat.length() < 0.08 {
+            vec2(0.0, -1.0)
+        } else {
+            flat.normalized()
+        }
+    };
+
     let axes = [
-        ("X", t.axis_x, vec2(camera.yaw.cos(), -camera.yaw.sin())),
-        ("Y", t.axis_y, vec2(-camera.yaw.sin(), -camera.yaw.cos())),
-        ("Z", t.axis_z, vec2(0.0, -1.0)),
+        ("X", t.axis_x, glam::Vec3::X, 0.0, 0.0),
+        ("Y", t.axis_y, glam::Vec3::Y, 90.0_f32.to_radians(), 0.0),
+        (
+            "Z",
+            t.axis_z,
+            glam::Vec3::Z,
+            camera.yaw,
+            72.0_f32.to_radians(),
+        ),
     ];
-    for (label, color, direction) in axes {
-        let end = center + direction * 26.0;
-        painter.line_segment([center, end], egui::Stroke::new(1.6, color));
+    for (label, color, axis, yaw, pitch) in axes {
+        let direction = project(axis);
+        let end = center + direction * 28.0;
+        painter.line_segment([center, end], egui::Stroke::new(1.7, color));
+        painter.circle_filled(end, 5.5, color);
         painter.text(
-            end + direction * 8.0,
+            end + direction * 11.0,
             Align2::CENTER_CENTER,
             label,
             FontId::proportional(9.0),
             color,
         );
+        let hit = Rect::from_center_size(end, vec2(16.0, 16.0));
+        if ui
+            .interact(
+                hit,
+                ui.scope_id().with(("hmflow_axis", label)),
+                Sense::click(),
+            )
+            .clicked()
+        {
+            camera.yaw = yaw;
+            camera.pitch = pitch;
+        }
+    }
+
+    let home = pos2(center.x, center.y - 64.0);
+    let home_rect = Rect::from_center_size(home, vec2(22.0, 22.0));
+    let home_hit = ui.interact(
+        home_rect,
+        ui.scope_id().with("hmflow_gizmo_home"),
+        Sense::click(),
+    );
+    painter.circle_filled(
+        home,
+        11.0,
+        if home_hit.hovered() {
+            t.accent
+        } else {
+            t.panel_alt
+        },
+    );
+    painter.text(
+        home,
+        Align2::CENTER_CENTER,
+        regular::HOUSE,
+        FontId::new(
+            11.0,
+            egui::FontFamily::Name(std::sync::Arc::from("phosphor")),
+        ),
+        if home_hit.hovered() {
+            egui::Color32::WHITE
+        } else {
+            t.text
+        },
+    );
+    if home_hit.clicked() {
+        match mesh {
+            Some(mesh) => camera.frame(mesh.center, mesh.radius),
+            None => camera.home(),
+        }
     }
 }
 

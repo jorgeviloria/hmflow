@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use hm_core::Severity;
 use hm_design::geometry::{self, Geometry};
-use hm_design::{DesignInput, DesignResult, design, water_density};
+use hm_design::{DesignInput, DesignOptions, DesignResult, design_with_options, water_density};
 use hm_units::{Quantity, parse_unit};
 
 use crate::mesh::{self, ImpellerMesh};
@@ -16,6 +16,10 @@ pub(crate) struct DesignPoint {
     pub n_rpm: f64,
     pub npsha_m: Option<f64>,
     pub temperature_c: f64,
+    /// Vacío: lo elige el motor. Si está, se fija Z.
+    pub blade_count: Option<u32>,
+    /// Vacío: lo elige el motor. Grados, si se fija β2.
+    pub beta2_deg: Option<f64>,
 }
 
 impl Default for DesignPoint {
@@ -26,6 +30,8 @@ impl Default for DesignPoint {
             n_rpm: 2900.0,
             npsha_m: None,
             temperature_c: 20.0,
+            blade_count: None,
+            beta2_deg: None,
         }
     }
 }
@@ -40,6 +46,8 @@ pub(crate) const SAMPLES: [(&str, &str, DesignPoint); 4] = [
             n_rpm: 2900.0,
             npsha_m: None,
             temperature_c: 20.0,
+            blade_count: None,
+            beta2_deg: None,
         },
     ),
     (
@@ -51,6 +59,8 @@ pub(crate) const SAMPLES: [(&str, &str, DesignPoint); 4] = [
             n_rpm: 2900.0,
             npsha_m: Some(6.0),
             temperature_c: 80.0,
+            blade_count: None,
+            beta2_deg: None,
         },
     ),
     (
@@ -62,6 +72,8 @@ pub(crate) const SAMPLES: [(&str, &str, DesignPoint); 4] = [
             n_rpm: 2900.0,
             npsha_m: None,
             temperature_c: 20.0,
+            blade_count: None,
+            beta2_deg: None,
         },
     ),
     (
@@ -73,6 +85,8 @@ pub(crate) const SAMPLES: [(&str, &str, DesignPoint); 4] = [
             n_rpm: 1450.0,
             npsha_m: Some(5.0),
             temperature_c: 20.0,
+            blade_count: None,
+            beta2_deg: None,
         },
     ),
 ];
@@ -140,6 +154,8 @@ impl PointForm {
             n_rpm: n.unwrap_or_default(),
             npsha_m: npsha,
             temperature_c: temperature.unwrap_or(20.0),
+            blade_count: None,
+            beta2_deg: None,
         })
     }
 }
@@ -230,7 +246,12 @@ pub(crate) fn generate(point: &DesignPoint) -> Result<DesignOutcome, Vec<String>
         nu,
     };
 
-    let result = design(&input).map_err(|error| vec![error.to_string()])?;
+    let options = DesignOptions {
+        blade_count: point.blade_count,
+        beta2_rad: point.beta2_deg.map(|degrees| degrees.to_radians()),
+        ..DesignOptions::default()
+    };
+    let result = design_with_options(&input, &options).map_err(|error| vec![error.to_string()])?;
     let geometry = geometry::geometry(&input, &result).map_err(|error| vec![error.to_string()])?;
     let mechanics = hm_design::mechanics::mechanics(
         &input,
@@ -398,6 +419,26 @@ mod tests {
             temperature: String::new(),
         };
         assert!(!form.parse().unwrap_err().is_empty());
+    }
+
+    #[test]
+    fn a_locked_blade_count_reaches_the_impeller() {
+        let outcome = generate(&DesignPoint {
+            blade_count: Some(7),
+            ..DesignPoint::default()
+        })
+        .expect("diseño válido");
+        assert_eq!(outcome.result.selection.blade_count, 7);
+    }
+
+    #[test]
+    fn a_locked_outlet_angle_is_kept() {
+        let outcome = generate(&DesignPoint {
+            beta2_deg: Some(22.0),
+            ..DesignPoint::default()
+        })
+        .expect("diseño válido");
+        assert!((outcome.result.selection.beta2_deg - 22.0).abs() < 0.05);
     }
 
     #[test]

@@ -103,14 +103,33 @@ impl App {
     pub(crate) fn command(&mut self, label: &str) {
         match label {
             "Nuevo" => self.state.open_new_project(),
-            "Punto" => self.state.open_point_modal(),
+            "Punto" | "Fluido" => self.state.open_point_modal(),
+            "Álabes" | "Diámetros" | "Meridiano" | "Álabe β(r)" => self.state.open_impeller(),
+            "Resultados" | "Curvas" | "Informe" | "Sección" | "Lengua" | "Salida" => {
+                self.state.open_results();
+            }
             "Generar" => self.primary_generate(),
+            "Inicio" => self.state.open_start(),
+            "Buscar" => self.state.open_palette(),
             "Ejemplo" => {
                 self.load_sample(crate::design::SAMPLES[0].2);
             }
-            "Guardar" => self.state.say("Guardar · Fase 2"),
-            "Abrir" => self.state.say("Abrir · Fase 2"),
-            _ => self.state.say(format!("{label} · Fase 2")),
+            "Abrir" | "Abrir…" => {
+                if self.state.start {
+                    self.state.say(
+                        "Elige un ejemplo. Abrir un archivo .hmf llega con el proyecto en disco.",
+                    );
+                } else {
+                    self.state.open_start();
+                }
+            }
+            "Guardar" | "Guardar como…" | "Exportar informe…" | "Exportar geometría…" => {
+                self.state
+                    .say("Guardar y exportar llegan con el archivo de proyecto.");
+            }
+            _ => self
+                .state
+                .say(format!("{label} todavía no tiene un modal en este visor.")),
         }
     }
 }
@@ -120,11 +139,55 @@ impl eframe::App for App {
         if let Some(capture) = &mut self.capture {
             capture_step(ui.ctx(), capture);
         }
+        self.handle_keys(ui.ctx());
         shell::show(self, ui);
         if !self.gpu_ready {
             ui.ctx().request_repaint();
         }
     }
+}
+
+impl App {
+    fn handle_keys(&mut self, ctx: &egui::Context) {
+        let typing = ctx.egui_wants_keyboard_input();
+        let (palette, escape, undo, redo) = ctx.input(|input| {
+            let command = input.modifiers.command || input.modifiers.ctrl;
+            let palette = input.key_pressed(egui::Key::K) && command
+                || (input.key_pressed(egui::Key::S)
+                    && !command
+                    && !typing
+                    && !self_palette_blocked(input));
+            let undo =
+                command && input.key_pressed(egui::Key::Z) && !input.modifiers.shift && !typing;
+            let redo = command
+                && !typing
+                && (input.key_pressed(egui::Key::Y)
+                    || (input.key_pressed(egui::Key::Z) && input.modifiers.shift));
+            (palette, input.key_pressed(egui::Key::Escape), undo, redo)
+        });
+        if palette {
+            if self.state.palette_open {
+                self.state.palette_open = false;
+            } else {
+                self.state.open_palette();
+            }
+        } else if escape && self.state.palette_open {
+            self.state.palette_open = false;
+        } else if escape && self.state.impeller_open {
+            self.state.impeller_open = false;
+        } else if escape && self.state.results_open {
+            self.state.results_open = false;
+        }
+        if undo {
+            self.undo();
+        } else if redo {
+            self.redo();
+        }
+    }
+}
+
+fn self_palette_blocked(input: &egui::InputState) -> bool {
+    input.modifiers.shift || input.modifiers.alt
 }
 
 fn capture_step(ctx: &eframe::egui::Context, capture: &mut Capture) {

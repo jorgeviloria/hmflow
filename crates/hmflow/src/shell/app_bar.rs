@@ -41,9 +41,9 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
                         if ui.button(label).clicked() {
                             match label {
                                 "Nuevo" => app.state.open_new_project(),
-                                "Abrir…" => app.state.say("Abrir · Fase 2"),
-                                "Guardar" => app.state.say("Guardar · Fase 2"),
-                                _ => app.state.say(format!("{label} · Fase 2")),
+                                "Abrir…" => app.command("Abrir…"),
+                                "Guardar" => app.command("Guardar"),
+                                _ => app.command(label),
                             }
                             ui.close();
                         }
@@ -51,7 +51,7 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
                 });
                 *ui.visuals_mut() = bar_visuals;
                 if widgets::bar_icon(ui, regular::FLOPPY_DISK, "Guardar").clicked() {
-                    app.state.say("Guardar · Fase 2");
+                    app.command("Guardar");
                 }
                 if widgets::bar_icon(ui, regular::ARROW_COUNTER_CLOCKWISE, "Deshacer").clicked() {
                     app.undo();
@@ -88,8 +88,8 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
                     if generate.clicked() {
                         app.primary_generate();
                     }
-                    if widgets::bar_icon(ui, regular::MAGNIFYING_GLASS, "Buscar (S)").clicked() {
-                        app.state.say("Buscador · Fase 2");
+                    if widgets::bar_icon(ui, regular::MAGNIFYING_GLASS, "Buscar (⌘K)").clicked() {
+                        app.command("Buscar");
                     }
                     let theme_icon = if ui.ctx().theme() == egui::Theme::Dark {
                         regular::SUN
@@ -104,10 +104,12 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
                         ui.ctx().set_theme(next);
                     }
                     if widgets::bar_icon(ui, regular::GEAR, "Ajustes").clicked() {
-                        app.state.say("Ajustes · Fase 4");
+                        app.state
+                            .say("Los ajustes de tema están en el icono del sol.");
                     }
                     if widgets::bar_icon(ui, regular::QUESTION, "Ayuda").clicked() {
-                        app.state.say("Ayuda · Fase 4");
+                        app.state
+                            .say("⌘K busca comandos. El punto y el rodete se editan en modales.");
                     }
                     ui.label(
                         RichText::new("v0.1.0")

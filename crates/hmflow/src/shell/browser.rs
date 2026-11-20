@@ -9,22 +9,23 @@ use crate::kit::{tokens, widgets};
 
 pub(crate) fn show(app: &mut App, ui: &mut egui::Ui, view: egui::Rect) {
     let t = tokens::of(ui.ctx());
+    let height = (view.height() - 16.0).min(520.0);
     let rect = egui::Rect::from_min_size(
         pos2(view.left() + 8.0, view.top() + 8.0),
-        vec2(300.0, view.height() - 16.0),
+        vec2(272.0, height),
     );
     widgets::card(ui, rect, |ui| {
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Browser").size(11.0).strong().color(t.text));
+            ui.label(RichText::new("Modelo").size(11.0).strong().color(t.text));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if widgets::icon_button(ui, regular::X, "Cerrar árbol").clicked() {
                     app.state.browser_open = false;
                 }
                 ui.label(
                     RichText::new(if app.state.project.is_some() {
-                        "1 body"
+                        "1 sólido"
                     } else {
-                        "0 bodies"
+                        "vacío"
                     })
                     .size(8.5)
                     .color(t.text_weak),
@@ -33,75 +34,77 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui, view: egui::Rect) {
         });
         ui.add_space(6.0);
         let root_label = app.state.project_name().to_string();
-        tree_row(
-            app,
+        let has_project = app.state.project.is_some();
+        let (root_clicked, _) = tree_row(
             ui,
             Row {
                 depth: 0,
-                icon: regular::CUBE,
+                icon: regular::FAN,
                 label: &root_label,
                 count: "",
-                root: true,
-                eye: false,
+                ready: has_project,
+                eye: None,
             },
         );
-        let has_project = app.state.project.is_some();
+        if root_clicked {
+            app.command("Punto");
+        }
         egui::ScrollArea::vertical()
             .id_salt("hmflow_browser_scroll")
             .max_height((rect.height() - 104.0).max(80.0))
             .show(ui, |ui| {
-                for (depth, icon, label, count) in [
+                let impeller_eye = if app.state.show_impeller {
+                    regular::EYE
+                } else {
+                    regular::EYE_SLASH
+                };
+                let rows = [
+                    (regular::GAUGE, "Punto de diseño", "Punto", "", None),
                     (
-                        1,
-                        regular::CUBE,
+                        regular::FAN,
                         "Rodete",
+                        "Álabes",
                         if has_project { "1" } else { "0" },
+                        Some(impeller_eye),
                     ),
                     (
-                        1,
-                        regular::GRID_FOUR,
-                        "Mesh",
-                        if has_project { "1" } else { "0" },
+                        regular::SPIRAL,
+                        "Voluta",
+                        "Resultados",
+                        if has_project { "calc" } else { "0" },
+                        None,
                     ),
-                    (1, regular::CIRCLE, "Sets", "0"),
                     (
-                        1,
-                        regular::CIRCLE,
-                        "Materials",
-                        if has_project { "1" } else { "0" },
-                    ),
-                    (1, regular::RULER, "Steps", "0"),
-                    (1, regular::ARROW_RIGHT, "Loads & BCs", "0"),
-                    (1, regular::ARROW_BEND_UP_RIGHT, "Interactions", "0"),
-                    (
-                        1,
                         regular::CHART_LINE,
-                        "Results",
+                        "Resultados",
+                        "Resultados",
                         if has_project { "1" } else { "0" },
+                        None,
                     ),
-                ] {
-                    tree_row(
-                        app,
+                ];
+                for (icon, label, command, count, eye) in rows {
+                    let (row_clicked, eye_clicked) = tree_row(
                         ui,
                         Row {
-                            depth,
+                            depth: 1,
                             icon,
                             label,
                             count,
-                            root: false,
-                            eye: true,
+                            ready: has_project,
+                            eye,
                         },
                     );
+                    if eye_clicked {
+                        app.state.show_impeller = !app.state.show_impeller;
+                    } else if row_clicked {
+                        app.command(command);
+                    }
                 }
-                for (depth, label) in [
-                    (2, "+ Open design…"),
-                    (2, "+ Generate mesh…"),
-                    (2, "+ Add material…"),
-                    (2, "+ Add step…"),
-                    (2, "+ Add load…"),
-                    (2, "+ Solve…"),
-                ] {
-                    ghost_row(ui, depth, label);
+                if ghost_row(ui, "+ Editar punto…") {
+                    app.command("Punto");
+                }
+                if ghost_row(ui, "+ Fijar álabes…") {
+                    app.command("Álabes");
                 }
             });
         ui.add_space(4.0);
@@ -128,20 +131,21 @@ struct Row<'a> {
     icon: &'a str,
     label: &'a str,
     count: &'a str,
-    root: bool,
-    eye: bool,
+    ready: bool,
+    eye: Option<&'a str>,
 }
 
-fn tree_row(app: &mut App, ui: &mut egui::Ui, row: Row<'_>) {
+fn tree_row(ui: &mut egui::Ui, row: Row<'_>) -> (bool, bool) {
     let Row {
         depth,
         icon,
         label,
         count,
-        root,
+        ready,
         eye,
     } = row;
     let t = tokens::of(ui.ctx());
+    let root = depth == 0;
     let (rect, response) = ui.allocate_exact_size(
         vec2(ui.available_width(), if root { 30.0 } else { 27.0 }),
         Sense::click(),
@@ -150,17 +154,20 @@ fn tree_row(app: &mut App, ui: &mut egui::Ui, row: Row<'_>) {
         ui.painter()
             .rect_filled(rect, 5.0, t.panel_alt.gamma_multiply(0.7));
     }
-    let x = rect.left() + 2.0 + depth as f32 * 15.0;
-    let check_color = if root { t.ok } else { t.text_weak };
+    let x = rect.left() + 2.0 + depth as f32 * 14.0;
     ui.painter().text(
         pos2(x, rect.center().y),
         egui::Align2::LEFT_CENTER,
-        regular::CHECK_CIRCLE,
+        if ready {
+            regular::CHECK_CIRCLE
+        } else {
+            regular::CIRCLE
+        },
         egui::FontId::new(
             11.0,
             egui::FontFamily::Name(std::sync::Arc::from("phosphor")),
         ),
-        check_color,
+        if ready { t.ok } else { t.text_weak },
     );
     ui.painter().text(
         pos2(x + 17.0, rect.center().y),
@@ -184,14 +191,18 @@ fn tree_row(app: &mut App, ui: &mut egui::Ui, row: Row<'_>) {
     );
     if !count.is_empty() {
         ui.painter().text(
-            pos2(rect.right() - 34.0, rect.center().y),
+            pos2(
+                rect.right() - if eye.is_some() { 34.0 } else { 10.0 },
+                rect.center().y,
+            ),
             egui::Align2::RIGHT_CENTER,
             count,
             egui::FontId::proportional(8.5),
             t.text_weak,
         );
     }
-    if eye {
+    let mut eye_clicked = false;
+    if let Some(icon) = eye {
         let eye_rect = egui::Rect::from_center_size(
             pos2(rect.right() - 13.0, rect.center().y),
             vec2(16.0, 16.0),
@@ -204,42 +215,36 @@ fn tree_row(app: &mut App, ui: &mut egui::Ui, row: Row<'_>) {
         ui.painter().text(
             eye_rect.center(),
             egui::Align2::CENTER_CENTER,
-            regular::EYE,
+            icon,
             egui::FontId::new(
                 10.0,
                 egui::FontFamily::Name(std::sync::Arc::from("phosphor")),
             ),
             t.text_weak,
         );
-        if eye.clicked() {
-            // La visibilidad real llega con la geometría.
-        }
+        eye_clicked = eye.clicked();
     }
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
-    if response.clicked() {
-        if root {
-            app.state.open_point_modal();
-        } else {
-            app.state.say(format!("{label} · Fase 2"));
-        }
+    if eye_clicked {
+        (false, true)
+    } else {
+        (response.clicked(), false)
     }
 }
 
-fn ghost_row(ui: &mut egui::Ui, depth: usize, label: &str) {
+fn ghost_row(ui: &mut egui::Ui, label: &str) -> bool {
     let t = tokens::of(ui.ctx());
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::click());
     if response.hovered() {
         ui.painter()
-            .rect_filled(rect, 5.0, t.panel_alt.gamma_multiply(0.5));
+            .rect_filled(rect, 5.0, t.accent.gamma_multiply(0.12));
     }
     ui.painter().text(
-        pos2(rect.left() + 36.0 + depth as f32 * 15.0, rect.center().y),
+        pos2(rect.left() + 36.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
         label,
-        egui::FontId::proportional(9.5),
-        t.text_weak,
+        egui::FontId::proportional(10.0),
+        t.accent,
     );
-    if response.clicked() {
-        // Fase 1.
-    }
+    response.clicked()
 }

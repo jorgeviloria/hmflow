@@ -52,7 +52,7 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
                                                 ))
                                                 .clicked()
                                             {
-                                                app.state.say(format!("{} · Fase 2", button.label));
+                                                app.command(button.label);
                                                 ui.close();
                                             }
                                         }

@@ -2,7 +2,8 @@ use std::collections::BTreeMap;
 
 use hm_design::mechanics::{DEFAULT_SHAFT_SHEAR_STRESS, blade_thicknesses, shaft_and_hub};
 use hm_design::{
-    DesignInput, DesignOptions, PFLEIDERER_VOLUTE_A, SlipModel, blade_blockage, design_with_options,
+    CYLINDRICAL_BLADE_MAX_NQ, DesignInput, DesignOptions, PFLEIDERER_VOLUTE_A, SlipModel,
+    blade_blockage, design_with_options,
 };
 use hm_formula::Registry;
 use hm_units::parse_quantity;
@@ -188,6 +189,88 @@ fn mixed_flow_scales_the_radial_f1() {
     )
     .unwrap();
     assert!((aungier.slip - ignored.slip).abs() < 1e-12);
+}
+
+fn high_nq() -> DesignInput {
+    DesignInput {
+        q: parse_quantity("1500 m3/h").unwrap(),
+        h: parse_quantity("15 m").unwrap(),
+        n: parse_quantity("1450 rpm").unwrap(),
+        ..input()
+    }
+}
+
+#[test]
+fn below_nq_40_both_spans_keep_the_mean_angle() {
+    let result = design_with_options(&input(), &DesignOptions::default()).unwrap();
+    assert!(result.nq <= CYLINDRICAL_BLADE_MAX_NQ);
+    assert!(!result.outlet_hub.matched);
+    assert!(!result.outlet_shroud.matched);
+    let mean = result.selection.beta2_deg.to_radians();
+    assert!((result.outlet_hub.beta_b - mean).abs() < 1e-12);
+    assert!((result.outlet_shroud.beta_b - mean).abs() < 1e-12);
+    let average = 0.5 * (result.outlet_hub.slip + result.outlet_shroud.slip);
+    assert!(
+        (result.slip - average).abs() < 1e-6,
+        "el medio {} y las fibras {average}",
+        result.slip
+    );
+}
+
+#[test]
+fn above_nq_40_the_spans_share_angular_momentum() {
+    let result = design_with_options(&high_nq(), &DesignOptions::default()).unwrap();
+    assert!(result.nq > CYLINDRICAL_BLADE_MAX_NQ);
+    assert_eq!(result.selection.blade_count, 7);
+    assert!(result.outlet_hub.matched, "cubo");
+    assert!(result.outlet_shroud.matched, "tapa");
+    let momentum = result.cu2.si * result.d2.si / 2.0;
+    assert!((result.outlet_hub.angular_momentum - momentum).abs() < 1e-4);
+    assert!((result.outlet_shroud.angular_momentum - momentum).abs() < 1e-4);
+    assert!(
+        (result.outlet_hub.beta_b - result.outlet_shroud.beta_b).abs() > 0.2_f64.to_radians(),
+        "cubo {:.2}° tapa {:.2}°",
+        result.outlet_hub.beta_b.to_degrees(),
+        result.outlet_shroud.beta_b.to_degrees()
+    );
+    for span in [result.outlet_hub, result.outlet_shroud] {
+        let beta_f = (result.cm2.si / (result.u2.si - span.cu)).atan();
+        assert!((span.beta_f - beta_f).abs() < 1e-9);
+        assert!(span.deviation > 0.0);
+    }
+    let note = result
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "HM-DES-024")
+        .expect("HM-DES-024");
+    assert!(note.message.contains("cubo"), "{}", note.message);
+    assert!(note.message.contains("tapa"), "{}", note.message);
+}
+
+#[test]
+fn a_locked_beta2_stays_on_both_spans() {
+    let locked_beta = 25.0_f64.to_radians();
+    let result = design_with_options(
+        &high_nq(),
+        &DesignOptions {
+            beta2_rad: Some(locked_beta),
+            ..DesignOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(!result.outlet_hub.matched);
+    assert!(!result.outlet_shroud.matched);
+    assert!((result.outlet_hub.beta_b - locked_beta).abs() < 1e-12);
+    assert!((result.outlet_shroud.beta_b - locked_beta).abs() < 1e-12);
+    assert!(
+        (result.outlet_hub.angular_momentum - result.outlet_shroud.angular_momentum).abs() > 1e-4
+    );
+    let note = result
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "HM-DES-024")
+        .expect("HM-DES-024");
+    assert!(note.message.contains("fijado"), "{}", note.message);
 }
 
 #[test]

@@ -121,6 +121,29 @@ pub struct ImpellerLosses {
     pub roughness_eta_h: Option<f64>,
 }
 
+/// Triángulo de salida de una fibra.
+///
+/// En el radial las dos fibras comparten r2 = D2/2. `beta_b` es el ángulo
+/// del metal. Por encima de nq 40, y sin β2 escrito, es el que deja el mismo
+/// cu·r que el triángulo medio. Por debajo es el β2 único del álabe cilíndrico.
+/// Ángulos en radianes, desde la tangente. `cu` en m/s, `radius` en m,
+/// `angular_momentum` en m²/s.
+#[derive(Debug, Clone, Copy)]
+pub struct OutletSpan {
+    pub beta_b: f64,
+    pub beta_f: f64,
+    pub deviation: f64,
+    /// γ de esta fibra, sin promediar con la otra.
+    pub slip: f64,
+    pub cu: f64,
+    pub radius: f64,
+    pub angular_momentum: f64,
+    /// r1/r2 de la fibra.
+    pub radius_ratio: f64,
+    /// El ángulo iguala el cu·r del diseño medio.
+    pub matched: bool,
+}
+
 /// Resultado del diseño preliminar.
 #[derive(Debug, Clone)]
 pub struct DesignResult {
@@ -217,6 +240,11 @@ pub struct DesignResult {
     pub rear_seal_leakage_ratio: f64,
     pub slip: f64,
     pub cu2: Quantity,
+    /// Salida del cubo. Comparte cu·r con [`Self::outlet_shroud`] cuando
+    /// `matched` es verdadero en las dos.
+    pub outlet_hub: OutletSpan,
+    /// Salida de la tapa.
+    pub outlet_shroud: OutletSpan,
     /// Caudal en que la altura teórica se anula, en fracción de Qd
     /// (Gülich ec. 3.2.7).
     pub zero_head_flow_ratio: f64,
@@ -2106,6 +2134,152 @@ fn golden_section_min(mut f: impl FnMut(f64) -> f64, mut a: f64, mut b: f64) -> 
     if fc < fd { c } else { d }
 }
 
+/// Lo que comparten cubo y tapa al cerrar sus triángulos.
+struct SpanShared<'a> {
+    context: &'a SlipContext,
+    blade_count: u32,
+    phi: f64,
+    u2: f64,
+    cm2: f64,
+    d2: f64,
+    trailing: f64,
+    /// cu·r del triángulo medio, m²/s.
+    momentum: f64,
+    beta_mean: f64,
+    /// Buscar el β2B de la fibra. Falso con nq ≤ 40 o con β2 escrito.
+    equalize: bool,
+}
+
+/// cu y γ de una fibra en `beta_rad`. El promedio de cubo y tapa no entra:
+/// el γ es el de este ε.
+fn span_triangle(
+    registry: &Registry,
+    shared: &SpanShared<'_>,
+    eps: f64,
+    beta_rad: f64,
+    diameter: f64,
+    u: f64,
+) -> Result<(f64, f64), DesignError> {
+    let mut span = *shared.context;
+    span.eps_hub = None;
+    let tau = blade_blockage(shared.blade_count, shared.trailing, diameter, beta_rad);
+    let one = Unit::dimensionless();
+    let beta2 = Quantity::from_si(beta_rad, unit("deg")?);
+    let slip = slip_factor(
+        registry,
+        SlipRequest {
+            context: &span,
+            beta2: &beta2,
+            blade_count: shared.blade_count,
+            eps,
+            phi: shared.phi,
+            tau,
+        },
+    )?;
+    let ms = unit("m/s")?;
+    let cu = evaluate(
+        registry,
+        "design.cu2",
+        &[
+            ("slip", quantity(slip, one.clone())),
+            ("u2", Quantity::from_si(u, ms.clone())),
+            ("cm2", Quantity::from_si(shared.cm2, ms)),
+            ("beta2", beta2),
+            ("tau", quantity(tau, one)),
+        ],
+    )?
+    .si;
+    Ok((cu, slip))
+}
+
+/// Triángulo de una fibra. Con `equalize`, β2B es el de la rama creciente
+/// que entrega el cu·r medio. Si no cabe entre 1° y 89°, se queda el β2 medio.
+fn outlet_span(
+    registry: &Registry,
+    shared: &SpanShared<'_>,
+    eps: f64,
+    radius: f64,
+) -> Result<OutletSpan, DesignError> {
+    let diameter = (2.0 * radius).max(0.0);
+    let u = if shared.d2 > 0.0 {
+        shared.u2 * diameter / shared.d2
+    } else {
+        shared.u2
+    };
+    let target_cu = if radius > 0.0 {
+        shared.momentum / radius
+    } else {
+        shared.momentum
+    };
+    let finish = |beta: f64, matched: bool| -> Result<OutletSpan, DesignError> {
+        let (cu, slip) = span_triangle(registry, shared, eps, beta, diameter, u)?;
+        let beta_f = shared.cm2.atan2(u - cu);
+        let momentum = cu * radius;
+        let reached = matched
+            && radius > 0.0
+            && (momentum - shared.momentum).abs() <= 1e-4 * radius.max(1e-6);
+        Ok(OutletSpan {
+            beta_b: beta,
+            beta_f,
+            deviation: beta - beta_f,
+            slip,
+            cu,
+            radius,
+            angular_momentum: momentum,
+            radius_ratio: eps,
+            matched: reached,
+        })
+    };
+
+    let at_mean = span_triangle(registry, shared, eps, shared.beta_mean, diameter, u);
+    if let Ok((cu, _)) = at_mean {
+        let close = (cu - target_cu).abs() <= 1e-4;
+        if !shared.equalize || close || radius <= 0.0 {
+            return finish(shared.beta_mean, shared.equalize && close);
+        }
+    }
+
+    let (low, high) = (
+        BETA2_SEARCH_DEG.0.to_radians(),
+        BETA2_SEARCH_DEG.1.to_radians(),
+    );
+    let cu_of = |beta: f64| -> f64 {
+        span_triangle(registry, shared, eps, beta, diameter, u)
+            .map(|(cu, _)| cu)
+            .unwrap_or(f64::NAN)
+    };
+    let peak = golden_section_min(
+        |beta| {
+            let cu = cu_of(beta);
+            if cu.is_finite() { -cu } else { f64::INFINITY }
+        },
+        low,
+        high,
+    );
+    let reachable = cu_of(peak);
+    if !reachable.is_finite() || reachable < target_cu - 1e-4 {
+        return finish(shared.beta_mean, false);
+    }
+    let root = match hm_math::bisect(|beta| cu_of(beta) - target_cu, low, peak, 1e-10, 200) {
+        Ok(root) => root,
+        Err(_) => return finish(shared.beta_mean, false),
+    };
+    finish(root, true)
+}
+
+fn outlet_spans(
+    registry: &Registry,
+    shared: &SpanShared<'_>,
+    hub_eps: f64,
+    shroud_eps: f64,
+) -> Result<(OutletSpan, OutletSpan), DesignError> {
+    let radius = shared.d2 / 2.0;
+    Ok((
+        outlet_span(registry, shared, hub_eps, radius)?,
+        outlet_span(registry, shared, shroud_eps, radius)?,
+    ))
+}
+
 /// λc·c² + λw·(c² + u²), proporcional al NPSH3, con el cubo restado del área.
 fn inlet_speed_shape(lambda_c: f64, qth: f64, n: f64, hub: f64, d1: f64) -> f64 {
     let free = d1 * d1 - hub * hub;
@@ -3473,6 +3647,28 @@ fn design_once(
         || (options.casing.is_some()
             && d1.si * d1.si - hub * hub >= d0.si * d0.si * (1.0 - EYE_AREA_TOLERANCE));
     let cm_ratio = cm2.si / selection.cm0;
+    let hub_eps = if d2.si > 0.0 {
+        (hub / d2.si).clamp(0.0, 0.999)
+    } else {
+        0.0
+    };
+    let (outlet_hub, outlet_shroud) = outlet_spans(
+        &registry,
+        &SpanShared {
+            context: &slip_context,
+            blade_count: selection.blade_count,
+            phi: selection.phi,
+            u2: u2.si,
+            cm2: cm2.si,
+            d2: d2.si,
+            trailing: outlet.thickness / 2.0,
+            momentum: cu2.si * d2.si / 2.0,
+            beta_mean: selection.beta2_deg.to_radians(),
+            equalize: nq > CYLINDRICAL_BLADE_MAX_NQ && options.beta2_rad.is_none(),
+        },
+        hub_eps,
+        radius_ratio,
+    )?;
     let mut result = DesignResult {
         nq,
         specific_diameter_mm,
@@ -3530,6 +3726,8 @@ fn design_once(
         rear_seal_leakage_ratio,
         slip,
         cu2,
+        outlet_hub,
+        outlet_shroud,
         zero_head_flow_ratio,
         head_slope,
         volute,
@@ -3754,7 +3952,8 @@ pub const RECIRCULATION_SCATTER: f64 = 0.1;
 
 /// nq por encima del cual el álabe cilíndrico de la geometría es solo una
 /// simplificación (Gülich 2020, p. 413: β2B variable a lo ancho por encima de
-/// nq ≈ 40..60; se toma el extremo inferior).
+/// nq ≈ 40..60; se toma el extremo inferior). Desde ahí cada fibra busca el
+/// β2B que deja el mismo cu·r que el triángulo medio. Por debajo hay un solo β2.
 pub const CYLINDRICAL_BLADE_MAX_NQ: f64 = 40.0;
 
 /// Rotación del fluido en las cámaras laterales sin fuga y con cámaras
@@ -4458,17 +4657,61 @@ fn diagnostics_for(
     }
 
     if result.nq > CYLINDRICAL_BLADE_MAX_NQ {
-        diagnostics.push(
-            Diagnostic::info(
-                "HM-DES-024",
+        let hub_deg = result.outlet_hub.beta_b.to_degrees();
+        let shroud_deg = result.outlet_shroud.beta_b.to_degrees();
+        let (message, hint) = if result.outlet_hub.matched && result.outlet_shroud.matched {
+            let band = |name: &str, deg: f64| {
+                if (BETA2_RANGE_DEG.0..=BETA2_RANGE_DEG.1).contains(&deg) {
+                    String::new()
+                } else {
+                    format!(" {name} queda en {deg:.1}°, fuera de 15..45°.")
+                }
+            };
+            if (hub_deg - shroud_deg).abs() < 0.05 {
+                (
+                    format!(
+                        "con nq = {:.1} cubo y tapa igualan el cu·r con el mismo β2B = {hub_deg:.1}° \
+                         (Gülich 2020, p. 413)",
+                        result.nq
+                    ),
+                    "La línea media del informe es ese ángulo.".to_string(),
+                )
+            } else {
+                (
+                    format!(
+                        "con nq = {:.1} la línea media sigue siendo la del β2 medio. A la salida, \
+                         el cubo usa {hub_deg:.1}° y la tapa {shroud_deg:.1}° para dejar el mismo \
+                         cu·r (Gülich 2020, p. 413).{}{}",
+                        result.nq,
+                        band("El cubo", hub_deg),
+                        band("La tapa", shroud_deg),
+                    ),
+                    "Esos ángulos son el metal de cada fibra. La curva del informe es la línea media."
+                        .to_string(),
+                )
+            }
+        } else if options.beta2_rad.is_some() {
+            (
                 format!(
-                    "con nq = {:.1} el álabe cilíndrico (2D) de la geometría es una simplificación: \
-                     por encima de nq ≈ 40..60 β2B debería variar a lo ancho (Gülich 2020, p. 413)",
+                    "con nq = {:.1}, β2 fijado en {hub_deg:.1}°: cubo y tapa salen con ese ángulo \
+                     (Gülich 2020, p. 413)",
                     result.nq
                 ),
+                "Sin β2 fijado, cada fibra busca el ángulo que iguala el cu·r.".to_string(),
             )
-            .with_hint("Usa la línea media del informe solo como punto de partida del álabe 3D."),
-        );
+        } else {
+            (
+                format!(
+                    "con nq = {:.1} el álabe cilíndrico (2D) de la geometría es una simplificación: \
+                     por encima de nq ≈ 40..60 β2B debería variar a lo ancho, y una fibra no \
+                     alcanza el cu·r medio entre 1° y 89° (Gülich 2020, p. 413)",
+                    result.nq
+                ),
+                "Usa la línea media del informe solo como punto de partida del álabe 3D."
+                    .to_string(),
+            )
+        };
+        diagnostics.push(Diagnostic::info("HM-DES-024", message).with_hint(hint));
     }
 
     let deceleration = result.w2.si / result.w1.si;

@@ -2516,6 +2516,46 @@ fn fiber_bows_fall_back_to_the_mean_component_by_component() {
 }
 
 #[test]
+fn invalid_beta_hold_names_its_parameter() {
+    for (name, options) in [
+        (
+            "beta_hold1",
+            DesignOptions {
+                beta_hold1: Some(-0.1),
+                ..DesignOptions::default()
+            },
+        ),
+        (
+            "beta_hold2",
+            DesignOptions {
+                beta_hold2: Some(1.0),
+                ..DesignOptions::default()
+            },
+        ),
+        (
+            "beta_hold1",
+            DesignOptions {
+                beta_hold1: Some(f64::NAN),
+                ..DesignOptions::default()
+            },
+        ),
+    ] {
+        let error = options.validate().unwrap_err();
+        assert_eq!(error.name, name);
+        assert!(error.message.contains(name), "{}", error.message);
+    }
+    let summed = DesignOptions {
+        beta_hold1: Some(0.6),
+        beta_hold2: Some(0.6),
+        ..DesignOptions::default()
+    }
+    .validate()
+    .unwrap_err();
+    assert!(summed.message.contains("beta_hold1"), "{}", summed.message);
+    assert!(summed.message.contains("beta_hold2"), "{}", summed.message);
+}
+
+#[test]
 fn invalid_fiber_bow_names_its_parameter() {
     for (name, options) in [
         (

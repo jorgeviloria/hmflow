@@ -22,9 +22,21 @@ pub const DIFFUSER_LENGTH_RANGE: (f64, f64) = (1.0, 50.0);
 /// Número de tramos de la línea media del álabe.
 pub const BLADE_STEPS: usize = 20;
 
-/// Número de tramos de la línea media cuando β(r) lleva desviación: la curva
-/// ya no es una recta y 20 tramos se quedan cortos para integrar θ.
+/// Número de tramos de la línea media cuando β(r) lleva desviación o un tramo
+/// plano: la curva ya no es una recta y 20 tramos se quedan cortos para
+/// integrar θ.
 pub const BLADE_STEPS_SHAPED: usize = 200;
+
+/// Tramos de la línea media. Con la recta de siempre bastan [`BLADE_STEPS`];
+/// con desviación o con un tramo plano hacen falta [`BLADE_STEPS_SHAPED`].
+#[must_use]
+pub fn blade_step_count(bow_deg: (f64, f64), hold: (f64, f64)) -> usize {
+    if bow_deg == (0.0, 0.0) && hold == (0.0, 0.0) {
+        BLADE_STEPS
+    } else {
+        BLADE_STEPS_SHAPED
+    }
+}
 
 /// β mínimo de la línea media con desviación, en grados. Por debajo, θ =
 /// ∫dr/(r·tan β) se dispara y el álabe da vueltas: es una decisión de hmflow,
@@ -259,12 +271,42 @@ pub fn conformal_length(points: &[ConformalPoint]) -> f64 {
 /// control (0, 0), (1/3, d1), (2/3, d2) y (1, 0), con `bow_deg` = (d1, d2) en
 /// grados. Como los controles en r están equiespaciados, r es lineal en el
 /// parámetro y se evalúa directamente en la fracción. Sin desviación es la
-/// recta de siempre.
+/// recta de siempre. Un tramo plano en los bordes no entra aquí: se aplica
+/// antes, con [`beta_hold_fraction`], para no torcer estas manijas.
 pub fn beta_profile(beta1: f64, beta2: f64, bow_deg: (f64, f64), fraction: f64) -> f64 {
     let f = fraction;
     let (d1, d2) = (bow_deg.0.to_radians(), bow_deg.1.to_radians());
     let bow = 3.0 * (1.0 - f) * (1.0 - f) * f * d1 + 3.0 * (1.0 - f) * f * f * d2;
     beta1 + (beta2 - beta1) * f + bow
+}
+
+/// Fracción de la curva de β cuando hay un tramo plano en cada borde.
+///
+/// `hold` = (ataque, salida) es la fracción de la abscisa que ya usa el álabe
+/// (r en el cilíndrico, arco meridional en una fibra) en la que β se queda en
+/// el ángulo de ese borde. (0, 0) devuelve `fraction` y la curva no se mueve.
+/// En el tramo del medio el arco cúbico sigue igual: el plano no se finge
+/// moviendo las manijas. La unión puede tener un quiebro de β. No es una
+/// página de Gülich. La abscisa misma (m conforme, arco o r) no se elige aquí.
+///
+/// Si los dos tramos no dejan hueco (`hold.0 + hold.1` ≥ 1), devuelve
+/// `fraction`. El diseño ya rechaza ese caso.
+pub fn beta_hold_fraction(fraction: f64, hold: (f64, f64)) -> f64 {
+    let (lead, trail) = hold;
+    if lead == 0.0 && trail == 0.0 {
+        return fraction;
+    }
+    let span = 1.0 - lead - trail;
+    if span <= 0.0 {
+        return fraction;
+    }
+    if fraction <= lead {
+        0.0
+    } else if fraction >= 1.0 - trail {
+        1.0
+    } else {
+        (fraction - lead) / span
+    }
 }
 
 /// Línea media de un álabe cilíndrico de r1 a r2 con β lineal en r y la
@@ -279,17 +321,19 @@ pub fn camber_line(
     qth: f64,
     steps: usize,
 ) -> Vec<BladePoint> {
-    camber_line_shaped(radii, betas, cms, qth, (0.0, 0.0), steps)
+    camber_line_shaped(radii, betas, cms, qth, (0.0, 0.0), (0.0, 0.0), steps)
 }
 
 /// Como [`camber_line`], con la desviación cúbica de β de [`beta_profile`]
-/// (`bow_deg` en grados). Los extremos y las anchuras no cambian.
+/// (`bow_deg` en grados) y el tramo plano de [`beta_hold_fraction`]. Los
+/// extremos y las anchuras no cambian. `hold` = (0, 0) es la curva de antes.
 pub fn camber_line_shaped(
     (r1, r2): (f64, f64),
     (beta1, beta2): (f64, f64),
     (cm1, cm2): (f64, f64),
     qth: f64,
     bow_deg: (f64, f64),
+    hold: (f64, f64),
     steps: usize,
 ) -> Vec<BladePoint> {
     let steps = steps.max(1);
@@ -297,7 +341,7 @@ pub fn camber_line_shaped(
     for index in 0..=steps {
         let fraction = index as f64 / steps as f64;
         let r = r1 + (r2 - r1) * fraction;
-        let beta = beta_profile(beta1, beta2, bow_deg, fraction);
+        let beta = beta_profile(beta1, beta2, bow_deg, beta_hold_fraction(fraction, hold));
         let cm = cm1 + (cm2 - cm1) * fraction;
         let theta = match points.last() {
             Some(previous) => {
@@ -383,9 +427,12 @@ fn fiber_cambers(result: &DesignResult) -> Result<Vec<FiberCamber>, DesignError>
             Fiber::Mean => result.selection.blade_bow_deg,
             Fiber::Shroud => result.selection.blade_bow_shroud_deg,
         };
+        // El mismo tramo plano en las tres fibras. La abscisa sigue siendo el
+        // arco meridional: elegir m conforme o r es otro hueco.
+        let hold = result.selection.blade_hold;
         let betas: Vec<f64> = arc
             .iter()
-            .map(|length| beta_profile(beta1, beta2, bow, length / total))
+            .map(|length| beta_profile(beta1, beta2, bow, beta_hold_fraction(length / total, hold)))
             .collect();
         let Some(points) = conformal_camber(&meridional, &betas) else {
             return Err(DesignError::Input(format!(
@@ -411,17 +458,15 @@ pub fn geometry(input: &DesignInput, result: &DesignResult) -> Result<Geometry, 
 
     let beta1b = result.beta1b;
     let bow = result.selection.blade_bow_deg;
+    let hold = result.selection.blade_hold;
     let blade = camber_line_shaped(
         (result.d1.si / 2.0, result.d2.si / 2.0),
         (beta1b, result.selection.beta2_deg.to_radians()),
         (result.selection.cm0, result.cm2.si),
         result.qth.si,
         bow,
-        if bow == (0.0, 0.0) {
-            BLADE_STEPS
-        } else {
-            BLADE_STEPS_SHAPED
-        },
+        hold,
+        blade_step_count(bow, hold),
     );
     let wrap = blade.last().map_or(0.0, |point| point.theta);
     // Por encima de nq 40 el álabe no es cilíndrico: cada fibra integra θ sobre

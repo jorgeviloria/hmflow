@@ -356,6 +356,80 @@ fn a_fiber_bow_changes_only_that_fiber() {
 }
 
 #[test]
+fn a_beta_hold_flattens_the_edges_and_leaves_the_triangle() {
+    use hm_design::geometry::{BLADE_STEPS_SHAPED, beta_hold_fraction, beta_profile};
+
+    let input = input("360 m3/h", "20 m", "1450 rpm");
+    let plain = design(&input).unwrap();
+    assert!(plain.nq > hm_design::CYLINDRICAL_BLADE_MAX_NQ);
+    let held_result = design_with_options(
+        &input,
+        &DesignOptions {
+            beta_hold1: Some(0.2),
+            beta_hold2: Some(0.1),
+            ..DesignOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(held_result.selection.blade_hold, (0.2, 0.1));
+    assert_eq!(held_result.d2.si, plain.d2.si);
+    assert_eq!(held_result.selection.beta2_deg, plain.selection.beta2_deg);
+    assert_eq!(held_result.beta1b, plain.beta1b);
+
+    let plain_geometry = geometry(&input, &plain).unwrap();
+    let held_geometry = geometry(&input, &held_result).unwrap();
+    assert_eq!(plain_geometry.impeller.blade.len(), BLADE_STEPS + 1);
+    assert_eq!(held_geometry.impeller.blade.len(), BLADE_STEPS_SHAPED + 1);
+    let blade = &held_geometry.impeller.blade;
+    let at = |fraction: f64| {
+        let index = (fraction * BLADE_STEPS_SHAPED as f64).round() as usize;
+        blade[index].beta
+    };
+    close(at(0.1), blade[0].beta, 1e-12);
+    close(at(0.95), blade.last().unwrap().beta, 1e-12);
+    close(blade[0].beta, plain_geometry.impeller.blade[0].beta, 1e-12);
+    close(
+        blade.last().unwrap().beta,
+        plain_geometry.impeller.blade.last().unwrap().beta,
+        1e-12,
+    );
+    let remapped = beta_profile(
+        blade[0].beta,
+        blade.last().unwrap().beta,
+        (0.0, 0.0),
+        beta_hold_fraction(0.5, (0.2, 0.1)),
+    );
+    close(blade[BLADE_STEPS_SHAPED / 2].beta, remapped, 1e-12);
+    assert!((held_geometry.impeller.wrap_angle - plain_geometry.impeller.wrap_angle).abs() > 1e-4);
+
+    let plain_shroud = fiber(&plain_geometry, Fiber::Shroud);
+    let held_shroud = fiber(&held_geometry, Fiber::Shroud);
+    close(
+        held_shroud.points[0].beta,
+        plain_shroud.points[0].beta,
+        1e-12,
+    );
+    close(
+        held_shroud.points.last().unwrap().beta,
+        plain_shroud.points.last().unwrap().beta,
+        1e-12,
+    );
+    let total = held_shroud.points.last().unwrap().arc;
+    let mut moved = false;
+    for (before, after) in plain_shroud.points.iter().zip(&held_shroud.points) {
+        let fraction = after.arc / total;
+        if fraction > 0.2 && fraction < 0.9 && (after.beta - before.beta).abs() > 1e-8 {
+            moved = true;
+        }
+        if fraction > 0.0 && fraction <= 0.2 {
+            close(after.beta, held_shroud.points[0].beta, 1e-12);
+        }
+    }
+    assert!(moved, "el tramo plano no movió el β interior de la tapa");
+    assert!((held_shroud.wrap_angle - plain_shroud.wrap_angle).abs() > 1e-6);
+}
+
+#[test]
 fn a_shroud_bow_that_leaves_beta_under_the_minimum_names_its_parameter() {
     let input = input("360 m3/h", "20 m", "1450 rpm");
     let options = DesignOptions {
@@ -374,7 +448,8 @@ fn a_shroud_bow_that_leaves_beta_under_the_minimum_names_its_parameter() {
 
 mod beta_bow {
     use hm_design::geometry::{
-        BLADE_STEPS, BLADE_STEPS_SHAPED, beta_profile, camber_line, camber_line_shaped,
+        BLADE_STEPS, BLADE_STEPS_SHAPED, beta_hold_fraction, beta_profile, camber_line,
+        camber_line_shaped,
     };
 
     const B1: f64 = 0.35;
@@ -387,6 +462,7 @@ mod beta_bow {
             (2.0, 3.0),
             0.02,
             bow,
+            (0.0, 0.0),
             BLADE_STEPS_SHAPED,
         )
     }
@@ -413,9 +489,45 @@ mod beta_bow {
             (2.0, 3.0),
             0.02,
             (0.0, 0.0),
+            (0.0, 0.0),
             BLADE_STEPS,
         );
         assert_eq!(old, new);
+    }
+
+    #[test]
+    fn zero_hold_returns_the_fraction() {
+        for fraction in [0.0, 0.25, 0.5, 1.0] {
+            assert_eq!(beta_hold_fraction(fraction, (0.0, 0.0)), fraction);
+        }
+    }
+
+    #[test]
+    fn a_hold_keeps_the_edge_angle_and_the_cubic_in_the_middle() {
+        let hold = (0.25, 0.25);
+        let bow = (10.0, -6.0);
+        let held = camber_line_shaped(
+            (0.05, 0.14),
+            (B1, B2),
+            (2.0, 3.0),
+            0.02,
+            bow,
+            hold,
+            BLADE_STEPS_SHAPED,
+        );
+        let at = |fraction: f64| {
+            let index = (fraction * BLADE_STEPS_SHAPED as f64).round() as usize;
+            held[index].beta
+        };
+        assert!((at(0.1) - B1).abs() < 1.0e-12);
+        assert!((at(0.9) - B2).abs() < 1.0e-12);
+        let expected = beta_profile(B1, B2, bow, beta_hold_fraction(0.5, hold));
+        assert!((at(0.5) - expected).abs() < 1.0e-12);
+        // El centro del arco no es el de la recta: las manijas siguen en su sitio.
+        let straight = B1 + (B2 - B1) * 0.5;
+        assert!((expected - straight).abs() > 1.0e-4);
+        assert_eq!(held[0].r, 0.05);
+        assert_eq!(held.last().unwrap().r, 0.14);
     }
 
     #[test]

@@ -99,6 +99,10 @@ pub struct DesignSelection {
     pub blade_bow_hub_deg: (f64, f64),
     /// Desviación de β en la tapa. Sin desviación propia, la media.
     pub blade_bow_shroud_deg: (f64, f64),
+    /// Fracción de la abscisa con β fijo en cada borde: (ataque, salida).
+    /// (0, 0) es la curva de siempre. La misma fracción vale en el álabe
+    /// cilíndrico y en las tres fibras. No es una página de Gülich.
+    pub blade_hold: (f64, f64),
 }
 
 /// Pérdidas del rodete de Gülich 2020, tabla 3.8 (1), referidas a u2²/2g.
@@ -1080,6 +1084,15 @@ pub struct DesignOptions {
     /// Desviación de β en la tapa. Mismo criterio que la del cubo.
     pub beta_bow1_shroud_deg: Option<f64>,
     pub beta_bow2_shroud_deg: Option<f64>,
+    /// Fracción de la abscisa en la que β se queda en β del borde de ataque.
+    /// La abscisa es r en el álabe cilíndrico y el arco meridional en cada
+    /// fibra. Sin dato, 0: no hay tramo plano. Entre 0 y 1, sin el 1, y con
+    /// [`Self::beta_hold2`] la suma es menor que 1. No es una página de
+    /// Gülich: el arco cúbico no deja un tramo plano sin mover sus manijas.
+    pub beta_hold1: Option<f64>,
+    /// Fracción de la abscisa en la que β se queda en β del borde de salida.
+    /// Mismo criterio que [`Self::beta_hold1`].
+    pub beta_hold2: Option<f64>,
     /// Espesor de metal del álabe en el cubo, m, normal a la línea media.
     /// Sin dato, el nominal de Gülich (tabla 14.3). El bloqueo de esa fibra
     /// lo usa en la entrada; en la salida usa la mitad (ec. T14.3.2).
@@ -1205,6 +1218,33 @@ impl DesignOptions {
                     ),
                 });
             }
+        }
+
+        for (name, value) in [
+            ("beta_hold1", self.beta_hold1),
+            ("beta_hold2", self.beta_hold2),
+        ] {
+            if let Some(value) = value
+                && !(value.is_finite() && (0.0..1.0).contains(&value))
+            {
+                return Err(FieldError {
+                    name,
+                    message: format!(
+                        "`{name}` = {value} no es válido; debe estar entre 0 y 1, sin el 1"
+                    ),
+                });
+            }
+        }
+        let hold1 = self.beta_hold1.unwrap_or(0.0);
+        let hold2 = self.beta_hold2.unwrap_or(0.0);
+        if hold1 + hold2 >= 1.0 {
+            return Err(FieldError {
+                name: "beta_hold1",
+                message: format!(
+                    "`beta_hold1` = {hold1} y `beta_hold2` = {hold2} no dejan tramo de \
+                     transición: su suma tiene que ser menor que 1"
+                ),
+            });
         }
 
         for (name, value) in [
@@ -1557,6 +1597,7 @@ fn base_selection(
         blade_bow_deg: (0.0, 0.0),
         blade_bow_hub_deg: (0.0, 0.0),
         blade_bow_shroud_deg: (0.0, 0.0),
+        blade_hold: (0.0, 0.0),
     })
 }
 
@@ -3075,6 +3116,10 @@ fn design_once(
         options.beta_bow1_shroud_deg.unwrap_or(blade_bow.0),
         options.beta_bow2_shroud_deg.unwrap_or(blade_bow.1),
     );
+    let blade_hold = (
+        options.beta_hold1.unwrap_or(0.0),
+        options.beta_hold2.unwrap_or(0.0),
+    );
     let mut selection = DesignSelection {
         psi: selected_psi(options, casing_psi, table.psi)?,
         phi: options.phi.unwrap_or(table.phi),
@@ -3092,6 +3137,7 @@ fn design_once(
         blade_bow_deg: blade_bow,
         blade_bow_hub_deg: blade_bow_hub,
         blade_bow_shroud_deg: blade_bow_shroud,
+        blade_hold,
     };
     // R3 = k3·D2/2 (Srinivasan 2017, ec. 5.7) con k3 por defecto el dz/d2
     // mínimo de Gülich 2020, tabla 10.2, para pulsaciones de presión bajas.
@@ -3904,11 +3950,8 @@ fn design_once(
         (selection.cm0, cm2.si),
         qth.si,
         blade_bow,
-        if blade_bow == (0.0, 0.0) {
-            geometry::BLADE_STEPS
-        } else {
-            geometry::BLADE_STEPS_SHAPED
-        },
+        selection.blade_hold,
+        geometry::blade_step_count(blade_bow, selection.blade_hold),
     );
     let blades = f64::from(selection.blade_count);
     let impeller_losses = options

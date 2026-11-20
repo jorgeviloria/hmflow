@@ -848,6 +848,7 @@ fn blade_count_search_goes_up_when_seven_blades_fall_short() {
         "Z {}",
         result.selection.blade_count
     );
+    assert!(has(&result, "HM-DES-034"));
     let euler_head = result.eta_h * result.u2.si * result.cu2.si / 9.806_65;
     close(euler_head, input.h.si, 1e-6 * input.h.si);
 }
@@ -1310,12 +1311,15 @@ fn b1_keeps_five_blades() {
 }
 
 #[test]
-fn more_than_seven_blades_are_reported() {
-    // nq ≈ 123: con 5..7 álabes β2 se sale de 15..45° y el motor amplía a 8 y
-    // 9; Gülich no recomienda 8 o más (estabilidad de la curva, p. 408).
+fn high_nq_stays_at_seven_blades_with_the_hub_average() {
+    // nq ≈ 123, ojo en el tope 0,85·D2. El ε de la tapa pasa εLim y kw baja;
+    // el del cubo no. El promedio de Gülich sube γ frente al ε de la tapa
+    // solo, y con Z = 7 β2 queda en 15..45°. Antes, sin ese promedio, el
+    // motor pasaba a 8 o 9 álabes.
     let result = design(&input("1500 m3/h", "15 m", "1450 rpm")).unwrap();
-    assert!(result.selection.blade_count > 7);
-    assert!(has(&result, "HM-DES-034"));
+    assert_eq!(result.selection.blade_count, 7);
+    assert!((15.0..=45.0).contains(&result.selection.beta2_deg));
+    assert!(!has(&result, "HM-DES-034"));
 }
 
 #[test]

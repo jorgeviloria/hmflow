@@ -645,7 +645,69 @@ eps = "1"
 value = "0.98*(1 - sqrt(sin(beta2))/Z^0.7)*(1 - (max(eps - exp(-8.16*sin(beta2)/Z), 0)/max(1 - exp(-8.16*sin(beta2)/Z), 1e-9))^3)"
 
 [formula.notes]
-assumptions = "γ = f1 (1 − √(sen β2B)/z^0,7) kw con f1 = 0,98 (rodetes radiales). kw = 1 si eps = d1/d2 no supera εLim = exp(−8,16 sen β2B/z); si lo supera, kw = 1 − ((eps − εLim)/(1 − εLim))^3. eps = 0 deja kw = 1. El f1 de flujo mixto y el promedio cubo/tapa no entran: este rodete es radial y el Euler usa un solo d1."
+assumptions = "γ = f1 (1 − √(sen β2B)/z^0,7) kw con f1 = 0,98 (rodetes radiales). kw = 1 si eps = d1/d2 no supera εLim = exp(−8,16 sen β2B/z); si lo supera, kw = 1 − ((eps − εLim)/(1 − εLim))^3. eps = 0 deja kw = 1. El f1 de flujo mixto es design.slip_f1. El motor promedia esta γ en el cubo y en la tapa."
+
+[[formula]]
+id = "design.slip_f1"
+version = 1
+validation = "pilot"
+module = "design"
+title = "Factor f1 del deslizamiento de flujo mixto"
+source = "Gülich 2020, tabla 3.2, p. 152"
+units = "1"
+range = "0.9 .. 1.3"
+test = "crates/hm-formula/tests/end_suction.rs::slip_f1"
+
+[formula.inputs]
+nq = "1"
+
+[formula.expr]
+value = "1.02 + 1.2e-3*(nq - 50)"
+
+[formula.notes]
+assumptions = "f1 del rodete de flujo mixto. El radial sigue en 0,98 dentro de design.slip_factor. El motor solo usa esta expresión cuando el rodete se declara de flujo mixto."
+
+[[formula]]
+id = "design.slip_factor_wastewater"
+version = 1
+validation = "pilot"
+module = "design"
+title = "Factor de deslizamiento de agua sucia"
+source = "Gülich, valores típicos según el número de álabes; intervalos 0,48…0,6, 0,53…0,65 y 0,67…0,75"
+units = "1"
+range = "0.4 .. 0.8"
+test = "crates/hm-formula/tests/end_suction.rs::slip_factor_wastewater"
+
+[formula.inputs]
+Z = "1"
+
+[formula.expr]
+value = "0.54*(Z - 2)*(Z - 3)/2 - 0.59*(Z - 1)*(Z - 3) + 0.71*(Z - 1)*(Z - 2)/2"
+
+[formula.notes]
+assumptions = "Centro del intervalo típico: Z = 1 → 0,54, Z = 2 → 0,59, Z = 3 → 0,71. Gülich no da un solo número. Vale solo en Z = 1, 2 y 3. No depende de β2."
+
+[[formula]]
+id = "design.inducer_deviation"
+version = 1
+validation = "pilot"
+module = "design"
+title = "Desviación del inductor"
+source = "Gülich, desviación del inductor: δ depende de β2B, β1B y t/L"
+units = "deg"
+range = "0 .. 30"
+test = "crates/hm-formula/tests/end_suction.rs::inducer_deviation"
+
+[formula.inputs]
+beta2 = "deg"
+beta1 = "deg"
+pitch = "1"
+
+[formula.expr]
+value = "(2 + (beta2 - beta1)*60/pi)*pow(pitch, 1/3)*pi/180"
+
+[formula.notes]
+assumptions = "δ[°] = (2 + (β2B[°] − β1B[°])/3)·(t/L)^(1/3). pitch es t/L. En el ángulo desde la tangente el flujo sale a β2B − δ, y γ es el que iguala design.cu2 con ese triángulo."
 
 [[formula]]
 id = "design.slip_factor_aungier"
@@ -667,7 +729,7 @@ eps = "1"
 value = "(1 - sqrt(sin(beta2))/Z^0.7)*(1 - pow(max(eps - (1 - sqrt(sin(beta2))/Z^0.7 - sin(19*pi/180 + 0.2*beta2))/max(1 - sin(19*pi/180 + 0.2*beta2), 1e-9), 0)/max(1 - (1 - sqrt(sin(beta2))/Z^0.7 - sin(19*pi/180 + 0.2*beta2))/max(1 - sin(19*pi/180 + 0.2*beta2), 1e-9), 1e-9), sqrt(beta2*18/pi)))"
 
 [formula.notes]
-assumptions = "Wiesner con f1 = 1. εLim = (γ − sen(19° + 0,2 β2B))/(1 − sen(19° + 0,2 β2B)), con el mismo β2B desde la tangente que design.slip_factor. Si eps = r/r2 supera εLim, γ se multiplica por 1 − ((eps − εLim)/(1 − εLim))^√(β2B/10). Sin álabes partidos."
+assumptions = "Wiesner con f1 = 1. εLim = (γ − sen(19° + 0,2 β2B))/(1 − sen(19° + 0,2 β2B)), con el mismo β2B desde la tangente que design.slip_factor. Si eps = r/r2 supera εLim, γ se multiplica por 1 − ((eps − εLim)/(1 − εLim))^√(β2B/10). Con álabes partidos el motor entra Zcor = Z + Zs·Ls/Lm en esta Z."
 
 [[formula]]
 id = "design.slip_factor_backstrom"
@@ -1731,7 +1793,7 @@ g = "m/s2"
 value = "(lambda_c*c1m^2 + lambda_w*(c1m^2 + u1^2))/(2*g)"
 
 [formula.notes]
-assumptions = "NPSH3 = λc·c1m²/2g + λw·w1²/2g con w1² = c1m² + u1² (entrada sin prerrotación) en el diámetro exterior del borde de ataque. λc = 1,1 con entrada axial; λw = 0,1..0,3 para entrada sin choque, y el motor toma 0,2. Depende del ojo: d1 fija u1 y el área fija c1m."
+assumptions = "NPSH3 = λc·c1m²/2g + λw·w1²/2g con w1² = c1m² + u1² (entrada sin prerrotación) en el diámetro exterior del borde de ataque. λc = 1,1 con entrada axial (ec. 6.10–6.11). Con aspiración radial el motor pasa 1,25, el centro de 1,2..1,35; ese valor no es una página de Gülich. λw = 0,1..0,3 para entrada sin choque, y el motor toma 0,2. Depende del ojo: d1 fija u1 y el área fija c1m."
 
 [[formula]]
 id = "design.seal_rotation_factor"

@@ -30,13 +30,13 @@ const FORCE_90_30: f64 = 1182.24;
 const FORCE_90_100: f64 = -331.08;
 
 #[test]
-fn pack_has_ninety_six_formulas() {
-    assert_eq!(Registry::from_toml(END_SUCTION_V01_PACK).unwrap().len(), 96);
+fn pack_has_ninety_nine_formulas() {
+    assert_eq!(Registry::from_toml(END_SUCTION_V01_PACK).unwrap().len(), 99);
 }
 
 #[test]
 fn all_merges_every_pack() {
-    assert_eq!(Registry::all().len(), 113);
+    assert_eq!(Registry::all().len(), 116);
 }
 
 #[test]
@@ -407,6 +407,54 @@ fn slip_factor() {
     let kw = 1.0 - ((0.9 - eps_lim) / (1.0 - eps_lim)).powi(3);
     close(limited, base * kw, 1e-4);
     assert!(limited < base);
+}
+
+#[test]
+fn slip_f1() {
+    // 1,02 + 1,2e-3·(30 − 50) = 0,996. En nq = 10 la expresión baja de 0,98.
+    close(
+        evaluate("design.slip_f1", &[("nq", "30")]),
+        1.02 + 1.2e-3 * (30.0 - 50.0),
+        1e-6,
+    );
+    close(
+        evaluate("design.slip_f1", &[("nq", "10")]),
+        1.02 + 1.2e-3 * (10.0 - 50.0),
+        1e-6,
+    );
+}
+
+#[test]
+fn slip_factor_wastewater() {
+    close(
+        evaluate("design.slip_factor_wastewater", &[("Z", "1")]),
+        0.54,
+        1e-6,
+    );
+    close(
+        evaluate("design.slip_factor_wastewater", &[("Z", "2")]),
+        0.59,
+        1e-6,
+    );
+    close(
+        evaluate("design.slip_factor_wastewater", &[("Z", "3")]),
+        0.71,
+        1e-6,
+    );
+}
+
+#[test]
+fn inducer_deviation() {
+    // δ = (2 + (15 − 8)/3) · 0,5^(1/3) grados.
+    let degrees = (2.0 + (15.0 - 8.0) / 3.0) * 0.5_f64.powf(1.0 / 3.0);
+    close(
+        evaluate(
+            "design.inducer_deviation",
+            &[("beta2", "15 deg"), ("beta1", "8 deg"), ("pitch", "0.5")],
+        ),
+        degrees,
+        1e-4,
+    );
 }
 
 #[test]

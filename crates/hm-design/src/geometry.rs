@@ -293,16 +293,12 @@ pub fn chord_thickness(leading: f64, trailing: f64, fraction: f64) -> f64 {
 
 /// Pone [`chord_thickness`] en cada punto. La fracción es el desarrollo
 /// acumulado partido por la longitud de la línea, el mismo tramo que
-/// [`blade_length`].
+/// [`blade_length`]; por eso la cuerda de un punto coincide con la longitud
+/// del trozo que acaba en él.
 fn assign_blade_thickness(points: &mut [BladePoint], leading: f64, trailing: f64) {
     let total = blade_length(points);
-    let mut covered = 0.0;
     for index in 0..points.len() {
-        if index > 0 {
-            let radial = points[index].r - points[index - 1].r;
-            let mean_radius = 0.5 * (points[index].r + points[index - 1].r);
-            covered += radial.hypot(mean_radius * (points[index].theta - points[index - 1].theta));
-        }
+        let covered = blade_length(&points[..=index]);
         let fraction = if total > 0.0 { covered / total } else { 0.0 };
         points[index].thickness = chord_thickness(leading, trailing, fraction);
     }
@@ -311,15 +307,8 @@ fn assign_blade_thickness(points: &mut [BladePoint], leading: f64, trailing: f64
 /// Como [`assign_blade_thickness`], con el desarrollo de [`conformal_length`].
 fn assign_fiber_thickness(points: &mut [ConformalPoint], leading: f64, trailing: f64) {
     let total = conformal_length(points);
-    let mut covered = 0.0;
     for index in 0..points.len() {
-        if index > 0 {
-            let meridional = (points[index].r - points[index - 1].r)
-                .hypot(points[index].z - points[index - 1].z);
-            let mean_radius = 0.5 * (points[index].r + points[index - 1].r);
-            covered +=
-                meridional.hypot(mean_radius * (points[index].theta - points[index - 1].theta));
-        }
+        let covered = conformal_length(&points[..=index]);
         let fraction = if total > 0.0 { covered / total } else { 0.0 };
         points[index].thickness = chord_thickness(leading, trailing, fraction);
     }

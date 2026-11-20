@@ -31,7 +31,10 @@ const FORCE_90_100: f64 = -331.08;
 
 #[test]
 fn pack_formula_count() {
-    assert_eq!(Registry::from_toml(END_SUCTION_V01_PACK).unwrap().len(), 104);
+    assert_eq!(
+        Registry::from_toml(END_SUCTION_V01_PACK).unwrap().len(),
+        104
+    );
 }
 
 #[test]

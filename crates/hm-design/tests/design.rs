@@ -1,9 +1,10 @@
 use hm_design::geometry::{BLADE_STEPS, DEFAULT_INCIDENCE_DEG, blade_length, camber_line};
 use hm_design::{
-    CYLINDRICAL_BLADE_MAX_NQ, DesignInput, DesignOptions, PARAM_SPECS, REFERENCE_WATER_NU,
-    blade_loading_allowable, default_mechanical_efficiency, design, design_with_options,
-    designed_si, gulich_b2_star, inlet_throat_area, inlet_throat_ratio, param_spec, required_npsha,
-    seal_rotation_is_laminar, stored_si_matches, validate_duty, water_density,
+    CYLINDRICAL_BLADE_MAX_NQ, DesignInput, DesignOptions, DesignReport, PARAM_SPECS,
+    REFERENCE_WATER_NU, blade_loading_allowable, default_mechanical_efficiency, design,
+    design_with_options, designed_si, gulich_b2_star, inlet_throat_area, inlet_throat_ratio,
+    npshr_ratio, param_spec, performance_curve, required_npsha, seal_rotation_is_laminar,
+    stored_si_matches, validate_duty, water_density,
 };
 use hm_units::parse_quantity;
 
@@ -1466,6 +1467,8 @@ fn zero_volute_channels_are_rejected() {
 fn inlet_throat_ratio_is_the_throat_over_the_mean_relative_velocity() {
     // w1q = QLa/A1q = 3,5 m/s; w1m = √(3,5² + 30²) = 30,2035 m/s.
     close(inlet_throat_ratio(0.07, 0.02, 3.5, 30.0), 0.115_88, 1e-5);
+    assert!(inlet_throat_ratio(1.0, 0.0, 0.0, 0.0).is_finite());
+    assert_eq!(inlet_throat_area(1.0, 0.5, 0.0), 0.0);
 }
 
 #[test]
@@ -1569,6 +1572,47 @@ fn allowable_blade_loading_follows_nq() {
     // Gülich 7.1.11: ξal = (40/nq)^0,77.
     close(blade_loading_allowable(40.0), 1.0, 1e-12);
     close(blade_loading_allowable(16.46), 1.981_23, 1e-5);
+    assert!(blade_loading_allowable(0.0).is_finite());
+    assert!(blade_loading_allowable(-1.0).is_finite());
+    assert!(blade_loading_allowable(f64::NAN).is_finite());
+}
+
+#[test]
+fn inlet_angle_past_ninety_degrees_is_refused() {
+    // 0,016 m³/s, 13,8 m, 1800 rpm. A 40 m/s β1B sigue bajo 90° y el NPSHr
+    // de la curva es un número. A 45 m/s la tangente cambia de signo.
+    let duty = input("0.016 m3/s", "13.8 m", "1800 rpm");
+    let held = design_with_options(
+        &duty,
+        &DesignOptions {
+            c0: Some(40.0),
+            ..DesignOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(
+        held.beta1b.to_degrees() < 90.0,
+        "{}",
+        held.beta1b.to_degrees()
+    );
+    let curve = performance_curve(&duty, &held, 11);
+    assert!(curve.iter().all(|point| point.npshr.si.is_finite()));
+    DesignReport::new(&duty, &held, 11, Vec::new());
+
+    let refused = design_with_options(
+        &duty,
+        &DesignOptions {
+            c0: Some(45.0),
+            ..DesignOptions::default()
+        },
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(refused.contains("beta1b"), "{refused}");
+
+    let mut copied = held;
+    copied.transition_ratio = -1.0;
+    assert!(npshr_ratio(&copied, 0.5).is_finite());
 }
 
 #[test]

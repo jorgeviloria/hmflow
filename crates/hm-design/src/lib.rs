@@ -1565,9 +1565,18 @@ const BLADE_LOADING_REF_NQ: f64 = 40.0;
 pub const BLADE_LOADING_MARGIN: f64 = 0.15;
 
 /// Carga admisible del álabe ξal = (40/nq)^0,77 (Gülich 2020, ec. 7.1.11,
-/// p. 407; banda ±15 %).
+/// p. 407; banda ±15 %). Con nq no positivo la ecuación no está definida y
+/// devuelve un número finito grande, para no propagar Inf al informe.
 pub fn blade_loading_allowable(nq: f64) -> f64 {
-    (BLADE_LOADING_REF_NQ / nq).powf(0.77)
+    if !nq.is_finite() || nq <= 0.0 {
+        return f64::MAX;
+    }
+    let allowable = (BLADE_LOADING_REF_NQ / nq).powf(0.77);
+    if allowable.is_finite() {
+        allowable
+    } else {
+        f64::MAX
+    }
 }
 
 /// Banda de w1q/w1m en el BEP con entrada axial (Gülich 2020, p. 415).
@@ -1577,7 +1586,19 @@ pub const INLET_THROAT_RATIO_BAND: (f64, f64) = (0.75, 0.85);
 /// `w1q/w1m = (QLa/A1q)/√(c1m² + u1m²)` (Gülich 2020, §7.2.1 paso 15). `a1q_total`
 /// es `zLa·A1q`. El borde de ataque 2D es cilíndrico: d1m = d1 y `u1m = u1`.
 pub fn inlet_throat_ratio(q_la: f64, a1q_total: f64, c1m: f64, u1m: f64) -> f64 {
-    (q_la / a1q_total) / c1m.hypot(u1m)
+    let relative = c1m.hypot(u1m);
+    if !q_la.is_finite()
+        || !a1q_total.is_finite()
+        || !relative.is_finite()
+        || a1q_total == 0.0
+        || relative == 0.0
+    {
+        // Garganta cerrada o velocidad nula: la razón no existe. Un número
+        // finito grande sigue fuera de la banda de Gülich y no rompe el informe.
+        return f64::MAX;
+    }
+    let ratio = (q_la / a1q_total) / relative;
+    if ratio.is_finite() { ratio } else { f64::MAX }
 }
 
 /// Área total de garganta de la entrada, `zLa·A1q`, con el espesor de los
@@ -1585,7 +1606,11 @@ pub fn inlet_throat_ratio(q_la: f64, a1q_total: f64, c1m: f64, u1m: f64) -> f64 
 /// estimarla es del motor. Con τ1 = 1 (sin espesor) es `A1·sen β1B` y QW
 /// coincide con QSF.
 pub fn inlet_throat_area(a1: f64, beta1b_rad: f64, tau1: f64) -> f64 {
-    a1 * beta1b_rad.sin() / tau1
+    if !a1.is_finite() || !beta1b_rad.is_finite() || !tau1.is_finite() || tau1 == 0.0 {
+        return 0.0;
+    }
+    let area = a1 * beta1b_rad.sin() / tau1;
+    if area.is_finite() { area } else { 0.0 }
 }
 
 /// Lo que la ec. (T3.8.9) exige de w1q/w1m (Gülich 2020, tabla 3.8).
@@ -3351,6 +3376,16 @@ fn design_once(
         outlet.thickness,
         selection.blade_count,
     )?;
+    // β1B = arctan(τ·cm0/u1) + i1. Por encima de 90° la ec. (6.17) cambia de
+    // signo (tan β1B < 0), QSF sale negativo y el NPSHr de la curva es NaN.
+    if !beta1b.is_finite() || beta1b <= 0.0 || beta1b >= std::f64::consts::FRAC_PI_2 {
+        return Err(DesignError::Input(format!(
+            "`beta1b` = {:.2}° no es válido; debe estar entre 0 y 90 grados. Con c0 = {:.3} m/s \
+             e i1 = {incidence_deg}° la tangente del caudal sin choque cambia de signo",
+            beta1b.to_degrees(),
+            selection.c0,
+        )));
+    }
     slip_context.beta1_rad = Some(beta1b);
     let inlet_shroud = inlet_span(beta1b, tau1, incidence_deg, selection.cm0, u1.si, d1.si);
     let inlet_hub = if hub > 1.0e-4 && d1.si > hub {
@@ -3981,7 +4016,11 @@ pub const NPSH_OVERLOAD_EXPONENT: f64 = 3.0;
 /// NPSH3 por velocidades de entrada para la fracción `ratio = Q/Qd`, sin la
 /// constante 1/2g (solo se usa como cociente).
 fn npsh3_velocity_shape(result: &DesignResult, ratio: f64) -> f64 {
-    // La misma c1m que el NPSH3 del punto: cm0 en el álabe.
+    // La misma c1m que el NPSH3 del punto: cm0 en el álabe. Un caudal
+    // negativo no tiene forma: la potencia fraccionaria sería NaN.
+    if !ratio.is_finite() || ratio < 0.0 {
+        return 0.0;
+    }
     let c1m = result.selection.cm0 * ratio;
     let u1 = result.u1.si;
     let lambda_w = NPSH_LAMBDA_W * ratio.powf(NPSH_LAMBDA_W_EXPONENT);
@@ -4003,11 +4042,26 @@ fn npsh3_velocity_shape(result: &DesignResult, ratio: f64) -> f64 {
 /// punto de diseño ya está en la subida y su NPSHr supera `npshr_design`.
 pub fn npshr_ratio(result: &DesignResult, ratio: f64) -> f64 {
     let transition = result.transition_ratio;
-    let flat = |q: f64| npsh3_velocity_shape(result, q) / npsh3_velocity_shape(result, 1.0);
-    if ratio <= transition {
-        flat(ratio)
+    let flat = |q: f64| {
+        let shape = npsh3_velocity_shape(result, q);
+        let design = npsh3_velocity_shape(result, 1.0);
+        if !shape.is_finite() || !design.is_finite() || design == 0.0 {
+            1.0
+        } else {
+            shape / design
+        }
+    };
+    // Qsa no positivo deja (Q/Qsa)^3 y λw ∝ Q^0,57 sin definir. La forma por
+    // velocidades sigue siendo un número; la subida brusca no se aplica.
+    if !transition.is_finite() || transition <= 0.0 || ratio <= transition {
+        let value = flat(ratio);
+        return if value.is_finite() { value } else { 1.0 };
+    }
+    let overload = flat(transition) * (ratio / transition).powf(NPSH_OVERLOAD_EXPONENT);
+    if overload.is_finite() {
+        overload
     } else {
-        flat(transition) * (ratio / transition).powf(NPSH_OVERLOAD_EXPONENT)
+        flat(ratio)
     }
 }
 
@@ -4442,11 +4496,7 @@ fn curve_efficiency(
     head: f64,
 ) -> (f64, f64) {
     let one = Unit::dimensionless();
-    let kg = Unit::new(
-        "kg/m3",
-        Dimension::MASS.div(Dimension::LENGTH.powi(3)),
-        1.0,
-    );
+    let kg = Unit::new("kg/m3", Dimension::MASS.div(Dimension::LENGTH.powi(3)), 1.0);
     let ms = Unit::new("m/s", Dimension::LENGTH.div(Dimension::TIME), 1.0);
     let metres = Unit::new("m", Dimension::LENGTH, 1.0);
     let rho = input.rho.si;

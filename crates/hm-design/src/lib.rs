@@ -142,6 +142,8 @@ pub struct OutletSpan {
     pub radius_ratio: f64,
     /// El ángulo iguala el cu·r del diseño medio.
     pub matched: bool,
+    /// Velocidad relativa, m/s: √(cm2² + (u − cu)²). cm2 es el de la salida.
+    pub w: f64,
 }
 
 /// Triángulo de entrada de una fibra, sin prerrotación.
@@ -160,6 +162,17 @@ pub struct InletSpan {
     pub u: f64,
     pub cm: f64,
     pub radius: f64,
+    /// Velocidad relativa, m/s: √(cm² + u²). Sin prerrotación.
+    pub w: f64,
+}
+
+/// w2/w1 de cada fibra (criterio de de Haller). `None` si esa entrada no
+/// tiene radio: un cubo degenerado no es una fibra.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DeHaller {
+    pub hub: Option<f64>,
+    pub mean: Option<f64>,
+    pub shroud: Option<f64>,
 }
 
 /// Resultado del diseño preliminar.
@@ -202,7 +215,9 @@ pub struct DesignResult {
     pub u1: Quantity,
     /// Velocidad relativa a la entrada, en D1: `w1 = √(cm0² + u1²)`.
     pub w1: Quantity,
-    /// Velocidad relativa a la salida: `w2 = √(cm2² + (u2 − cu2)²)`.
+    /// Velocidad relativa del triángulo que dimensiona:
+    /// `w2 = √(cm2² + (u2 − cu2)²)`, con el γ promediado de cubo y tapa.
+    /// El criterio de de Haller usa el w de cada fibra, no este.
     pub w2: Quantity,
     /// Ángulo del álabe a la entrada en la tapa, rad (`design.blade_inlet_angle`).
     /// Es [`Self::inlet_shroud`]. La línea media 2D usa este ángulo.
@@ -268,6 +283,9 @@ pub struct DesignResult {
     /// Salida del cubo. Comparte cu·r con [`Self::outlet_shroud`] cuando
     /// `matched` es verdadero en las dos.
     pub outlet_hub: OutletSpan,
+    /// Salida de la fibra que parte el área del ojo. En el radial comparte
+    /// r2 con las otras. Su γ es el de su ε, no el promedio que dimensiona.
+    pub outlet_mean: OutletSpan,
     /// Salida de la tapa.
     pub outlet_shroud: OutletSpan,
     /// Caudal en que la altura teórica se anula, en fracción de Qd
@@ -302,6 +320,15 @@ impl DesignResult {
     /// Anillos y agujeros reales, si la carcasa los declara.
     pub fn leakage_data(&self) -> Option<&CasingLeakage> {
         self.casing.as_ref()?.leakage.as_ref()
+    }
+
+    /// w2/w1 de cubo, fibra media y tapa. Cada salida usa su propio γ.
+    pub fn de_haller(&self) -> DeHaller {
+        DeHaller {
+            hub: span_de_haller(self.outlet_hub.w, &self.inlet_hub),
+            mean: span_de_haller(self.outlet_mean.w, &self.inlet_mean),
+            shroud: span_de_haller(self.outlet_shroud.w, &self.inlet_shroud),
+        }
     }
 }
 
@@ -368,7 +395,11 @@ pub struct ParamSpec {
 /// - v0.9: el motor sigue a Gülich donde la auditoría lo vio apartarse
 ///   (`docs/validation/formula-audit.md`): un solo ηv, garganta y Qc, anillo
 ///   laminar, rugosidad, Z entre 5 y 7, avisos de entrada y carga del álabe.
-pub const METHOD: &str = "end_suction_v0.9";
+/// - v0.10: η(Q) y P(Q) salen del balance de pérdidas anclado al punto de
+///   diseño (Gülich ec. 4.14, fuga fija, disco fijo, recirculación ec. 4.11
+///   y la diferencia de deceleración de la voluta). H(Q) no cambia. Sube
+///   `p_max`.
+pub const METHOD: &str = "end_suction_v0.10";
 
 /// Métodos anteriores que `recalc` sabe migrar a [`METHOD`].
 pub const LEGACY_METHODS: &[&str] = &[
@@ -380,6 +411,7 @@ pub const LEGACY_METHODS: &[&str] = &[
     "end_suction_v0.6",
     "end_suction_v0.7",
     "end_suction_v0.8",
+    "end_suction_v0.9",
 ];
 
 /// Parámetros que genera o consume el método [`METHOD`].
@@ -2253,6 +2285,7 @@ fn outlet_span(
             angular_momentum: momentum,
             radius_ratio: eps,
             matched: reached,
+            w: shared.cm2.hypot(u - cu),
         })
     };
 
@@ -2296,11 +2329,13 @@ fn outlet_spans(
     registry: &Registry,
     shared: &SpanShared<'_>,
     hub_eps: f64,
+    mean_eps: f64,
     shroud_eps: f64,
-) -> Result<(OutletSpan, OutletSpan), DesignError> {
+) -> Result<(OutletSpan, OutletSpan, OutletSpan), DesignError> {
     let radius = shared.d2 / 2.0;
     Ok((
         outlet_span(registry, shared, hub_eps, radius)?,
+        outlet_span(registry, shared, mean_eps, radius)?,
         outlet_span(registry, shared, shroud_eps, radius)?,
     ))
 }
@@ -2659,6 +2694,7 @@ fn inlet_span(
         u,
         cm,
         radius: diameter / 2.0,
+        w: cm.hypot(u),
     }
 }
 
@@ -3743,7 +3779,12 @@ fn design_once(
     } else {
         0.0
     };
-    let (outlet_hub, outlet_shroud) = outlet_spans(
+    let mean_eps = if d2.si > 0.0 {
+        (d_mean / d2.si).clamp(0.0, 0.999)
+    } else {
+        0.0
+    };
+    let (outlet_hub, outlet_mean, outlet_shroud) = outlet_spans(
         &registry,
         &SpanShared {
             context: &slip_context,
@@ -3758,6 +3799,7 @@ fn design_once(
             equalize: nq > CYLINDRICAL_BLADE_MAX_NQ && options.beta2_rad.is_none(),
         },
         hub_eps,
+        mean_eps,
         radius_ratio,
     )?;
     let mut result = DesignResult {
@@ -3821,6 +3863,7 @@ fn design_once(
         slip,
         cu2,
         outlet_hub,
+        outlet_mean,
         outlet_shroud,
         zero_head_flow_ratio,
         head_slope,
@@ -4443,6 +4486,69 @@ pub fn stored_si_matches(expected: f64, actual: f64) -> bool {
     (expected - actual).abs() <= 1e-4 * scale
 }
 
+/// w2/w1 de una fibra. El cubo sin radio (el mismo umbral que la entrada) no cuenta.
+fn span_de_haller(outlet_w: f64, inlet: &InletSpan) -> Option<f64> {
+    if inlet.radius <= 1.0e-4 || inlet.w <= 1.0e-9 {
+        None
+    } else {
+        Some(outlet_w / inlet.w)
+    }
+}
+
+fn de_haller_warning(ratios: DeHaller) -> Option<String> {
+    let slow = [
+        ("cubo", ratios.hub),
+        ("fibra media", ratios.mean),
+        ("tapa", ratios.shroud),
+    ]
+    .into_iter()
+    .filter_map(|(name, ratio)| {
+        ratio.and_then(|ratio| (ratio < DE_HALLER_MIN).then_some((name, ratio)))
+    })
+    .collect::<Vec<_>>();
+    if slow.is_empty() {
+        return None;
+    }
+    let which = join_spanish(
+        &slow
+            .iter()
+            .map(|(name, ratio)| fiber_de_haller_phrase(name, *ratio))
+            .collect::<Vec<_>>(),
+    );
+    let listed = [
+        ("cubo", ratios.hub),
+        ("fibra media", ratios.mean),
+        ("tapa", ratios.shroud),
+    ]
+    .into_iter()
+    .filter_map(|(name, ratio)| ratio.map(|ratio| format!("{name} {ratio:.2}")))
+    .collect::<Vec<_>>()
+    .join(", ");
+    Some(format!(
+        "w2/w1 {which} por debajo de {DE_HALLER_MIN} (criterio de de Haller): \
+         riesgo de desprendimiento en el rodete. Fibras: {listed}"
+    ))
+}
+
+fn fiber_de_haller_phrase(name: &str, ratio: f64) -> String {
+    let of = match name {
+        "cubo" => "del cubo",
+        "fibra media" => "de la fibra media",
+        "tapa" => "de la tapa",
+        other => other,
+    };
+    format!("{of} ({ratio:.2})")
+}
+
+fn join_spanish(parts: &[String]) -> String {
+    match parts {
+        [] => String::new(),
+        [one] => one.clone(),
+        [first, second] => format!("{first} y {second}"),
+        [rest @ .., last] => format!("{} y {last}", rest.join(", ")),
+    }
+}
+
 fn diagnostics_for(
     result: &DesignResult,
     input: &DesignInput,
@@ -4808,18 +4914,10 @@ fn diagnostics_for(
         diagnostics.push(Diagnostic::info("HM-DES-024", message).with_hint(hint));
     }
 
-    let deceleration = result.w2.si / result.w1.si;
-    if deceleration < DE_HALLER_MIN {
-        diagnostics.push(
-            Diagnostic::warning(
-                "HM-DES-014",
-                format!(
-                    "w2/w1 = {deceleration:.2} por debajo de {DE_HALLER_MIN} (criterio de de Haller): \
-                     riesgo de desprendimiento en el rodete"
-                ),
-            )
-            .with_hint("Reduce la deceleración: revisa β2, el diámetro de entrada o el coeficiente de caudal."),
-        );
+    if let Some(message) = de_haller_warning(result.de_haller()) {
+        diagnostics.push(Diagnostic::warning("HM-DES-014", message).with_hint(
+            "Reduce la deceleración: revisa β2, el diámetro de entrada o el coeficiente de caudal.",
+        ));
     }
 
     let loading_limit = (1.0 + BLADE_LOADING_MARGIN) * blade_loading_allowable(result.nq);

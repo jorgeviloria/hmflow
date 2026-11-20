@@ -240,7 +240,7 @@ pub const CODES: &[CodeInfo] = &[
     active(
         "HM-DES-014",
         Warning,
-        "w2/w1 por debajo de 0,7 (de Haller).",
+        "w2/w1 de alguna fibra por debajo de 0,7 (de Haller).",
     ),
     active(
         "HM-DES-015",

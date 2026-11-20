@@ -533,11 +533,32 @@ fn wide_blade_angles_inside_gulich_range_are_accepted() {
 fn de_haller_ratio_is_reported() {
     let input = input("120 m3/h", "45 m", "2900 rpm");
     let result = design(&input).unwrap();
-    let ratio = result.w2.si / result.w1.si;
-    assert!(ratio > 0.7, "w2/w1 = {ratio}");
+    let haller = result.de_haller();
+    let (hub, mean, shroud) = (
+        haller.hub.expect("cubo"),
+        haller.mean.expect("media"),
+        haller.shroud.expect("tapa"),
+    );
+    close(result.inlet_shroud.w, result.w1.si, 1e-12);
+    close(
+        result.outlet_shroud.w,
+        result.cm2.si.hypot(result.u2.si - result.outlet_shroud.cu),
+        1e-12,
+    );
+    close(
+        shroud,
+        result.outlet_shroud.w / result.inlet_shroud.w,
+        1e-12,
+    );
+    close(mean, result.outlet_mean.w / result.inlet_mean.w, 1e-12);
+    close(hub, result.outlet_hub.w / result.inlet_hub.w, 1e-12);
+    assert!(
+        hub > mean && mean > shroud && shroud > 0.7,
+        "cubo {hub}, media {mean}, tapa {shroud}"
+    );
     assert!(!has(&result, "HM-DES-014"));
 
-    // c0 = 2,2 m/s agranda el ojo y w2/w1 baja de 0,7. Más lento (c0 = 1 m/s)
+    // c0 = 2,2 m/s agranda el ojo y la tapa baja de 0,7. Más lento (c0 = 1 m/s)
     // deja d1/d2 tan alto que el kw de Wiesner ya no alcanza la altura.
     let slow = design_with_options(
         &input,
@@ -547,9 +568,35 @@ fn de_haller_ratio_is_reported() {
         },
     )
     .unwrap();
-    let ratio = slow.w2.si / slow.w1.si;
-    assert!(ratio < 0.7, "w2/w1 = {ratio}");
+    let slow_haller = slow.de_haller();
+    let slow_shroud = slow_haller.shroud.expect("tapa");
+    assert!(slow_shroud < 0.7, "tapa {slow_shroud}");
     assert!(has(&slow, "HM-DES-014"));
+    let note = slow
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "HM-DES-014")
+        .unwrap();
+    assert!(note.message.contains("de la tapa"), "{}", note.message);
+    assert!(note.message.contains("Fibras:"), "{}", note.message);
+    if slow_haller.hub.is_some_and(|ratio| ratio >= 0.7) {
+        assert!(!note.message.contains("del cubo"), "{}", note.message);
+    }
+}
+
+#[test]
+fn de_haller_above_nq_40_follows_each_fibers_slip() {
+    let result = design(&input("1500 m3/h", "15 m", "1450 rpm")).unwrap();
+    assert!(result.nq > 40.0);
+    assert!(result.outlet_hub.matched && result.outlet_mean.matched);
+    let haller = result.de_haller();
+    let hub = haller.hub.expect("cubo");
+    let shroud = haller.shroud.expect("tapa");
+    close(result.outlet_hub.cu, result.outlet_shroud.cu, 1e-4);
+    assert!(
+        hub > shroud,
+        "con el mismo cu la tapa decelera más: cubo {hub}, tapa {shroud}"
+    );
 }
 
 #[test]

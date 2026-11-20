@@ -151,6 +151,23 @@ fn every_value_is_coherent_si() {
 }
 
 #[test]
+fn report_lists_de_haller_per_fiber() {
+    let input = input();
+    let result = design(&input).unwrap();
+    let report = DesignReport::new(&input, &result, 0, Vec::new());
+    let haller = result.de_haller();
+    for (name, ratio) in [
+        ("de_haller_hub", haller.hub),
+        ("de_haller_mean", haller.mean),
+        ("de_haller_shroud", haller.shroud),
+    ] {
+        let ratio = ratio.unwrap_or_else(|| panic!("{name}"));
+        assert!((report.results[name].value - ratio).abs() < 1e-12, "{name}");
+        assert_eq!(report.results[name].unit, "1");
+    }
+}
+
+#[test]
 fn results_use_the_hmf_parameter_names() {
     let input = input();
     let result = design(&input).unwrap();

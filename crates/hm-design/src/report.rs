@@ -391,6 +391,16 @@ impl DesignReport {
         ] {
             results.insert(name.to_string(), Measure::new(value, unit));
         }
+        let haller = result.de_haller();
+        for (name, ratio) in [
+            ("de_haller_hub", haller.hub),
+            ("de_haller_mean", haller.mean),
+            ("de_haller_shroud", haller.shroud),
+        ] {
+            if let Some(ratio) = ratio {
+                results.insert(name.to_string(), Measure::new(ratio, "1"));
+            }
+        }
 
         let casing = result.casing.as_ref().map(ReportCasing::new);
 

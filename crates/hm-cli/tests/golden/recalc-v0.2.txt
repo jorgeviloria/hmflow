@@ -7,6 +7,8 @@ $ hmflow-cli recalc v0.2.hmf
         sugerencia: Esto no demuestra por sí solo una bomba inestable: la parábola junta un H0 estadístico con una pendiente geométrica.
 [Warning] HM-DES-023: lengua de la voluta en dz/d2 = 1.040, por debajo del 1.109 de Gülich (tabla 10.2): riesgo de pulsaciones de presión
         sugerencia: Aumenta k3 o déjalo sin fijar para que tome el valor de Gülich.
+[Info] HM-DES-052: ángulo de flujo a la entrada β1' = atan(cm0/u1) = 7.5°, fuera de 12..17°. Esa banda es la recomendación de aspiración del manual público; no es una ecuación de Gülich
+        sugerencia: No redimensiona el ojo. Para moverlo fija c0, cm0, J o nss.
 [Info] HM-DES-006: NPSHa supera el necesario (Gülich 2020, tabla 6.2) en al menos 9.74 m en la región preferente (0.7..1.2 Qd)
 [Warning] HM-DES-013: `phi`, `c0`, `cm0`, `J` no coinciden con la selección del motor para nq = 30.47; puede venir de otro punto de operación
         sugerencia: Usa `hmflow-cli recalc --reselect <archivo>` para volver a la selección del motor en este punto, o márcalas como locked si son decisiones tuyas.
@@ -18,7 +20,7 @@ $ hmflow-cli recalc v0.2.hmf
   `volute_wrap_deg` no estaba en el proyecto; se usó 0 deg
   `incidence_deg` no estaba en el proyecto; se usó 2 deg
   `eta_m`: 0.96 → 0.985606414431 (desde end_suction_v0.4 no incluye el rozamiento de discos)
-  método migrado de end_suction_v0.2 a end_suction_v0.9
+  método migrado de end_suction_v0.2 a end_suction_v0.10
 recalculado v0.2.hmf
 # stderr
 # status
@@ -33,7 +35,7 @@ name = "referencia-v0.2"
 pump_type = "end_suction"
 stages = 1
 standard = "ISO 2858"
-method = "end_suction_v0.9"
+method = "end_suction_v0.10"
 
 [operating]
 Q = "120 m3/h"
@@ -211,7 +213,7 @@ value = "1558.88573995 W"
 [params.p_max]
 mode = "auto"
 formula = "design.max_power"
-value = "19192.9216173 W"
+value = "20596.6998017 W"
 
 [params.p_mech_loss]
 mode = "auto"

@@ -1,7 +1,7 @@
 //! Despacho del análisis según el tipo de bomba.
 //!
 //! El `match` de aquí es la costura del segundo tipo. Hoy solo end-suction
-//! tiene motor (`end_suction_v0.9`); el resto es `Unsupported`.
+//! tiene motor (`end_suction_v0.10`); el resto es `Unsupported`.
 
 use hm_core::{Diagnostics, PumpType};
 use hm_design::geometry::geometry;

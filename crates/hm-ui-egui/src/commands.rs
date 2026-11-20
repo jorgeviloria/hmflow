@@ -920,7 +920,7 @@ mod tests {
         let mut app = app();
         let fixture = std::path::Path::new(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../hm-project/tests/fixtures/end_suction_v0.9.hmf"
+            "/../hm-project/tests/fixtures/end_suction_v0.10.hmf"
         ));
         app.recovery = Some(fixture.to_path_buf());
         execute(&mut app, "app.recover", json!({})).unwrap();

@@ -2294,9 +2294,9 @@ mod tests {
         super::case_from_inputs(inputs, &Basis::default())
     }
 
-    /// Fixture v0.9 con el rodete real de la nota: seis álabes y su φ.
+    /// Fixture del método actual con el rodete real de la nota: seis álabes y su φ.
     fn opened_with_selections() -> (Project, OpenedFile) {
-        let mut project = load("end_suction_v0.9.hmf");
+        let mut project = load("end_suction_v0.10.hmf");
         for (name, value) in [("blade_count", "6"), ("phi", "0.0785")] {
             project.params.insert(
                 name.into(),
@@ -2361,7 +2361,7 @@ mod tests {
 
     #[test]
     fn a_locked_density_is_on_screen_whatever_the_temperature() {
-        let mut project = load("end_suction_v0.9.hmf");
+        let mut project = load("end_suction_v0.10.hmf");
         project.params.insert(
             "rho".into(),
             Param::Locked {
@@ -2388,7 +2388,7 @@ mod tests {
 
     #[test]
     fn a_file_without_written_density_uses_the_water_of_the_box() {
-        let opened = open_file(&fixture("end_suction_v0.9.hmf")).unwrap();
+        let opened = open_file(&fixture("end_suction_v0.10.hmf")).unwrap();
         let basis = Basis {
             density: None,
             ..opened.basis
@@ -2413,7 +2413,7 @@ mod tests {
 
     #[test]
     fn case_to_inputs_copies_the_texts() {
-        let project = load("end_suction_v0.9.hmf");
+        let project = load("end_suction_v0.10.hmf");
         let case = hm_engine::case_from_project(&project).unwrap();
         let inputs = case_to_inputs(&case);
 
@@ -2441,7 +2441,7 @@ mod tests {
 
     #[test]
     fn temperature_shows_degrees_celsius() {
-        let mut project = load("end_suction_v0.9.hmf");
+        let mut project = load("end_suction_v0.10.hmf");
         project.operating.temperature = "80 degC".into();
         let mut case = hm_engine::case_from_project(&project).unwrap();
         assert_eq!(case_to_inputs(&case).temperature_c, "80");
@@ -2462,7 +2462,7 @@ mod tests {
 
     #[test]
     fn open_fixture_fills_the_boxes_and_computes() {
-        let path = fixture("end_suction_v0.9.hmf");
+        let path = fixture("end_suction_v0.10.hmf");
         let opened = open_file(&path).unwrap();
 
         assert_eq!(opened.inputs.q, "120 m3/h");
@@ -2480,7 +2480,7 @@ mod tests {
 
     #[test]
     fn a_file_without_installation_can_switch_to_it() {
-        let opened = open_file(&fixture("end_suction_v0.9.hmf")).unwrap();
+        let opened = open_file(&fixture("end_suction_v0.10.hmf")).unwrap();
         assert_eq!(opened.inputs.suction_pressure, "1 atm");
         let inputs = Inputs {
             intake: IntakeMode::Installation,
@@ -2492,7 +2492,7 @@ mod tests {
 
     #[test]
     fn a_rejected_file_returns_its_reason() {
-        let mut project = load("end_suction_v0.9.hmf");
+        let mut project = load("end_suction_v0.10.hmf");
         project.operating.fluid = "aceite".into();
         let path = std::env::temp_dir().join("hmflow-abrir-aceite.hmf");
         project.save(&path).unwrap();
@@ -2500,7 +2500,7 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         assert_eq!(error, "esta interfaz solo edita proyectos de agua");
 
-        let mut project = load("end_suction_v0.9.hmf");
+        let mut project = load("end_suction_v0.10.hmf");
         project.design.method = "end_suction_v9.9".into();
         let path = std::env::temp_dir().join("hmflow-abrir-metodo.hmf");
         project.save(&path).unwrap();

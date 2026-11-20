@@ -96,7 +96,7 @@ name = "override"
 pump_type = "end_suction"
 stages = 1
 standard = "ISO 2858"
-method = "end_suction_v0.9"
+method = "end_suction_v0.10"
 
 [operating]
 Q = "120 m3/h"
@@ -371,7 +371,7 @@ const SCENARIOS: &[Scenario] = &[
     recalc_case!("recalc-v0.2", "end_suction_v0.2.hmf", "v0.2.hmf"),
     Scenario {
         name: "check-ref",
-        fixtures: &[("end_suction_v0.9.hmf", "reference.hmf")],
+        fixtures: &[("end_suction_v0.10.hmf", "reference.hmf")],
         files: NONE_FILES,
         commands: &[CommandSpec {
             args: &["check", "reference.hmf"],
@@ -451,7 +451,7 @@ const SCENARIOS: &[Scenario] = &[
     },
     Scenario {
         name: "curve-points",
-        fixtures: &[("end_suction_v0.9.hmf", "ref.hmf")],
+        fixtures: &[("end_suction_v0.10.hmf", "ref.hmf")],
         files: NONE_FILES,
         commands: &[
             CommandSpec {

@@ -143,7 +143,7 @@ fn report_and_analysis_agree() {
         assert_agrees(&report, &analysis);
     }
 
-    let project = fixture("end_suction_v0.9.hmf");
+    let project = fixture("end_suction_v0.10.hmf");
     let analysis = analyze(&case_from_project(&project).unwrap(), points()).unwrap();
     let report = report(&project, points()).unwrap();
     assert_agrees(&report, &analysis);
@@ -366,7 +366,7 @@ fn new_project_rejects_a_case_that_is_not_the_one_analyzed() {
 /// visor y que se exporta.
 #[test]
 fn the_plan_is_the_plan_of_the_analysis() {
-    let project = fixture("end_suction_v0.9.hmf");
+    let project = fixture("end_suction_v0.10.hmf");
     let analysis = analyze(&case_from_project(&project).unwrap(), points()).unwrap();
     let expected = hm_design::plan::plan_model(
         &analysis.result,
@@ -404,7 +404,7 @@ fn the_plan_refuses_what_the_report_refuses() {
 /// El meridiano del proyecto es el del análisis, como la planta.
 #[test]
 fn the_meridian_is_the_meridian_of_the_analysis() {
-    let project = fixture("end_suction_v0.9.hmf");
+    let project = fixture("end_suction_v0.10.hmf");
     let analysis = analyze(&case_from_project(&project).unwrap(), points()).unwrap();
     let expected = hm_design::meridian::meridional_model(&analysis.result).unwrap();
     assert_eq!(hm_engine::meridian(&project).unwrap(), expected);
@@ -419,7 +419,7 @@ fn the_meridian_is_the_meridian_of_the_analysis() {
 /// La Bézier del borde de ataque de `[meridian]` llega al corte.
 #[test]
 fn the_edge_bezier_of_the_project_reaches_the_section() {
-    let mut project = fixture("end_suction_v0.9.hmf");
+    let mut project = fixture("end_suction_v0.10.hmf");
     let straight = hm_engine::meridian(&project).unwrap();
     project.meridian = Some(hm_project::Meridian {
         edge: hm_project::MeridianEdge {
@@ -443,7 +443,7 @@ fn the_edge_bezier_of_the_project_reaches_the_section() {
 /// cruzan son un error.
 #[test]
 fn the_meridian_reads_the_edits() {
-    let mut project = fixture("end_suction_v0.9.hmf");
+    let mut project = fixture("end_suction_v0.10.hmf");
     let analysis = analyze(&case_from_project(&project).unwrap(), points()).unwrap();
     project.meridian = Some(hm_project::Meridian {
         shroud: hm_project::MeridianWall {

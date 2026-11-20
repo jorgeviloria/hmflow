@@ -17,7 +17,7 @@ $ hmflow-cli recalc v0.8.hmf
   `volute_channels` no estaba en el proyecto; se usó 1
   `volute_wrap_deg` no estaba en el proyecto; se usó 0 deg
   `incidence_deg` no estaba en el proyecto; se usó 2 deg
-  método migrado de end_suction_v0.8 a end_suction_v0.9
+  método migrado de end_suction_v0.8 a end_suction_v0.10
 recalculado v0.8.hmf
 # stderr
 # status
@@ -32,7 +32,7 @@ name = "referencia-v0.8"
 pump_type = "end_suction"
 stages = 1
 standard = "ISO 2858"
-method = "end_suction_v0.9"
+method = "end_suction_v0.10"
 
 [operating]
 Q = "120 m3/h"
@@ -210,7 +210,7 @@ value = "1558.88573995 W"
 [params.p_max]
 mode = "auto"
 formula = "design.max_power"
-value = "19192.9216173 W"
+value = "20576.3681746 W"
 
 [params.p_mech_loss]
 mode = "auto"

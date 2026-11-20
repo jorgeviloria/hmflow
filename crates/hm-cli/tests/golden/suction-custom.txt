@@ -7,8 +7,8 @@ Diseño preliminar end-suction OH1/OH2
   D0 = 0.1009 m   D1 = 0.1049 m   B1 = 0.0243 m
   D2 = 0.2000 m   B2 = 0.0179 m   u2 = 30.37 m/s
   eta_h = 0.904   eta_v = 0.981   eta = 0.842
-  P_hyd = 12503 W   P_eje = 14858 W   P_max = 16343 W
-  T = 48.92 N*m   T_max = 53.82 N*m
+  P_hyd = 12503 W   P_eje = 14858 W   P_max = 17511 W
+  T = 48.92 N*m   T_max = 57.66 N*m
   NPSHr_d = 3.78 m   H0 = 53.65 m   Hth = 0 en 2.72·Qd   pendiente H/Hd en Qd -0.582
   Voluta: R3 = 0.1109 m   B3 = 0.0279 m   C3 = 16.35 m/s
   A360 = 0.002548 m2   D360 = 0.0627 m   R4 = 0.1422 m
@@ -18,10 +18,10 @@ Diseño preliminar end-suction OH1/OH2
   Pérdidas Gülich: discos PRR/Pu 0.044   ηh estadístico 0.904 (dimensionado 0.904)   ηv 0.981   ηm 0.986   → η 0.842
   Álabe: β1B = 20.4 deg   envolvimiento = 103.5 deg
   Salida: lengua dz/d2 = 1.109   DN 65   difusor ≥ 0.031 m (2.1 deg)
-  Eje: ds ≥ 23.0 mm (torsión, τ = 22.5 MPa)   cubo ≈ 28.8 mm
-  Empuje radial (voluta simple): 611 N cerrada   156 N diseño   195 N a 1.2·Qd   axial ≈ 2100..2699 N
+  Eje: ds ≥ 23.5 mm (torsión, τ = 22.5 MPa)   cubo ≈ 29.4 mm
+  Empuje radial (voluta simple): 611 N cerrada   156 N diseño   195 N a 1.2·Qd   axial ≈ 2091..2689 N
   Espesores: álabe e = 3.2 mm   salida 1.6 mm   tapas 4.0 mm   holgura anillo Δd = 0.41 mm
-  Motor: 14.86 kW × 1.25 (API 610) = 18.57 kW → 22 kW (IEC)   máx. curva 15.77 kW
+  Motor: 14.86 kW × 1.25 (API 610) = 18.57 kW → 22 kW (IEC)   máx. curva 17.51 kW
   NPSHa de la instalación = 13.06 m
 [Info] HM-DES-017: H0/Hd = 1.19, por debajo del 1.2 que Gülich recomienda con nq < 40 (p. 403): curva Q-H plana
         sugerencia: Si hace falta una curva más estable, reduce ψ o estrecha la voluta.
@@ -48,7 +48,7 @@ name = "suction-custom"
 pump_type = "end_suction"
 stages = 1
 standard = "ISO 2858"
-method = "end_suction_v0.9"
+method = "end_suction_v0.10"
 
 [operating]
 Q = "120 m3/h"
@@ -231,7 +231,7 @@ value = "1327.43695573 W"
 [params.p_max]
 mode = "auto"
 formula = "design.max_power"
-value = "16343.3359883 W"
+value = "17510.8641757 W"
 
 [params.p_mech_loss]
 mode = "auto"
@@ -316,7 +316,7 @@ $ hmflow-cli report suction-custom.hmf --curve-points 11
 {
   "format": "hmflow.design-report",
   "version": 2,
-  "method": "end_suction_v0.9",
+  "method": "end_suction_v0.10",
   "input": {
     "H": {
       "value": 45.0,
@@ -398,6 +398,26 @@ $ hmflow-cli report suction-custom.hmf --curve-points 11
       "value": 0.0279361142505,
       "unit": "m"
     },
+    "beta1_hub": {
+      "value": 0.981571904305,
+      "unit": "rad"
+    },
+    "beta1_mean": {
+      "value": 0.465192341741,
+      "unit": "rad"
+    },
+    "beta1_shroud": {
+      "value": 0.355264926206,
+      "unit": "rad"
+    },
+    "beta2_hub": {
+      "value": 0.328698540245,
+      "unit": "rad"
+    },
+    "beta2_shroud": {
+      "value": 0.328698540245,
+      "unit": "rad"
+    },
     "c3": {
       "value": 16.3538214362,
       "unit": "m/s"
@@ -425,6 +445,18 @@ $ hmflow-cli report suction-custom.hmf --curve-points 11
     "d360": {
       "value": 0.0626516478042,
       "unit": "m"
+    },
+    "de_haller_hub": {
+      "value": 2.39781103724,
+      "unit": "1"
+    },
+    "de_haller_mean": {
+      "value": 1.17547863589,
+      "unit": "1"
+    },
+    "de_haller_shroud": {
+      "value": 0.886132266383,
+      "unit": "1"
     },
     "dn": {
       "value": 101.556119099,
@@ -467,7 +499,7 @@ $ hmflow-cli report suction-custom.hmf --curve-points 11
       "unit": "W"
     },
     "p_max": {
-      "value": 16343.3359883,
+      "value": 17510.8641757,
       "unit": "W"
     },
     "p_mech_loss": {
@@ -507,7 +539,7 @@ $ hmflow-cli report suction-custom.hmf --curve-points 11
       "unit": "N*m"
     },
     "torque_max": {
-      "value": 53.8163319135,
+      "value": 57.6608398214,
       "unit": "N*m"
     },
     "u1": {
@@ -702,11 +734,11 @@ $ hmflow-cli report suction-custom.hmf --curve-points 11
         "unit": "m"
       },
       "eta": {
-        "value": 0.594138283897,
+        "value": 0.56842904248,
         "unit": "1"
       },
       "p_shaft": {
-        "value": 7679.71473847,
+        "value": 8027.05737134,
         "unit": "W"
       },
       "npshr": {
@@ -724,11 +756,11 @@ $ hmflow-cli report suction-custom.hmf --curve-points 11
         "unit": "m"
       },
       "eta": {
-        "value": 0.659779624044,
+        "value": 0.631696590274,
         "unit": "1"
       },
       "p_shaft": {
-        "value": 9163.93658788,
+        "value": 9571.33334231,
         "unit": "W"
       },
       "npshr": {
@@ -746,11 +778,11 @@ $ hmflow-cli report suction-custom.hmf --curve-points 11
         "unit": "m"
       },
       "eta": {
-        "value": 0.715322296476,
+        "value": 0.684127890145,
         "unit": "1"
       },
       "p_shaft": {
-        "value": 10431.644197,
+        "value": 10907.2993376,
         "unit": "W"
       },
       "npshr": {
@@ -768,11 +800,11 @@ $ hmflow-cli report suction-custom.hmf --curve-points 11
         "unit": "m"
       },
       "eta": {
-        "value": 0.760766301194,
+        "value": 0.737867546629,
         "unit": "1"
       },
       "p_shaft": {
-        "value": 11542.2789507,
+        "value": 11900.4784866,
         "unit": "W"
       },
       "npshr": {
@@ -790,11 +822,11 @@ $ hmflow-cli report suction-custom.hmf --curve-points 11
         "unit": "m"
       },
       "eta": {
-        "value": 0.796111638196,
+        "value": 0.784631138055,
         "unit": "1"
       },
       "p_shaft": {
-        "value": 12528.2471621,
+        "value": 12711.5569191,
         "unit": "W"
       },
       "npshr": {
@@ -812,11 +844,11 @@ $ hmflow-cli report suction-custom.hmf --curve-points 11
         "unit": "m"
       },
       "eta": {
-        "value": 0.821358307483,
+        "value": 0.819605013539,
         "unit": "1"
       },
       "p_shaft": {
-        "value": 13406.3834197,
+        "value": 13435.0622717,
         "unit": "W"
       },
       "npshr": {
@@ -834,11 +866,11 @@ $ hmflow-cli report suction-custom.hmf --curve-points 11
         "unit": "m"
       },
       "eta": {
-        "value": 0.836506309056,
+        "value": 0.839474700784,
         "unit": "1"
       },
       "p_shaft": {
-        "value": 14183.2727331,
+        "value": 14133.1205256,
         "unit": "W"
       },
       "npshr": {
@@ -878,11 +910,11 @@ $ hmflow-cli report suction-custom.hmf --curve-points 11
         "unit": "m"
       },
       "eta": {
-        "value": 0.838610198163,
+        "value": 0.824360488504,
         "unit": "1"
       },
       "p_shaft": {
-        "value": 15381.9098439,
+        "value": 15647.7980716,
         "unit": "W"
       },
       "npshr": {
@@ -900,11 +932,11 @@ $ hmflow-cli report suction-custom.hmf --curve-points 11
         "unit": "m"
       },
       "eta": {
-        "value": 0.829773863912,
+        "value": 0.787891166567,
         "unit": "1"
       },
       "p_shaft": {
-        "value": 15694.6103245,
+        "value": 16528.9039961,
         "unit": "W"
       },
       "npshr": {
@@ -922,11 +954,11 @@ $ hmflow-cli report suction-custom.hmf --curve-points 11
         "unit": "m"
       },
       "eta": {
-        "value": 0.815046640161,
+        "value": 0.733537121816,
         "unit": "1"
       },
       "p_shaft": {
-        "value": 15759.6734653,
+        "value": 17510.8641757,
         "unit": "W"
       },
       "npshr": {
@@ -1433,7 +1465,7 @@ $ hmflow-cli report suction-custom.hmf --curve-points 11
   },
   "mechanics": {
     "shaft_torque": {
-      "value": 53.8163319135,
+      "value": 57.6608398214,
       "unit": "N*m"
     },
     "shaft_shear_stress": {
@@ -1441,11 +1473,11 @@ $ hmflow-cli report suction-custom.hmf --curve-points 11
       "unit": "Pa"
     },
     "shaft_min_diameter": {
-      "value": 0.0230091492769,
+      "value": 0.023544502517,
       "unit": "m"
     },
     "hub_diameter": {
-      "value": 0.0287614365961,
+      "value": 0.0294306281462,
       "unit": "m"
     },
     "radial_volute": "simple",
@@ -1478,15 +1510,15 @@ $ hmflow-cli report suction-custom.hmf --curve-points 11
       "unit": "m"
     },
     "shaft_seal_diameter": {
-      "value": 0.0287614365961,
+      "value": 0.0294306281462,
       "unit": "m"
     },
     "axial_thrust_low": {
-      "value": 2099.51783865,
+      "value": 2091.48712294,
       "unit": "N"
     },
     "axial_thrust_high": {
-      "value": 2699.38007827,
+      "value": 2689.05487236,
       "unit": "N"
     },
     "blade_thickness_ratio": {
@@ -1526,7 +1558,7 @@ $ hmflow-cli report suction-custom.hmf --curve-points 11
       "unit": "W"
     },
     "curve_max_power": {
-      "value": 15768.7835613,
+      "value": 17510.8641757,
       "unit": "W"
     }
   },

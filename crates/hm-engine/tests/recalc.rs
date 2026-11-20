@@ -69,7 +69,7 @@ fn moved_duty_project() -> Project {
 #[test]
 fn recalc_migrates_a_v08_project() {
     // El .hmf de referencia de la v0.8, con A y J manuales. `recalc`
-    // lo lleva a la v0.9 y conserva las selecciones manuales.
+    // lo lleva al método actual y conserva las selecciones manuales.
     let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../hm-project/tests/fixtures/end_suction_v0.8.hmf");
     let before = Project::load(&fixture).unwrap();
@@ -77,7 +77,7 @@ fn recalc_migrates_a_v08_project() {
 
     let done = recalc(before.clone(), false).unwrap();
 
-    assert_eq!(done.project.design.method, "end_suction_v0.9");
+    assert_eq!(done.project.design.method, "end_suction_v0.10");
     assert_eq!(
         format!("{:?}", done.project.params["J"]),
         format!("{:?}", before.params["J"])

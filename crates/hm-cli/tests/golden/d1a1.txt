@@ -7,8 +7,8 @@ Diseño preliminar end-suction OH1/OH2
   D0 = 0.0926 m   D1 = 0.0945 m   B1 = 0.0227 m
   D2 = 0.1794 m   B2 = 0.0166 m   u2 = 16.90 m/s
   eta_h = 0.890   eta_v = 0.982   eta = 0.820
-  P_hyd = 2161 W   P_eje = 2636 W   P_max = 2900 W
-  T = 13.99 N*m   T_max = 15.38 N*m
+  P_hyd = 2161 W   P_eje = 2636 W   P_max = 3131 W
+  T = 13.99 N*m   T_max = 16.61 N*m
   NPSHr_d = 1.20 m   H0 = 16.55 m   Hth = 0 en 2.77·Qd   pendiente H/Hd en Qd -0.566
   Voluta: R3 = 0.0996 m   B3 = 0.0256 m   C3 = 9.17 m/s
   A360 = 0.002182 m2   D360 = 0.0580 m   R4 = 0.1286 m
@@ -18,10 +18,10 @@ Diseño preliminar end-suction OH1/OH2
   Pérdidas Gülich: discos PRR/Pu 0.047   ηh estadístico 0.890 (dimensionado 0.890)   ηv 0.982   ηm 0.978   → η 0.820
   Álabe: β1B = 20.8 deg   envolvimiento = 98.8 deg
   Salida: lengua dz/d2 = 1.110   DN 65   difusor ≥ 0.029 m (6.9 deg)
-  Eje: ds ≥ 15.2 mm (torsión, τ = 22.5 MPa)   cubo ≈ 18.9 mm
-  Empuje radial (voluta simple): 192 N cerrada   47 N diseño   59 N a 1.2·Qd   axial ≈ 637..819 N
+  Eje: ds ≥ 15.5 mm (torsión, τ = 22.5 MPa)   cubo ≈ 19.4 mm
+  Empuje radial (voluta simple): 192 N cerrada   47 N diseño   59 N a 1.2·Qd   axial ≈ 635..817 N
   Espesores: álabe e = 3.0 mm   salida 1.5 mm   tapas 3.8 mm   holgura anillo Δd = 0.39 mm
-  Motor: 2.64 kW × 1.25 (API 610) = 3.30 kW → 4 kW (IEC)   máx. curva 2.82 kW
+  Motor: 2.64 kW × 1.25 (API 610) = 3.30 kW → 4 kW (IEC)   máx. curva 3.13 kW
   Viscosidad: ν = 1.003 cSt   fQ = 1.000   fH = 1.000   fη = 1.000
 [Info] HM-DES-017: H0/Hd = 1.20, por debajo del 1.2 que Gülich recomienda con nq < 40 (p. 403): curva Q-H plana
         sugerencia: Si hace falta una curva más estable, reduce ψ o estrecha la voluta.

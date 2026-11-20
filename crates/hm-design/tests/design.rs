@@ -66,9 +66,10 @@ fn d1a1_reference() {
     // desde la v0.9 el ηv del libro (0,9722) también entra en él: el motor da
     // 0,806, −0,9 % en η y +0,9 % en potencia y par. Es la diferencia del
     // modelo (pérdidas por fuga y rozamiento de discos frente a la cadena de
-    // rendimientos), no un error de fórmula: la tolerancia es del 1,2 %. La
-    // potencia y el par máximos escalan la P del libro con la razón P_max/P
-    // del motor (curva de potencia, no publicada en D1.A1).
+    // rendimientos), no un error de fórmula: la tolerancia es del 1,2 %.
+    // Pmax es el máximo de la curva entre 0,3 y 1,3 Qd. D1.A1 no lo publica.
+    // Con la parábola anterior la razón era 2951/2683. La ec. (4.14) y la
+    // deceleración de la voluta (T3.8.25) bajan η en sobrecarga y suben Pmax.
     let book_eta = 0.813;
     let book_p_shaft = 2161.4 / book_eta;
     let book_scale = book_p_shaft / 2683.0;
@@ -76,21 +77,13 @@ fn d1a1_reference() {
     close(result.eta, book_eta, book_eta * rel);
     close(result.p_hyd.value(), 2161.4, 5.0);
     close(result.p_shaft.value(), book_p_shaft, book_p_shaft * rel);
-    close(
-        result.p_max.value(),
-        2951.3 * book_scale,
-        2951.3 * book_scale * rel,
-    );
+    close(result.p_max.value(), 3147.2, 3147.2 * rel);
     close(
         result.torque.value(),
         14.23 * book_scale,
         14.23 * book_scale * rel,
     );
-    close(
-        result.torque_max.value(),
-        15.66 * book_scale,
-        15.66 * book_scale * rel,
-    );
+    close(result.torque_max.value(), 16.697, 16.697 * rel);
     // NPSH3 con cm0 = 2,25 m/s (la meridional del álabe), no con c0 = 3,6.
     // El libro no publica el NPSH de D1.A1.
     close(result.npshr_design.value(), 0.895, 0.01);

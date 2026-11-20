@@ -15,8 +15,8 @@ fn fixture(name: &str) -> Project {
     Project::load(&path).unwrap()
 }
 
-fn v09() -> Project {
-    fixture("end_suction_v0.9.hmf")
+fn reference() -> Project {
+    fixture("end_suction_v0.10.hmf")
 }
 
 fn entered(text: &str) -> Entered {
@@ -60,7 +60,7 @@ fn invalid_codes(error: EditorError) -> Vec<String> {
 
 #[test]
 fn update_point_rewrites_the_point_and_keeps_the_q_text() {
-    let project = v09();
+    let project = reference();
     let mut case = opened_case(&project);
     case.duty.q = entered("1060 gpm");
     case.duty.h = entered("83 m");
@@ -77,7 +77,7 @@ fn update_point_rewrites_the_point_and_keeps_the_q_text() {
 
 #[test]
 fn a_temperature_change_rewrites_a_manual_rho() {
-    let project = v09();
+    let project = reference();
     let mut case = opened_case(&project);
     let temperature = parse_temperature("40 degC").unwrap();
     case.fluid.density = Density {
@@ -98,7 +98,7 @@ fn a_temperature_change_rewrites_a_manual_rho() {
 
 #[test]
 fn a_locked_rho_and_eta_m_are_not_touched() {
-    let mut project = v09();
+    let mut project = reference();
     let rho = manual(&project, "rho");
     let eta_m = manual(&project, "eta_m");
     project
@@ -123,7 +123,7 @@ fn a_locked_rho_and_eta_m_are_not_touched() {
 #[test]
 fn an_override_rho_or_eta_m_is_an_input_error() {
     for name in ["rho", "eta_m"] {
-        let project = v09();
+        let project = reference();
         let case = opened_case(&project);
         let analysis = analyzed(&case);
         let mut project = project;
@@ -154,7 +154,7 @@ fn an_override_rho_or_eta_m_is_an_input_error() {
 
 #[test]
 fn written_npsha_and_installation_exclude_each_other() {
-    let project = v09();
+    let project = reference();
     let mut case = opened_case(&project);
     case.intake = Intake::Installation {
         pressure: entered("1 atm"),
@@ -169,7 +169,7 @@ fn written_npsha_and_installation_exclude_each_other() {
     assert!(suction.height.is_empty());
     assert!(installed.operating.npsha.is_empty());
 
-    let mut case = opened_case(&v09());
+    let mut case = opened_case(&reference());
     case.intake = Intake::Available(entered("12 m"));
     let analysis = analyzed(&case);
     let written = update_point(installed, &case, &analysis).unwrap();
@@ -179,7 +179,7 @@ fn written_npsha_and_installation_exclude_each_other() {
 
 #[test]
 fn update_point_keeps_modes_method_and_other_params() {
-    let project = v09();
+    let project = reference();
     let before = project.clone();
     let mut case = opened_case(&project);
     case.duty.q = entered("100 m3/h");
@@ -206,7 +206,7 @@ fn update_point_keeps_modes_method_and_other_params() {
 
 #[test]
 fn update_point_rejects_a_case_that_is_not_the_analyzed_one() {
-    let project = v09();
+    let project = reference();
     let case = opened_case(&project);
     let analysis = analyzed(&case);
     let mut other = case;
@@ -243,7 +243,7 @@ fn update_point_keeps_a_legacy_method() {
 #[test]
 fn a_locked_rho_that_the_edit_changes_is_an_error() {
     // Agua a otra temperatura: el cálculo usaría otra densidad que la bloqueada.
-    let mut project = v09();
+    let mut project = reference();
     let rho = manual(&project, "rho");
     project
         .params
@@ -275,7 +275,7 @@ fn a_locked_rho_that_the_edit_changes_is_an_error() {
 
 #[test]
 fn a_locked_eta_m_that_the_edit_changes_is_an_error() {
-    let mut project = v09();
+    let mut project = reference();
     let eta_m = manual(&project, "eta_m");
     project
         .params
@@ -300,7 +300,7 @@ fn a_locked_eta_m_that_the_edit_changes_is_an_error() {
 
 #[test]
 fn saving_without_changes_leaves_the_file_as_it_was() {
-    let project = v09();
+    let project = reference();
     let before = project.to_toml().unwrap();
     let opened = open_project(&project).unwrap();
     let analysis = analyzed(&opened.case);
@@ -312,7 +312,7 @@ fn saving_without_changes_leaves_the_file_as_it_was() {
 
 #[test]
 fn installation_texts_survive_and_an_empty_vapor_pressure_stays_empty() {
-    let project = v09();
+    let project = reference();
     let mut case = opened_case(&project);
     case.intake = Intake::Installation {
         pressure: entered("1 atm"),
@@ -334,7 +334,7 @@ fn installation_texts_survive_and_an_empty_vapor_pressure_stays_empty() {
 
 #[test]
 fn opens_the_v0_9_fixture_with_one_audit_list() {
-    let project = v09();
+    let project = reference();
 
     let opened = open_project(&project).unwrap();
 
@@ -359,7 +359,7 @@ fn opens_the_v0_8_fixture_with_the_legacy_notice() {
 
 #[test]
 fn the_text_of_eta_m_comes_with_the_opened_project() {
-    let mut project = v09();
+    let mut project = reference();
     let text = manual(&project, "eta_m");
     assert_eq!(
         open_project(&project).unwrap().eta_m_text.as_deref(),
@@ -372,7 +372,7 @@ fn the_text_of_eta_m_comes_with_the_opened_project() {
 
 #[test]
 fn an_opened_project_says_what_is_locked() {
-    let mut project = v09();
+    let mut project = reference();
     let opened = open_project(&project).unwrap();
     assert!(!opened.rho_locked);
     assert!(!opened.eta_m_locked);
@@ -388,7 +388,7 @@ fn an_opened_project_says_what_is_locked() {
 
 #[test]
 fn water_without_rho_opens() {
-    let mut project = v09();
+    let mut project = reference();
     project.params.remove("rho");
 
     let opened = open_project(&project).unwrap();
@@ -401,7 +401,7 @@ fn water_without_rho_opens() {
 
 #[test]
 fn rejects_oil() {
-    let mut project = v09();
+    let mut project = reference();
     project.operating.fluid = "aceite".into();
 
     let reason = unsupported_reason(open_project(&project).unwrap_err());
@@ -411,7 +411,7 @@ fn rejects_oil() {
 
 #[test]
 fn rejects_a_drifted_rho() {
-    let mut project = v09();
+    let mut project = reference();
     project.params.insert(
         "rho".into(),
         Param::Manual {
@@ -430,7 +430,7 @@ fn rejects_a_drifted_rho() {
 #[test]
 fn a_locked_rho_that_is_not_the_water_opens() {
     // Guardar no la reescribiría, y es lo que queda al cambiar la temperatura.
-    let mut project = v09();
+    let mut project = reference();
     project.operating.temperature = "60 degC".into();
     let value = manual(&project, "rho");
     project.params.insert("rho".into(), Param::Locked { value });
@@ -440,7 +440,7 @@ fn a_locked_rho_that_is_not_the_water_opens() {
 
 #[test]
 fn rejects_a_written_viscosity() {
-    let mut project = v09();
+    let mut project = reference();
     project.operating.viscosity = "5 cSt".into();
 
     let reason = unsupported_reason(open_project(&project).unwrap_err());
@@ -450,7 +450,7 @@ fn rejects_a_written_viscosity() {
 
 #[test]
 fn rejects_other_pump_types() {
-    let mut project = v09();
+    let mut project = reference();
     project.design.pump_type = PumpType::Inline;
     // ISO 2858 es de end-suction: la validación la rechazaría antes que el tipo.
     project.design.standard.clear();
@@ -469,7 +469,7 @@ fn rejects_other_pump_types() {
 
 #[test]
 fn rejects_an_unknown_method() {
-    let mut project = v09();
+    let mut project = reference();
     project.design.method = "end_suction_v9.9".into();
 
     let found = invalid_codes(open_project(&project).unwrap_err());
@@ -480,7 +480,7 @@ fn rejects_an_unknown_method() {
 #[test]
 fn rejects_any_override() {
     for name in ["rho", "eta_m", "J"] {
-        let mut project = v09();
+        let mut project = reference();
         project.params.insert(
             name.into(),
             Param::Override {
@@ -499,7 +499,7 @@ fn rejects_any_override() {
 
 #[test]
 fn a_project_with_format_errors_is_invalid() {
-    let mut project = v09();
+    let mut project = reference();
     project.operating.q = "mucho".into();
 
     let found = invalid_codes(open_project(&project).unwrap_err());
@@ -511,7 +511,7 @@ fn a_project_with_format_errors_is_invalid() {
 fn a_rho_within_half_a_percent_of_water_opens_and_beyond_it_does_not() {
     // Agua a 20 °C: 998,2 kg/m3. El 0,5 % son unos 5 kg/m3.
     for (rho, opens) in [("1003.1 kg/m3", true), ("1003.3 kg/m3", false)] {
-        let mut project = v09();
+        let mut project = reference();
         project
             .params
             .insert("rho".into(), Param::Manual { value: rho.into() });

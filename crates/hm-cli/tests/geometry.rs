@@ -20,7 +20,7 @@ fn temp_dir(name: &str) -> PathBuf {
     std::fs::create_dir_all(&dir).unwrap();
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../hm-project/tests/fixtures");
     std::fs::copy(
-        fixtures.join("end_suction_v0.9.hmf"),
+        fixtures.join("end_suction_v0.10.hmf"),
         dir.join("rodete.hmf"),
     )
     .unwrap();

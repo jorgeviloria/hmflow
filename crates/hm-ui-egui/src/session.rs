@@ -479,7 +479,7 @@ mod tests {
         let mut session = Session::default();
         session.inputs.q = "1 m3/h".into();
         session.dirty = true;
-        let path = fixture("end_suction_v0.9.hmf");
+        let path = fixture("end_suction_v0.10.hmf");
 
         assert!(session.open_path(&path));
 
@@ -489,7 +489,7 @@ mod tests {
         assert!(!session.dirty);
         assert!(session.notice.is_none());
         assert!(session.opened_diagnostics.is_some());
-        assert_eq!(session.title(), "HidroMac Flow — end_suction_v0.9.hmf");
+        assert_eq!(session.title(), "HidroMac Flow — end_suction_v0.10.hmf");
     }
 
     #[test]
@@ -498,10 +498,10 @@ mod tests {
         assert_eq!(session.title_change().as_deref(), Some("HidroMac Flow"));
         assert_eq!(session.title_change(), None);
 
-        assert!(session.open_path(&fixture("end_suction_v0.9.hmf")));
+        assert!(session.open_path(&fixture("end_suction_v0.10.hmf")));
         assert_eq!(
             session.title_change().as_deref(),
-            Some("HidroMac Flow — end_suction_v0.9.hmf")
+            Some("HidroMac Flow — end_suction_v0.10.hmf")
         );
         assert_eq!(session.title_change(), None);
     }
@@ -510,7 +510,7 @@ mod tests {
     fn a_failed_open_keeps_the_previous_boxes() {
         let mut session = Session::default();
         session.inputs.q = "100 m3/h".into();
-        let path = fixture("end_suction_v0.9.hmf");
+        let path = fixture("end_suction_v0.10.hmf");
         assert!(session.open_path(&path));
         let previous = session.inputs.q.clone();
 
@@ -629,7 +629,7 @@ mod tests {
     #[test]
     fn new_resets_to_the_defaults() {
         let mut session = Session::default();
-        let path = fixture("end_suction_v0.9.hmf");
+        let path = fixture("end_suction_v0.10.hmf");
         assert!(session.open_path(&path));
         assert!(
             session
@@ -641,17 +641,17 @@ mod tests {
                 .contains_key("psi")
         );
         assert!(session.basis.density.is_some());
-        assert_eq!(session.bar_label().as_deref(), Some("end_suction_v0.9.hmf"));
+        assert_eq!(session.bar_label().as_deref(), Some("end_suction_v0.10.hmf"));
         session.inputs.q = "1 m3/h".into();
         session.edited();
         assert_eq!(
             session.bar_label().as_deref(),
-            Some("end_suction_v0.9.hmf ●")
+            Some("end_suction_v0.10.hmf ●")
         );
         assert_eq!(session.request(Command::Open), Gate::Armed);
         assert_eq!(
             session.title_change().as_deref(),
-            Some("HidroMac Flow — end_suction_v0.9.hmf")
+            Some("HidroMac Flow — end_suction_v0.10.hmf")
         );
 
         session.new_design();
@@ -878,7 +878,7 @@ mod tests {
         let (dir, mut session) = with_saved_casing("casilla-otro");
         assert!(!session.remove_casing());
         assert!(session.remove_casing());
-        let other = copy_fixture(&dir, "end_suction_v0.9.hmf");
+        let other = copy_fixture(&dir, "end_suction_v0.10.hmf");
         assert!(session.open_path(&other), "{:?}", session.notice);
         session.add_casing();
         assert_eq!(
@@ -891,7 +891,7 @@ mod tests {
     #[test]
     fn the_view_key_does_not_change_while_typing() {
         let dir = scratch("clave-vista");
-        let path = copy_fixture(&dir, "end_suction_v0.9.hmf");
+        let path = copy_fixture(&dir, "end_suction_v0.10.hmf");
         let mut session = Session::default();
         let before = session.view_key().map(Path::to_path_buf);
         session.inputs.phi = "0".to_string();
@@ -998,7 +998,7 @@ mod tests {
     #[test]
     fn reselecting_what_already_is_the_engine_choice_changes_nothing() {
         let dir = scratch("reelegir-nada");
-        let path = copy_fixture(&dir, "end_suction_v0.9.hmf");
+        let path = copy_fixture(&dir, "end_suction_v0.10.hmf");
         let mut session = Session::default();
         assert!(session.open_path(&path), "{:?}", session.notice);
         let opened = session.project.as_ref().unwrap().to_toml().unwrap();
@@ -1243,7 +1243,7 @@ mod tests {
     fn opening_another_file_forgets_the_migration() {
         let dir = scratch("migrar-otro");
         let old = copy_fixture(&dir, "end_suction_v0.2.hmf");
-        let new = copy_fixture(&dir, "end_suction_v0.9.hmf");
+        let new = copy_fixture(&dir, "end_suction_v0.10.hmf");
         let mut session = Session::default();
         assert!(session.open_path(&old), "{:?}", session.notice);
         assert!(session.open_path(&new), "{:?}", session.notice);
@@ -1584,7 +1584,7 @@ mod tests {
     #[test]
     fn a_locked_eta_m_comes_back_to_the_box() {
         let dir = scratch("eta-locked");
-        let path = copy_fixture(&dir, "end_suction_v0.9.hmf");
+        let path = copy_fixture(&dir, "end_suction_v0.10.hmf");
         let mut project = Project::load(&path).unwrap();
         let eta_m = param_text(&project, "eta_m");
         project.params.insert(
@@ -1611,7 +1611,7 @@ mod tests {
     #[test]
     fn a_manual_rho_follows_the_temperature_on_save() {
         let dir = scratch("rho-manual");
-        let path = copy_fixture(&dir, "end_suction_v0.9.hmf");
+        let path = copy_fixture(&dir, "end_suction_v0.10.hmf");
         let mut session = Session::default();
         assert!(session.open_path(&path));
         assert_eq!(
@@ -1638,7 +1638,7 @@ mod tests {
     #[test]
     fn a_locked_rho_stays_and_shows_hm_des_009() {
         let dir = scratch("rho-locked");
-        let path = copy_fixture(&dir, "end_suction_v0.9.hmf");
+        let path = copy_fixture(&dir, "end_suction_v0.10.hmf");
         let mut project = Project::load(&path).unwrap();
         let rho = param_text(&project, "rho");
         project
@@ -1677,7 +1677,7 @@ mod tests {
     #[test]
     fn a_stale_manual_selection_shows_hm_des_013_once() {
         let dir = scratch("seleccion");
-        let path = copy_fixture(&dir, "end_suction_v0.9.hmf");
+        let path = copy_fixture(&dir, "end_suction_v0.10.hmf");
         let mut session = Session::default();
         assert!(session.open_path(&path));
         let psi = param_text(session.project.as_ref().unwrap(), "psi");
@@ -1715,7 +1715,7 @@ mod tests {
         // Guardar desarmó: la siguiente orden vuelve a pedir confirmación.
         assert_eq!(session.request(Command::New), Gate::Armed);
 
-        let path = copy_fixture(&dir, "end_suction_v0.9.hmf");
+        let path = copy_fixture(&dir, "end_suction_v0.10.hmf");
         let bytes = std::fs::read(&path).unwrap();
         let mut session = Session::default();
         assert!(session.open_path(&path));
@@ -1810,7 +1810,7 @@ mod tests {
     #[test]
     fn saving_a_current_method_has_nothing_to_report() {
         let dir = scratch("sin-migracion");
-        let path = copy_fixture(&dir, "end_suction_v0.9.hmf");
+        let path = copy_fixture(&dir, "end_suction_v0.10.hmf");
         let mut session = Session::default();
         assert!(session.open_path(&path), "{:?}", session.notice);
         session.save_to(&path).unwrap();
@@ -1877,7 +1877,7 @@ mod tests {
     #[test]
     fn export_does_not_touch_the_session() {
         let dir = scratch("export-sesion");
-        let path = copy_fixture(&dir, "end_suction_v0.9.hmf");
+        let path = copy_fixture(&dir, "end_suction_v0.10.hmf");
         let bytes = std::fs::read(&path).unwrap();
         let mut session = Session::default();
         assert!(session.open_path(&path));
@@ -1927,7 +1927,7 @@ mod tests {
     #[test]
     fn export_fails_with_an_input_error_and_writes_nothing() {
         let dir = scratch("export-caja");
-        let path = copy_fixture(&dir, "end_suction_v0.9.hmf");
+        let path = copy_fixture(&dir, "end_suction_v0.10.hmf");
         let bytes = std::fs::read(&path).unwrap();
         let listing = dir_listing(&dir);
         let mut session = Session::default();

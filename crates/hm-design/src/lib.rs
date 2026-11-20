@@ -4385,20 +4385,23 @@ pub fn curve_head_peak(input: &DesignInput, result: &DesignResult) -> Option<f64
     (peak > 0.0 && peak < 1.0).then_some(peak)
 }
 
+/// Gravedad que usa la curva, la misma de las fórmulas.
+const CURVE_GRAVITY: f64 = 9.806_65;
+
 /// Curva preliminar de prestaciones entre 0.3 y 1.3 veces el caudal de diseño.
 ///
-/// Es un modelo fenomenológico anclado en el punto de diseño, no un modelo de
-/// pérdidas detallado. La forma de H(Q) y η(Q) se calibrará con datos medidos.
+/// H(Q) sigue la parábola de Gülich §4.3.5. η(Q) y P(Q) salen del balance de
+/// la tabla 3.5: ηh con la ec. (4.14), la fuga del punto de diseño, el disco
+/// fijo y la recirculación de la ec. (4.11) por debajo de su inicio. En el
+/// caudal de diseño la curva pasa por η y P del diseño. La ec. (4.14a) no
+/// entra en la altura: con la geometría real se apartaba del catálogo.
 pub fn performance_curve(
     input: &DesignInput,
     result: &DesignResult,
     points: usize,
 ) -> Vec<CurvePoint> {
     let count = points.clamp(2, 1000);
-    let q_design = input.q.si;
-    let eta_design = result.eta;
-    let rho = input.rho.si;
-    let g = 9.806_65;
+    let registry = Registry::all();
     let npshr_design = result.npshr_design.si;
 
     let m = Unit::new("m", Dimension::LENGTH, 1.0);
@@ -4410,16 +4413,9 @@ pub fn performance_curve(
     for index in 0..count {
         let ratio =
             CURVE_RANGE.0 + (CURVE_RANGE.1 - CURVE_RANGE.0) * index as f64 / (count - 1) as f64;
-        let q = q_design * ratio;
+        let q = input.q.si * ratio;
         let h = curve_head(input, result, ratio);
-        let eta = eta_design
-            * if ratio <= 1.0 {
-                1.0 - 0.60 * (ratio - 1.0).powi(2)
-            } else {
-                1.0 - 0.35 * (ratio - 1.0).powi(2)
-            };
-        let eta = eta.max(1e-4);
-        let p_shaft = rho * g * q * h / eta;
+        let (eta, p_shaft) = curve_efficiency(&registry, input, result, ratio, h);
         let npshr = npshr_design * npshr_ratio(result, ratio);
 
         curve.push(CurvePoint {
@@ -4432,6 +4428,98 @@ pub fn performance_curve(
     }
 
     curve
+}
+
+/// η y potencia en el eje, W, en `ratio` veces el caudal de diseño.
+///
+/// En el punto de diseño reproduce `design.loss_efficiency`: el disco no
+/// depende del caudal y ηm es el de la entrada, sin el disco.
+fn curve_efficiency(
+    registry: &Registry,
+    input: &DesignInput,
+    result: &DesignResult,
+    ratio: f64,
+    head: f64,
+) -> (f64, f64) {
+    let one = Unit::dimensionless();
+    let kg = Unit::new(
+        "kg/m3",
+        Dimension::MASS.div(Dimension::LENGTH.powi(3)),
+        1.0,
+    );
+    let ms = Unit::new("m/s", Dimension::LENGTH.div(Dimension::TIME), 1.0);
+    let metres = Unit::new("m", Dimension::LENGTH, 1.0);
+    let rho = input.rho.si;
+    let useful = rho * CURVE_GRAVITY * input.q.si * ratio * head;
+    if ratio <= 0.0 || !useful.is_finite() || useful <= 0.0 {
+        return (1e-4, 0.0);
+    }
+    let number = |value: f64| Quantity::from_si(value, one.clone());
+    let q_hydraulic = ratio.max(result.recirculation_onset);
+    let shape = |q: f64| {
+        evaluate(
+            registry,
+            "design.hydraulic_efficiency_ratio",
+            &[("q", number(q))],
+        )
+        .expect("design.hydraulic_efficiency_ratio")
+        .si
+    };
+    let eta_h = result.eta_h * shape(q_hydraulic) / shape(1.0);
+    let eta_h = match result.volute_matching_ratio(input.q.si) {
+        Some(matching) if matching > 0.0 && result.selection.psi > 0.0 && eta_h > 0.0 => {
+            let excess = |flow_ratio: f64| {
+                evaluate(
+                    registry,
+                    "design.volute_deceleration_loss",
+                    &[("x", number(flow_ratio / matching))],
+                )
+                .expect("design.volute_deceleration_loss")
+                .si
+            };
+            let delta = excess(ratio) - excess(1.0);
+            let corrected = result.selection.psi / (result.selection.psi / eta_h + delta);
+            if (0.0..1.0).contains(&corrected) {
+                corrected
+            } else {
+                eta_h
+            }
+        }
+        _ => eta_h,
+    };
+    let eta_v = evaluate(
+        registry,
+        "design.curve_volumetric_efficiency",
+        &[("q", number(ratio)), ("eta_v", number(result.eta_v))],
+    )
+    .expect("design.curve_volumetric_efficiency")
+    .si;
+    let coefficient = evaluate(
+        registry,
+        "design.inlet_recirculation_coefficient",
+        &[
+            ("q", number(ratio)),
+            ("onset", number(result.recirculation_onset.max(1e-9))),
+        ],
+    )
+    .expect("design.inlet_recirculation_coefficient")
+    .si;
+    let recirculation = evaluate(
+        registry,
+        "design.inlet_recirculation_power",
+        &[
+            ("k", number(coefficient)),
+            ("rho", Quantity::from_si(rho, kg.clone())),
+            ("u1", Quantity::from_si(result.u1.si, ms.clone())),
+            ("r1", Quantity::from_si(0.5 * result.d1.si, metres.clone())),
+        ],
+    )
+    .expect("design.inlet_recirculation_power")
+    .si;
+    let hydraulic = useful / (eta_h * eta_v);
+    let shaft = (hydraulic + result.p_disk_loss.si) / input.eta_m + recirculation;
+    let eta = if shaft > 0.0 { useful / shaft } else { 1e-4 };
+    (eta.max(1e-4), shaft.max(0.0))
 }
 
 /// Valor en SI que el diseño asigna a un parámetro `auto` conocido.

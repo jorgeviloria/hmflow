@@ -473,7 +473,7 @@ fn an_angle_with_the_wrong_unit_says_deg() {
 #[test]
 fn inlet_criteria_round_trip_and_an_old_project_omits_them() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../hm-project/tests/fixtures/end_suction_v0.9.hmf");
+        .join("../hm-project/tests/fixtures/end_suction_v0.10.hmf");
     let old = Project::load(&path).unwrap();
     for name in ["radial_inlet", "nss", "cm_ratio"] {
         assert!(!old.params.contains_key(name), "{name}");
@@ -536,7 +536,7 @@ fn bow_with_a_wrong_unit_names_its_parameter() {
 #[test]
 fn a_project_without_bow_loads_and_saves_without_the_field() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../hm-project/tests/fixtures/end_suction_v0.9.hmf");
+        .join("../hm-project/tests/fixtures/end_suction_v0.10.hmf");
     let project = Project::load(&path).unwrap();
     assert!(!project.params.contains_key("beta_bow1_deg"));
     let text = project.to_toml().unwrap();

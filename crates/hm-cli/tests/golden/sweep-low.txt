@@ -7,8 +7,8 @@ Diseño preliminar end-suction OH1/OH2
   D0 = 0.0719 m   D1 = 0.0785 m   B1 = 0.0165 m
   D2 = 0.2752 m   B2 = 0.0114 m   u2 = 41.79 m/s
   eta_h = 0.739   eta_v = 0.902   eta = 0.557
-  P_hyd = 10877 W   P_eje = 19545 W   P_max = 25286 W
-  T = 64.36 N*m   T_max = 83.26 N*m
+  P_hyd = 10877 W   P_eje = 19545 W   P_max = 26035 W
+  T = 64.36 N*m   T_max = 85.73 N*m
   NPSHr_d = 2.06 m   H0 = 108.11 m   Hth = 0 en 9.98·Qd   pendiente H/Hd en Qd -0.111
   Voluta: R3 = 0.1460 m   B3 = 0.0252 m   C3 = 31.80 m/s
   A360 = 0.000437 m2   D360 = 0.0259 m   R4 = 0.1590 m
@@ -18,10 +18,10 @@ Diseño preliminar end-suction OH1/OH2
   Pérdidas Gülich: discos PRR/Pu 0.256   ηh estadístico 0.739 (dimensionado 0.739)   ηv 0.902   ηm 0.978   → η 0.557
   Álabe: β1B = 23.1 deg   envolvimiento = 178.0 deg
   Salida: lengua dz/d2 = 1.061   DN 32   difusor ≥ 0.013 m (13.1 deg)
-  Eje: ds ≥ 26.6 mm (torsión, τ = 22.5 MPa)   cubo ≈ 33.3 mm
-  Empuje radial (voluta simple): 564 N cerrada   469 N diseño   660 N a 1.2·Qd   axial ≈ 2725..3503 N
+  Eje: ds ≥ 26.9 mm (torsión, τ = 22.5 MPa)   cubo ≈ 33.6 mm
+  Empuje radial (voluta simple): 564 N cerrada   469 N diseño   660 N a 1.2·Qd   axial ≈ 2713..3488 N
   Espesores: álabe e = 4.1 mm   salida 2.1 mm   tapas 5.2 mm   holgura anillo Δd = 0.36 mm
-  Motor: 19.54 kW × 1.25 (API 610) = 24.43 kW → 30 kW (IEC)   máx. curva 25.29 kW
+  Motor: 19.54 kW × 1.25 (API 610) = 24.43 kW → 30 kW (IEC)   máx. curva 26.03 kW
   Viscosidad: ν = 1.003 cSt   fQ = 1.000   fH = 1.000   fη = 1.000
 [Warning] HM-DES-001: nq = 9.7 fuera del rango preliminar 10..100
         sugerencia: El diseño preliminar se calibró para bombas centrífugas end-suction.

@@ -3,32 +3,34 @@ $ hmflow-cli design --name sweep-high --q 800 m3/h --h 20 m --n 1450 rpm
 # stdout
 Diseño preliminar end-suction OH1/OH2
   Punto: Q = 800 m3/h, H = 20 m, n = 1450 rpm
-  nq = 72.28   psi = 0.694   phi = 0.182   beta2 = 31.0 deg   Z = 7
+  nq = 72.28   psi = 0.694   phi = 0.182   beta2 = 25.3 deg   Z = 7
   D0 = 0.2386 m   D1 = 0.2446 m   B1 = 0.0582 m
   D2 = 0.3132 m   B2 = 0.0527 m   u2 = 23.78 m/s
   eta_h = 0.927   eta_v = 0.989   eta = 0.895
   P_hyd = 43507 W   P_eje = 48605 W   P_max = 53465 W
   T = 320.10 N*m   T_max = 352.11 N*m
-  NPSHr_d = 5.19 m   H0 = 29.02 m   Hth = 0 en 2.18·Qd   pendiente H/Hd en Qd -0.846
+  NPSHr_d = 5.19 m   H0 = 29.02 m   Hth = 0 en 1.92·Qd   pendiente H/Hd en Qd -1.087
   Voluta: R3 = 0.1898 m   B3 = 0.0683 m   C3 = 9.90 m/s
   A360 = 0.028062 m2   D360 = 0.2079 m   R4 = 0.2938 m
   Pérdidas: hyd = 3430 W   vol = 540 W   discos = 725 W   mech = 403 W
-  NPSH3: entrada sin choque 1.12·Qd   voluta 1.16·Qd   subida desde 1.11·Qd   recirculación ≈ 0.60·Qd
+  NPSH3: entrada sin choque 1.12·Qd   voluta 1.14·Qd   subida desde 1.11·Qd   recirculación ≈ 0.60·Qd
   Contraste Gülich: ηv anillo delantero 0.992 (Qsp/Q 0.008; ηv del método 0.989)   ηm 0.992 (motor 0.992)
   Pérdidas Gülich: discos PRR/Pu 0.017   ηh estadístico 0.927 (dimensionado 0.927)   ηv 0.989   ηm 0.992   → η 0.895
-  Álabe: β1B = 19.9 deg   envolvimiento = 30.6 deg
+  Álabe: β1B = 19.9 deg   envolvimiento = 34.4 deg
   Salida: lengua dz/d2 = 1.212   DN 250   difusor ≥ 0.104 m (11.4 deg)
   Eje: ds ≥ 43.0 mm (torsión, τ = 22.5 MPa)   cubo ≈ 53.8 mm
-  Empuje radial (voluta simple): 2073 N cerrada   332 N diseño   390 N a 1.2·Qd   axial ≈ 6130..7882 N
+  Empuje radial (voluta simple): 2073 N cerrada   332 N diseño   362 N a 1.2·Qd   axial ≈ 6130..7882 N
   Espesores: álabe e = 6.0 mm   salida 3.0 mm   tapas 7.5 mm   holgura anillo Δd = 0.61 mm
-  Motor: 48.60 kW × 1.15 (API 610) = 55.90 kW → 75 kW (IEC)   máx. curva 48.92 kW
+  Motor: 48.60 kW × 1.15 (API 610) = 55.90 kW → 75 kW (IEC)   máx. curva 48.65 kW
   Viscosidad: ν = 1.003 cSt   fQ = 1.000   fH = 1.000   fη = 1.000
+[Info] HM-DES-031: la parábola H(Q) tiene un máximo en 0.15·Qd (29.3 m), por encima de H0 = 29.0 m. H0 estadístico (ec. 3.28) no ve Z ni β2, así que no casa con la pendiente de §4.3.5
+        sugerencia: Esto no demuestra por sí solo una bomba inestable: la parábola junta un H0 estadístico con una pendiente geométrica.
 [Info] HM-DES-035: w1q/w1m = 0.92 en el punto de diseño, fuera de 0.75..0.85 (Gülich 2020, p. 415): garganta estrecha. Depende de la incidencia i1 (por defecto 2°) y se calcula con el borde de ataque 2D, que no distingue líneas de corriente
         sugerencia: Riesgo de cavitación a caudal alto: sube β1B o el área de entrada. Si conoces la incidencia real, fíjala con `incidence_deg` (0..4°, p. 411).
 [Warning] HM-DES-026: la recirculación a la entrada puede empezar en 0.60·Qd (±0.1), dentro de la región preferente desde 0.7·Qd (Gülich 2020, p. 237)
         sugerencia: Evita operar por debajo de ese caudal o confírmalo con ensayo.
-[Info] HM-DES-024: con nq = 72.3 el álabe cilíndrico (2D) de la geometría es una simplificación: por encima de nq ≈ 40..60 β2B debería variar a lo ancho (Gülich 2020, p. 413)
-        sugerencia: Usa la línea media del informe solo como punto de partida del álabe 3D.
+[Info] HM-DES-024: con nq = 72.3 la línea media sigue siendo la del β2 medio. A la salida, el cubo usa 23.3° y la tapa 31.0° para dejar el mismo cu·r (Gülich 2020, p. 413).
+        sugerencia: Esos ángulos son el metal de cada fibra. La curva del informe es la línea media.
 [Warning] HM-DES-012: NPSHa no indicado; no se evaluó el margen de cavitación
         sugerencia: Indica el NPSH disponible de la instalación (--npsha en design, npsha en [operating]).
 escrito sweep-high.hmf

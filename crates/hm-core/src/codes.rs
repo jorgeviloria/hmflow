@@ -365,6 +365,21 @@ pub const CODES: &[CodeInfo] = &[
         "El borde de ataque automático no iguala el momento estático de cubo y tapa: se queda en el límite.",
     ),
     active(
+        "HM-DES-052",
+        Info,
+        "El ángulo de flujo a la entrada, atan(cm0/u1), queda fuera de 12..17°.",
+    ),
+    active(
+        "HM-DES-053",
+        Info,
+        "cm2/cm1 no se aplicó: φ está fijado y manda.",
+    ),
+    active(
+        "HM-DES-054",
+        Info,
+        "nss no dimensiona el ojo: c0, cm0 o J están fijados y mandan.",
+    ),
+    active(
         "HM-DES-046",
         Warning,
         "Los agujeros de equilibrio suman poca área frente al anillo trasero gastado.",

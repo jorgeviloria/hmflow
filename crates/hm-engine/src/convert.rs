@@ -94,6 +94,16 @@ direct_param!(get_volute_wrap_deg, set_volute_wrap_deg, volute_wrap_deg);
 direct_param!(get_incidence_deg, set_incidence_deg, incidence_deg);
 direct_param!(get_beta_bow1_deg, set_beta_bow1_deg, beta_bow1_deg);
 direct_param!(get_beta_bow2_deg, set_beta_bow2_deg, beta_bow2_deg);
+direct_param!(get_nss, set_nss, suction_specific_speed);
+direct_param!(get_cm_ratio, set_cm_ratio, meridional_ratio);
+
+fn get_radial_inlet(options: &DesignOptions) -> Option<f64> {
+    Some(if options.radial_inlet { 1.0 } else { 0.0 })
+}
+
+fn set_radial_inlet(options: &mut DesignOptions, value: Option<f64>) {
+    options.radial_inlet = value == Some(1.0);
+}
 
 fn get_beta2(options: &DesignOptions) -> Option<f64> {
     options.beta2_rad.map(f64::to_degrees)
@@ -302,6 +312,27 @@ pub const MANUAL_PARAMS: &[ManualParam] = &[
         decode: Decode::Degrees { zero_is_none: true },
         get: get_beta_bow2_deg,
         set: set_beta_bow2_deg,
+    },
+    ManualParam {
+        name: "radial_inlet",
+        unit: "1",
+        decode: Decode::Flag,
+        get: get_radial_inlet,
+        set: set_radial_inlet,
+    },
+    ManualParam {
+        name: "nss",
+        unit: "1",
+        decode: Decode::Float { zero_is_none: true },
+        get: get_nss,
+        set: set_nss,
+    },
+    ManualParam {
+        name: "cm_ratio",
+        unit: "1",
+        decode: Decode::Float { zero_is_none: true },
+        get: get_cm_ratio,
+        set: set_cm_ratio,
     },
 ];
 

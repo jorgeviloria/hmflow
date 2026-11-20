@@ -150,6 +150,10 @@ pub struct DesignResult {
     pub torque: Quantity,
     pub torque_max: Quantity,
     pub npshr_design: Quantity,
+    /// λc del NPSH3. 1,1 con entrada axial; 1,25 si la aspiración es radial.
+    pub lambda_c: f64,
+    /// cm2/cm0 alcanzado. Con `meridional_ratio` y sin φ, es el pedido.
+    pub cm_ratio: f64,
     pub shutoff_head: Quantity,
     /// dz/d2 mínimo de la lengua según Gülich 2020, tabla 10.2.
     pub cutwater_min_ratio: f64,
@@ -448,6 +452,21 @@ pub const PARAM_SPECS: &[ParamSpec] = &[
     ParamSpec {
         name: "beta_bow2_deg",
         unit: "deg",
+        formula: None,
+    },
+    ParamSpec {
+        name: "radial_inlet",
+        unit: "1",
+        formula: None,
+    },
+    ParamSpec {
+        name: "nss",
+        unit: "1",
+        formula: None,
+    },
+    ParamSpec {
+        name: "cm_ratio",
+        unit: "1",
         formula: None,
     },
     ParamSpec {
@@ -956,6 +975,18 @@ pub struct DesignOptions {
     pub slip_user: Option<f64>,
     /// Número de experiencia de Pfleiderer. Sin dato, [`PFLEIDERER_VOLUTE_A`].
     pub pfleiderer_a: Option<f64>,
+    /// Aspiración radial: λc = [`NPSH_LAMBDA_C_RADIAL`] (1,25, centro de
+    /// 1,2..1,35). `false` es entrada axial, λc = [`NPSH_LAMBDA_C`] (1,1,
+    /// Gülich ec. 6.10–6.11). El 1,25 no es una página de Gülich.
+    pub radial_inlet: bool,
+    /// Velocidad específica de aspiración europea,
+    /// nss = n[rpm]·√Q[m³/s] / NPSH^0,75. Si está y c0, cm0 y J no, el ojo
+    /// se dimensiona para ese NPSH3. Si no, se minimiza el NPSH3. Un c0, cm0
+    /// o J escrito manda.
+    pub suction_specific_speed: Option<f64>,
+    /// cm2/cm1 pedido. Si está y φ no, fija φ = razón·cm0/u2 y con ello b2.
+    /// Si φ también está, φ manda.
+    pub meridional_ratio: Option<f64>,
     /// Carcasa existente. Con ella, D2 es dato y ψ, resultado.
     pub casing: Option<CasingFit>,
 }
@@ -1073,6 +1104,36 @@ impl DesignOptions {
                 message: format!(
                     "`volute_ratio` = {value} no es válido; debe estar entre {} y {}",
                     VOLUTE_RATIO_RANGE.0, VOLUTE_RATIO_RANGE.1
+                ),
+            });
+        }
+
+        if let Some(value) = self.suction_specific_speed
+            && (!value.is_finite()
+                || !(SUCTION_SPECIFIC_SPEED_RANGE.0..=SUCTION_SPECIFIC_SPEED_RANGE.1)
+                    .contains(&value))
+        {
+            return Err(FieldError {
+                name: "nss",
+                message: format!(
+                    "`nss` = {value} no es válido; debe estar entre {} y {}. \
+                     Por encima de {} este impulsor radial no lo dimensiona",
+                    SUCTION_SPECIFIC_SPEED_RANGE.0,
+                    SUCTION_SPECIFIC_SPEED_RANGE.1,
+                    SUCTION_SPECIFIC_SPEED_RANGE.1
+                ),
+            });
+        }
+
+        if let Some(value) = self.meridional_ratio
+            && (!value.is_finite()
+                || !(MERIDIONAL_RATIO_RANGE.0..=MERIDIONAL_RATIO_RANGE.1).contains(&value))
+        {
+            return Err(FieldError {
+                name: "cm_ratio",
+                message: format!(
+                    "`cm_ratio` = {value} no es válido; debe estar entre {} y {}",
+                    MERIDIONAL_RATIO_RANGE.0, MERIDIONAL_RATIO_RANGE.1
                 ),
             });
         }
@@ -1783,6 +1844,17 @@ fn golden_section_min(mut f: impl FnMut(f64) -> f64, mut a: f64, mut b: f64) -> 
     if fc < fd { c } else { d }
 }
 
+/// λc·c² + λw·(c² + u²), proporcional al NPSH3, con el cubo restado del área.
+fn inlet_speed_shape(lambda_c: f64, qth: f64, n: f64, hub: f64, d1: f64) -> f64 {
+    let free = d1 * d1 - hub * hub;
+    if free <= 1.0e-8 {
+        return f64::INFINITY;
+    }
+    let c = qth / (std::f64::consts::PI / 4.0 * free);
+    let u = std::f64::consts::PI * d1 * n;
+    lambda_c * c * c + NPSH_LAMBDA_W * (c * c + u * u)
+}
+
 /// Diámetro del álabe a la entrada que minimiza λc·c² + λw·(c² + u²), con el
 /// cubo restado del área. Devuelve `(d1, c1m, d0 equivalente)`.
 ///
@@ -1795,6 +1867,7 @@ fn minimize_eye(
     d2: f64,
     hub: f64,
     eye_max: Option<f64>,
+    lambda_c: f64,
 ) -> Result<(f64, f64, f64), DesignError> {
     let low = hub + EYE_HUB_CLEARANCE;
     let high = (EYE_TO_IMPELLER * d2).max(low + 1.0e-3);
@@ -1814,17 +1887,13 @@ fn minimize_eye(
             d2 * 1000.0
         )));
     }
-    let objective = |d1: f64| {
-        let free = d1 * d1 - hub * hub;
-        if free <= 1.0e-8 {
-            return f64::INFINITY;
-        }
-        let c = qth / (std::f64::consts::PI / 4.0 * free);
-        let u = std::f64::consts::PI * d1 * n;
-        NPSH_LAMBDA_C * c * c + NPSH_LAMBDA_W * (c * c + u * u)
-    };
-    let best = golden_section_min(objective, low, high);
+    let best = golden_section_min(|d1| inlet_speed_shape(lambda_c, qth, n, hub, d1), low, high);
     let d1 = eye_max.map_or(best, |limit| best.min(limit));
+    eye_from_diameter(qth, hub, d1)
+}
+
+/// `(d1, c1m, d0 equivalente)` con el cubo restado.
+fn eye_from_diameter(qth: f64, hub: f64, d1: f64) -> Result<(f64, f64, f64), DesignError> {
     let free = d1 * d1 - hub * hub;
     if free <= 0.0 {
         return Err(DesignError::Input(
@@ -1837,15 +1906,141 @@ fn minimize_eye(
 
 /// c0 que minimiza el NPSH3 sin cubo, con el J dado. Forma cerrada
 /// c/u = √(λw / (2(λc+λw))).
-fn hubless_inlet_speed(qth: f64, n: f64, j: f64) -> Result<f64, DesignError> {
+fn hubless_inlet_speed(qth: f64, n: f64, j: f64, lambda_c: f64) -> Result<f64, DesignError> {
     if j <= 0.0 || n <= 0.0 || qth <= 0.0 {
         return Err(DesignError::Input(
             "el ojo sin cubo necesita J, n y Qth positivos".to_string(),
         ));
     }
-    let k = (NPSH_LAMBDA_W / (2.0 * (NPSH_LAMBDA_C + NPSH_LAMBDA_W))).sqrt();
+    let k = (NPSH_LAMBDA_W / (2.0 * (lambda_c + NPSH_LAMBDA_W))).sqrt();
     let d0 = (4.0 * qth / (k * std::f64::consts::PI.powi(2) * j * n)).cbrt();
     Ok(qth / (std::f64::consts::PI / 4.0 * d0 * d0))
+}
+
+/// Gravedad del NPSH3, m/s². La misma que entra en `design.npsh3_inlet`.
+const NPSH_GRAVITY: f64 = 9.806_65;
+
+/// NPSH3 en metros a partir de la forma λc·c² + λw·(c² + u²).
+fn npsh_from_shape(shape: f64) -> f64 {
+    shape / (2.0 * NPSH_GRAVITY)
+}
+
+/// nss europeo: n[rpm]·√Q[m³/s] / NPSH^0,75.
+fn european_suction_speed(n_rpm: f64, q: f64, npsh: f64) -> f64 {
+    n_rpm * q.sqrt() / npsh.powf(0.75)
+}
+
+/// NPSH3 que corresponde a un nss europeo.
+fn npsh_for_suction_speed(n_rpm: f64, q: f64, nss: f64) -> f64 {
+    (n_rpm * q.sqrt() / nss).powf(4.0 / 3.0)
+}
+
+/// Raíz de `shape(d) = target` en `(a, b)`. `decreasing` dice si la forma baja
+/// al crecer el diámetro.
+fn bisect_shape(
+    mut shape: impl FnMut(f64) -> f64,
+    target: f64,
+    mut a: f64,
+    mut b: f64,
+    decreasing: bool,
+) -> f64 {
+    for _ in 0..64 {
+        let mid = 0.5 * (a + b);
+        let above = if decreasing {
+            shape(mid) > target
+        } else {
+            shape(mid) < target
+        };
+        if above {
+            a = mid;
+        } else {
+            b = mid;
+        }
+    }
+    0.5 * (a + b)
+}
+
+/// Datos del ojo que se dimensiona para un nss.
+struct SuctionEye {
+    q: f64,
+    qth: f64,
+    n: f64,
+    d2: f64,
+    hub: f64,
+    eye_max: Option<f64>,
+    lambda_c: f64,
+    nss: f64,
+}
+
+/// Ojo cuyo NPSH3 es el del nss pedido. Si el pedido queda por debajo del
+/// mínimo, error con el nss de ese mínimo. Si queda por encima hay dos
+/// diámetros: se queda el más cercano al ojo de NPSH mínimo.
+fn inlet_for_suction_speed(eye: SuctionEye) -> Result<Inlet, DesignError> {
+    let SuctionEye {
+        q,
+        qth,
+        n,
+        d2,
+        hub,
+        eye_max,
+        lambda_c,
+        nss,
+    } = eye;
+    // El mismo tope y el mismo cubo que el ojo de NPSH mínimo.
+    minimize_eye(qth, n, d2, hub, eye_max, lambda_c)?;
+    let (d_opt, _, _) = minimize_eye(qth, n, d2, hub, None, lambda_c)?;
+    let low = hub + EYE_HUB_CLEARANCE;
+    let high = (EYE_TO_IMPELLER * d2).max(low + 1.0e-3);
+    let high_adm = eye_max.map_or(high, |limit| limit.min(high));
+    let d_best = d_opt.clamp(low, high_adm);
+    let shape = |d1: f64| inlet_speed_shape(lambda_c, qth, n, hub, d1);
+    let best_npsh = npsh_from_shape(shape(d_best));
+    let n_rpm = n * 60.0;
+    let target = npsh_for_suction_speed(n_rpm, q, nss);
+    if !target.is_finite() || target <= 0.0 {
+        return Err(DesignError::Input(format!(
+            "nss = {nss} no deja un NPSH3 finito y positivo"
+        )));
+    }
+    if target < best_npsh * (1.0 - 1.0e-4) {
+        let best_nss = european_suction_speed(n_rpm, q, best_npsh);
+        return Err(DesignError::Input(format!(
+            "nss = {nss:.0} pide un NPSH3 de {target:.2} m, por debajo del mínimo de este ojo \
+             ({best_npsh:.2} m, nss = {best_nss:.0}). Un nss mayor no cabe en este impulsor radial"
+        )));
+    }
+    let d1 = if (target - best_npsh).abs() <= 1.0e-4 * best_npsh.max(1.0e-9) {
+        d_best
+    } else {
+        let target_shape = target * 2.0 * NPSH_GRAVITY;
+        let mut roots = Vec::new();
+        if d_best - low > 1.0e-6 && shape(low) >= target_shape {
+            roots.push(bisect_shape(&shape, target_shape, low, d_best, true));
+        }
+        if high_adm - d_best > 1.0e-6 && shape(high_adm) >= target_shape {
+            roots.push(bisect_shape(&shape, target_shape, d_best, high_adm, false));
+        }
+        let Some(chosen) = roots.into_iter().min_by(|left, right| {
+            let by_opt = (left - d_opt)
+                .abs()
+                .partial_cmp(&(right - d_opt).abs())
+                .unwrap_or(std::cmp::Ordering::Equal);
+            by_opt.then(left.partial_cmp(right).unwrap_or(std::cmp::Ordering::Equal))
+        }) else {
+            return Err(DesignError::Input(format!(
+                "nss = {nss:.0} pide un NPSH3 de {target:.2} m y el ojo admisible no lo alcanza"
+            )));
+        };
+        chosen
+    };
+    let (d1, c1m, d0) = eye_from_diameter(qth, hub, d1)?;
+    Ok(Inlet {
+        c0: c1m,
+        cm0: c1m,
+        j: d1 / d0,
+        eye_excludes_hub: true,
+        limited_from: None,
+    })
 }
 
 /// Lo que `choose_inlet` decide.
@@ -1860,20 +2055,34 @@ struct Inlet {
 
 fn choose_inlet(
     options: &DesignOptions,
+    q: f64,
     qth: f64,
     n: f64,
     d2: f64,
     hub: f64,
 ) -> Result<Inlet, DesignError> {
+    let lambda_c = npsh_lambda_c(options.radial_inlet);
     if options.c0.is_none() && options.cm0.is_none() && options.j.is_none() {
         let eye_max = options
             .casing
             .as_ref()
             .map(|casing| casing.eye_diameter_max);
-        let (d1, c1m, d0) = minimize_eye(qth, n, d2, hub, eye_max)?;
+        if let Some(nss) = options.suction_specific_speed {
+            return inlet_for_suction_speed(SuctionEye {
+                q,
+                qth,
+                n,
+                d2,
+                hub,
+                eye_max,
+                lambda_c,
+                nss,
+            });
+        }
+        let (d1, c1m, d0) = minimize_eye(qth, n, d2, hub, eye_max, lambda_c)?;
         let limited_from = match eye_max {
             Some(_) => {
-                let (free_d1, _, _) = minimize_eye(qth, n, d2, hub, None)?;
+                let (free_d1, _, _) = minimize_eye(qth, n, d2, hub, None, lambda_c)?;
                 (d1 < free_d1).then_some(free_d1)
             }
             None => None,
@@ -1889,7 +2098,9 @@ fn choose_inlet(
     let c0 = match (options.c0, options.cm0) {
         (Some(c0), _) => c0,
         (None, Some(cm0)) => cm0,
-        (None, None) => hubless_inlet_speed(qth, n, options.j.unwrap_or(DEFAULT_EYE_RATIO))?,
+        (None, None) => {
+            hubless_inlet_speed(qth, n, options.j.unwrap_or(DEFAULT_EYE_RATIO), lambda_c)?
+        }
     };
     let cm0 = options.cm0.unwrap_or(c0);
     let j = options.j.unwrap_or(DEFAULT_EYE_RATIO);
@@ -2318,7 +2529,7 @@ fn design_once(
         ],
     )?;
 
-    let cm2 = evaluate(
+    let mut cm2 = evaluate(
         &registry,
         "design.cm2",
         &[
@@ -2327,7 +2538,7 @@ fn design_once(
         ],
     )?;
 
-    let b2 = evaluate(
+    let mut b2 = evaluate(
         &registry,
         "design.b2",
         &[
@@ -2493,7 +2704,7 @@ fn design_once(
         .casing
         .as_ref()
         .map_or(shaft_hub, |casing| casing.hub_diameter);
-    let inlet = choose_inlet(options, qth.si, input.n.si, d2.si, hub)?;
+    let inlet = choose_inlet(options, input.q.si, qth.si, input.n.si, d2.si, hub)?;
     selection.c0 = inlet.c0;
     selection.cm0 = inlet.cm0;
     selection.j = inlet.j;
@@ -2547,6 +2758,42 @@ fn design_once(
         ],
     )?;
 
+    // cm2/cm1 después del ojo: cm0 ya es el de la entrada, y φ entra en la
+    // salida y en Euler. Un φ escrito manda y el cociente no se aplica.
+    if options.phi.is_none()
+        && let Some(ratio) = options.meridional_ratio
+    {
+        let phi = ratio * selection.cm0 / u2.si;
+        if !phi.is_finite() || phi <= 0.0 {
+            return Err(DesignError::Input(format!(
+                "`cm_ratio` = {ratio} no deja un φ válido"
+            )));
+        }
+        selection.phi = phi;
+        cm2 = evaluate(
+            &registry,
+            "design.cm2",
+            &[
+                ("phi", quantity(selection.phi, one.clone())),
+                ("u2", u2.clone()),
+            ],
+        )?;
+        b2 = evaluate(
+            &registry,
+            "design.b2",
+            &[
+                ("Qth", qth.clone()),
+                ("D2", d2.clone()),
+                ("cm2", cm2.clone()),
+            ],
+        )?;
+    }
+
+    let u1 = evaluate(
+        &registry,
+        "impeller.peripheral_speed",
+        &[("d2", d1.clone()), ("n", input.n.clone())],
+    )?;
     let outlet = select_outlet(
         &registry,
         &OutletRequest {
@@ -2575,6 +2822,15 @@ fn design_once(
     selection.blade_count = outlet.blade_count;
     selection.beta2_deg = outlet.beta2_deg;
     let tau2 = outlet.tau2;
+    let (beta1b, tau1) = leading_edge(
+        &registry,
+        incidence_deg,
+        selection.cm0,
+        u1.si,
+        d1.si,
+        outlet.thickness,
+        selection.blade_count,
+    )?;
 
     let beta2 = Quantity::from_si(selection.beta2_deg.to_radians(), unit("deg")?);
     let radius_ratio = if d2.si > 0.0 {
@@ -2785,23 +3041,20 @@ fn design_once(
         "design.shutoff_head",
         &[("nq", quantity(nq, one.clone())), ("u2", u2.clone())],
     )?;
-    let u1 = evaluate(
-        &registry,
-        "impeller.peripheral_speed",
-        &[("d2", d1.clone()), ("n", input.n.clone())],
-    )?;
     let w1 = Quantity::from_si(selection.cm0.hypot(u1.si), ms.clone());
     // NPSH3 del punto con la meridional del álabe, cm0 (Gülich ec. 6.10).
     // En el ojo automático cm0 = c0. Si se fija c0 y no cm0, cm0 toma c0.
+    // λc es 1,1 con entrada axial y 1,25 con aspiración radial.
+    let lambda_c = npsh_lambda_c(options.radial_inlet);
     let npshr_design = evaluate(
         &registry,
         "design.npsh3_inlet",
         &[
             ("c1m", Quantity::from_si(selection.cm0, ms.clone())),
             ("u1", u1.clone()),
-            ("lambda_c", quantity(NPSH_LAMBDA_C, one.clone())),
+            ("lambda_c", quantity(lambda_c, one.clone())),
             ("lambda_w", quantity(NPSH_LAMBDA_W, one.clone())),
-            ("g", Quantity::from_si(9.806_65, unit("m/s2")?)),
+            ("g", Quantity::from_si(NPSH_GRAVITY, unit("m/s2")?)),
         ],
     )?;
     let w2 = Quantity::from_si(cm2.si.hypot(u2.si - cu2.si), ms.clone());
@@ -2810,15 +3063,6 @@ fn design_once(
     // y en QSF. A1q es la garganta con espesor (A1·sen β1B/τ1): con τ1 > 1, QW < QSF.
     let deg = unit("deg")?;
     let m2 = unit("m2")?;
-    let (beta1b, tau1) = leading_edge(
-        &registry,
-        incidence_deg,
-        selection.cm0,
-        u1.si,
-        d1.si,
-        outlet.thickness,
-        selection.blade_count,
-    )?;
     let beta1b_quantity = Quantity::from_si(beta1b, deg.clone());
     let eta_v_quantity = quantity(eta_v, one.clone());
     let shockless_flow = evaluate(
@@ -2964,6 +3208,7 @@ fn design_once(
     let eye_excludes_hub = inlet.eye_excludes_hub
         || (options.casing.is_some()
             && d1.si * d1.si - hub * hub >= d0.si * d0.si * (1.0 - EYE_AREA_TOLERANCE));
+    let cm_ratio = cm2.si / selection.cm0;
     let mut result = DesignResult {
         nq,
         specific_diameter_mm,
@@ -2990,6 +3235,8 @@ fn design_once(
         torque: with_unit(torque, &nm),
         torque_max: with_unit(torque_max, &nm),
         npshr_design,
+        lambda_c,
+        cm_ratio,
         shutoff_head: with_unit(shutoff_head, &m),
         cutwater_min_ratio,
         u1: with_unit(u1, &ms),
@@ -3093,6 +3340,31 @@ pub const CURVE_RANGE: (f64, f64) = (0.3, 1.3);
 /// para entrada axial (Gülich 2020, ec. (6.10)–(6.11), p. 337).
 pub const NPSH_LAMBDA_C: f64 = 1.1;
 
+/// λc con carcasa de aspiración radial. Centro de 1,2..1,35. No es una
+/// página de Gülich: la entrada axial sigue en [`NPSH_LAMBDA_C`].
+pub const NPSH_LAMBDA_C_RADIAL: f64 = 1.25;
+
+/// λc del NPSH3 según la entrada.
+pub fn npsh_lambda_c(radial_inlet: bool) -> f64 {
+    if radial_inlet {
+        NPSH_LAMBDA_C_RADIAL
+    } else {
+        NPSH_LAMBDA_C
+    }
+}
+
+/// nss europeo que admite el motor, n[rpm]·√Q[m³/s] / NPSH^0,75.
+/// Por encima de 300 el ojo ya no es el de este impulsor radial.
+pub const SUCTION_SPECIFIC_SPEED_RANGE: (f64, f64) = (80.0, 300.0);
+
+/// cm2/cm1 que admite el bloqueo. Límite del motor, no una banda de Gülich.
+pub const MERIDIONAL_RATIO_RANGE: (f64, f64) = (0.3, 1.5);
+
+/// β1' = atan(cm0/u1) recomendado para aspiración, en grados. Banda del
+/// manual público (12..17°). No es una ecuación de Gülich: la p. 411 es la
+/// incidencia.
+pub const INLET_FLOW_ANGLE_RANGE_DEG: (f64, f64) = (12.0, 17.0);
+
 /// Coeficiente de la velocidad relativa para NPSH3 con entrada sin choque.
 /// Gülich 2020, tabla D6.3, p. 338, da 0,1..0,3; se toma el valor central.
 pub const NPSH_LAMBDA_W: f64 = 0.2;
@@ -3114,7 +3386,7 @@ fn npsh3_velocity_shape(result: &DesignResult, ratio: f64) -> f64 {
     let c1m = result.selection.cm0 * ratio;
     let u1 = result.u1.si;
     let lambda_w = NPSH_LAMBDA_W * ratio.powf(NPSH_LAMBDA_W_EXPONENT);
-    NPSH_LAMBDA_C * c1m.powi(2) + lambda_w * (c1m.powi(2) + u1.powi(2))
+    result.lambda_c * c1m.powi(2) + lambda_w * (c1m.powi(2) + u1.powi(2))
 }
 
 /// NPSHr relativo al de diseño para una fracción `ratio = Q/Qd`.
@@ -3200,10 +3472,18 @@ pub const MIN_TRANSITION_RATIO: f64 = 0.95;
 /// `.hmf` no tiene por qué traerlos.
 pub const MODEL_VOLUTE_PARAMS: [&str; 3] = ["a360", "d360", "r4"];
 
-/// Parámetros que un `.hmf` puede no traer: sin ellos vale el defecto (sin
-/// desviación de β). El diseño solo los escribe si el proyecto ya los tiene o
-/// si se editan, así un proyecto anterior sigue siendo válido y no cambia.
-pub const OPTIONAL_PARAMS: [&str; 2] = ["beta_bow1_deg", "beta_bow2_deg"];
+/// Parámetros que un `.hmf` puede no traer. Sin ellos vale el defecto: β
+/// recta, entrada axial, ojo por NPSH3 mínimo y b2 por φ. El diseño solo los
+/// escribe si el proyecto ya los tiene, así un proyecto anterior sigue siendo
+/// válido. `nss` y `cm_ratio` no están en las selecciones que `reselect`
+/// borra: sobreviven y vuelven a fijar el ojo y b2 cuando se sueltan c0 y φ.
+pub const OPTIONAL_PARAMS: [&str; 5] = [
+    "beta_bow1_deg",
+    "beta_bow2_deg",
+    "radial_inlet",
+    "nss",
+    "cm_ratio",
+];
 
 /// Dispersión del inicio de la recirculación según Gülich 2020, p. 237.
 pub const RECIRCULATION_SCATTER: f64 = 0.1;
@@ -4060,6 +4340,57 @@ fn diagnostics_for(
                 result.selection.blade_count
             ),
         ));
+    }
+
+    let flow_deg = (result.selection.cm0 / result.u1.si).atan().to_degrees();
+    let (flow_low, flow_high) = INLET_FLOW_ANGLE_RANGE_DEG;
+    if flow_deg.is_finite() && !(flow_low..=flow_high).contains(&flow_deg) {
+        diagnostics.push(
+            Diagnostic::info(
+                "HM-DES-052",
+                format!(
+                    "ángulo de flujo a la entrada β1' = atan(cm0/u1) = {flow_deg:.1}°, fuera de \
+                     {flow_low:.0}..{flow_high:.0}°. Esa banda es la recomendación de aspiración \
+                     del manual público; no es una ecuación de Gülich"
+                ),
+            )
+            .with_hint("No redimensiona el ojo. Para moverlo fija c0, cm0, J o nss."),
+        );
+    }
+
+    if let Some(asked) = options.meridional_ratio
+        && options.phi.is_some()
+        && (result.cm_ratio - asked).abs() > 1.0e-3 * asked.abs().max(1.0e-9)
+    {
+        diagnostics.push(
+            Diagnostic::info(
+                "HM-DES-053",
+                format!(
+                    "cm2/cm1 = {asked:.3} no se aplicó (salió {:.3}): φ está fijado y manda",
+                    result.cm_ratio
+                ),
+            )
+            .with_hint("`recalc --reselect` suelta φ y `cm_ratio` vuelve a fijar b2."),
+        );
+    }
+
+    if let Some(nss) = options.suction_specific_speed
+        && (options.c0.is_some() || options.cm0.is_some() || options.j.is_some())
+    {
+        let implied = npsh_for_suction_speed(input.n.si * 60.0, input.q.si, nss);
+        let got = result.npshr_design.si;
+        if (got - implied).abs() > 1.0e-3 * implied.abs().max(1.0e-9) {
+            diagnostics.push(
+                Diagnostic::info(
+                    "HM-DES-054",
+                    format!(
+                        "nss = {nss:.0} no dimensiona el ojo: el NPSH3 salió {got:.2} m y el de \
+                         ese nss es {implied:.2} m. c0, cm0 o J mandan"
+                    ),
+                )
+                .with_hint("`recalc --reselect` suelta el ojo y nss lo dimensiona."),
+            );
+        }
     }
 
     match &input.npsha {

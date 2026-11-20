@@ -402,6 +402,9 @@ fn stale_selections(
         incidence_deg: case.design.incidence_deg,
         beta_bow1_deg: case.design.beta_bow1_deg,
         beta_bow2_deg: case.design.beta_bow2_deg,
+        radial_inlet: case.design.radial_inlet,
+        suction_specific_speed: case.design.suction_specific_speed,
+        meridional_ratio: case.design.meridional_ratio,
         casing: case.design.casing.clone(),
         ..DesignOptions::default()
     };

@@ -471,6 +471,31 @@ fn an_angle_with_the_wrong_unit_says_deg() {
 }
 
 #[test]
+fn inlet_criteria_round_trip_and_an_old_project_omits_them() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../hm-project/tests/fixtures/end_suction_v0.9.hmf");
+    let old = Project::load(&path).unwrap();
+    for name in ["radial_inlet", "nss", "cm_ratio"] {
+        assert!(!old.params.contains_key(name), "{name}");
+    }
+    assert!(!hm_engine::audit(&old).has_errors());
+
+    let mut project = project();
+    set(&mut project, "nss", "180");
+    set(&mut project, "cm_ratio", "0.8");
+    set(&mut project, "radial_inlet", "1");
+    let case = case_from_project(&project).unwrap();
+    assert!((case.design.suction_specific_speed.unwrap() - 180.0).abs() < 1e-9);
+    assert!((case.design.meridional_ratio.unwrap() - 0.8).abs() < 1e-9);
+    assert!(case.design.radial_inlet);
+
+    let plain = case_from_project(&self::project()).unwrap();
+    assert_eq!(plain.design.suction_specific_speed, None);
+    assert_eq!(plain.design.meridional_ratio, None);
+    assert!(!plain.design.radial_inlet);
+}
+
+#[test]
 fn bow_params_reach_the_design_options() {
     let mut project = project();
     set(&mut project, "beta_bow1_deg", "6 deg");

@@ -1977,3 +1977,270 @@ fn invalid_bow_names_its_parameter() {
         }
     }
 }
+
+fn duty() -> DesignInput {
+    input("120 m3/h", "45 m", "2900 rpm")
+}
+
+fn european_nss(n_rpm: f64, q: f64, npsh: f64) -> f64 {
+    n_rpm * q.sqrt() / npsh.powf(0.75)
+}
+
+fn npsh_of_nss(n_rpm: f64, q: f64, nss: f64) -> f64 {
+    (n_rpm * q.sqrt() / nss).powf(4.0 / 3.0)
+}
+
+#[test]
+fn radial_inlet_raises_lambda_c_and_moves_the_eye() {
+    let input = duty();
+    let axial = design(&input).unwrap();
+    assert!((axial.lambda_c - 1.1).abs() < 1e-12);
+
+    let radial = design_with_options(
+        &input,
+        &DesignOptions {
+            radial_inlet: true,
+            ..DesignOptions::default()
+        },
+    )
+    .unwrap();
+    assert!((radial.lambda_c - 1.25).abs() < 1e-12);
+    assert!(radial.d1.si > axial.d1.si);
+    assert!(radial.npshr_design.si > axial.npshr_design.si);
+
+    // Con el ojo escrito, λc no lo mueve: solo sube el NPSH3 y cambia la curva.
+    let eye = DesignOptions {
+        c0: Some(4.0),
+        j: Some(1.1),
+        ..DesignOptions::default()
+    };
+    let axial_eye = design_with_options(&input, &eye).unwrap();
+    let radial_eye = design_with_options(
+        &input,
+        &DesignOptions {
+            radial_inlet: true,
+            ..eye
+        },
+    )
+    .unwrap();
+    close(radial_eye.d1.si, axial_eye.d1.si, 1e-12);
+    assert!(radial_eye.npshr_design.si > axial_eye.npshr_design.si);
+    assert!(
+        (hm_design::npshr_ratio(&axial_eye, 0.7) - hm_design::npshr_ratio(&radial_eye, 0.7)).abs()
+            > 1e-4
+    );
+}
+
+#[test]
+fn suction_specific_speed_sizes_the_eye_and_loses_to_c0() {
+    let input = duty();
+    let auto = design(&input).unwrap();
+    let n_rpm = input.n.si * 60.0;
+    let nss_opt = european_nss(n_rpm, input.q.si, auto.npshr_design.si);
+    assert!(
+        (80.0..=300.0).contains(&nss_opt),
+        "nss óptimo {nss_opt} fuera de 80..300"
+    );
+
+    let at_opt = design_with_options(
+        &input,
+        &DesignOptions {
+            suction_specific_speed: Some(nss_opt),
+            ..DesignOptions::default()
+        },
+    )
+    .unwrap();
+    close(at_opt.d1.si, auto.d1.si, 1e-4);
+    close(at_opt.npshr_design.si, auto.npshr_design.si, 1e-3);
+    assert!(!has(&at_opt, "HM-DES-054"));
+
+    let lower = (nss_opt * 0.8).max(80.0);
+    assert!(lower < nss_opt - 5.0);
+    let sized = design_with_options(
+        &input,
+        &DesignOptions {
+            suction_specific_speed: Some(lower),
+            ..DesignOptions::default()
+        },
+    )
+    .unwrap();
+    close(
+        sized.npshr_design.si,
+        npsh_of_nss(n_rpm, input.q.si, lower),
+        1e-3,
+    );
+    assert!((sized.d1.si - auto.d1.si).abs() > 1e-3);
+    assert!(sized.eye_excludes_hub);
+
+    // Dos raíces: el diámetro elegido es el más cercano al ojo de NPSH mínimo.
+    let hub = (auto.d1.si.powi(2) - auto.d0.si.powi(2)).sqrt();
+    let qth = auto.qth.si;
+    let n = input.n.si;
+    let target = npsh_of_nss(n_rpm, input.q.si, lower);
+    let npsh_at = |d1: f64| {
+        let free = d1 * d1 - hub * hub;
+        let c = qth / (std::f64::consts::PI / 4.0 * free);
+        let u = std::f64::consts::PI * d1 * n;
+        (1.1 * c * c + 0.2 * (c * c + u * u)) / (2.0 * 9.80665)
+    };
+    let mut roots = Vec::new();
+    let steps = 400;
+    let low = hub + 0.005;
+    let high = (0.85 * auto.d2.si).max(low + 1.0e-3);
+    let mut previous = npsh_at(low) - target;
+    for step in 1..=steps {
+        let d1 = low + (high - low) * step as f64 / steps as f64;
+        let now = npsh_at(d1) - target;
+        if previous.signum() != now.signum() && previous.is_finite() && now.is_finite() {
+            roots.push(d1);
+        }
+        previous = now;
+    }
+    assert!(roots.len() >= 2, "raíces {roots:?}");
+    let closest = roots
+        .iter()
+        .copied()
+        .min_by(|left, right| {
+            (left - auto.d1.si)
+                .abs()
+                .partial_cmp(&(right - auto.d1.si).abs())
+                .unwrap()
+        })
+        .unwrap();
+    close(sized.d1.si, closest, 2.0e-3);
+
+    let again = design_with_options(
+        &input,
+        &DesignOptions {
+            suction_specific_speed: Some(lower),
+            ..DesignOptions::default()
+        },
+    )
+    .unwrap();
+    close(again.d1.si, sized.d1.si, 1e-12);
+
+    let locked = design_with_options(
+        &input,
+        &DesignOptions {
+            c0: Some(auto.selection.c0),
+            cm0: Some(auto.selection.cm0),
+            j: Some(auto.selection.j),
+            suction_specific_speed: Some(lower),
+            ..DesignOptions::default()
+        },
+    )
+    .unwrap();
+    close(locked.selection.c0, auto.selection.c0, 1e-12);
+    close(locked.d1.si, auto.d1.si, 1e-4);
+    assert!(has(&locked, "HM-DES-054"));
+
+    let too_high = (nss_opt + 40.0).min(300.0);
+    let error = design_with_options(
+        &input,
+        &DesignOptions {
+            suction_specific_speed: Some(too_high),
+            ..DesignOptions::default()
+        },
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("nss"), "{error}");
+    assert!(error.contains("mínimo"), "{error}");
+}
+
+#[test]
+fn meridional_ratio_sets_b2_until_phi_is_written() {
+    let input = duty();
+    let base = design(&input).unwrap();
+    let ratio = 0.5;
+    assert!((base.cm_ratio - ratio).abs() > 0.05, "{}", base.cm_ratio);
+
+    let options = DesignOptions {
+        meridional_ratio: Some(ratio),
+        ..DesignOptions::default()
+    };
+    let sized = design_with_options(&input, &options).unwrap();
+    close(sized.cm_ratio, ratio, 1e-6);
+    assert!((sized.b2.si - base.b2.si).abs() > 1e-4);
+    assert!(!has(&sized, "HM-DES-053"));
+    let again = design_with_options(&input, &options).unwrap();
+    close(again.b2.si, sized.b2.si, 1e-12);
+    close(again.selection.phi, sized.selection.phi, 1e-12);
+
+    let with_phi = design_with_options(
+        &input,
+        &DesignOptions {
+            phi: Some(base.selection.phi),
+            meridional_ratio: Some(ratio),
+            ..DesignOptions::default()
+        },
+    )
+    .unwrap();
+    close(with_phi.selection.phi, base.selection.phi, 1e-12);
+    close(with_phi.b2.si, base.b2.si, 1e-9);
+    assert!(has(&with_phi, "HM-DES-053"));
+}
+
+#[test]
+fn inlet_flow_angle_warns_outside_12_to_17_degrees() {
+    let input = duty();
+    let base = design(&input).unwrap();
+    let angle = (base.selection.cm0 / base.u1.si).atan().to_degrees();
+    assert_eq!(
+        has(&base, "HM-DES-052"),
+        !(12.0..=17.0).contains(&angle),
+        "{angle}"
+    );
+
+    let steep = design_with_options(
+        &input,
+        &DesignOptions {
+            cm0: Some(6.0),
+            ..DesignOptions::default()
+        },
+    )
+    .unwrap();
+    let steep_angle = (steep.selection.cm0 / steep.u1.si).atan().to_degrees();
+    assert!(steep_angle > 17.0, "{steep_angle}");
+    assert!(has(&steep, "HM-DES-052"));
+
+    let flat = design_with_options(
+        &input,
+        &DesignOptions {
+            cm0: Some(2.0),
+            ..DesignOptions::default()
+        },
+    )
+    .unwrap();
+    let flat_angle = (flat.selection.cm0 / flat.u1.si).atan().to_degrees();
+    assert!(flat_angle < 12.0, "{flat_angle}");
+    assert!(has(&flat, "HM-DES-052"));
+
+    let note = steep
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "HM-DES-052")
+        .unwrap();
+    assert_eq!(format!("{:?}", note.severity), "Info");
+    assert!(note.message.contains("no es una ecuación de Gülich"));
+}
+
+#[test]
+fn nss_and_cm_ratio_name_their_parameter_when_invalid() {
+    let nss = DesignOptions {
+        suction_specific_speed: Some(400.0),
+        ..DesignOptions::default()
+    }
+    .validate()
+    .unwrap_err();
+    assert_eq!(nss.name, "nss");
+    assert!(nss.message.contains("300"), "{}", nss.message);
+
+    let ratio = DesignOptions {
+        meridional_ratio: Some(2.0),
+        ..DesignOptions::default()
+    }
+    .validate()
+    .unwrap_err();
+    assert_eq!(ratio.name, "cm_ratio");
+}

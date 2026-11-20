@@ -1364,6 +1364,11 @@ impl DesignOptions {
 /// tabla 3.9), m³/s. Fuera de ahí el motor lo extrapola.
 pub const ETA_H_FLOW_RANGE: (f64, f64) = (0.005, 1.0);
 
+/// Tope de D2 del diseño preliminar, m. El método ya dimensiona 30 m³/s a
+/// 200 rpm, con D2 ≈ 2,9 m. Por encima de 5 m un giro muy bajo o una altura
+/// muy alta dan un rodete de decenas de metros o de kilómetros.
+pub const IMPELLER_DIAMETER_MAX: f64 = 5.0;
+
 /// nq que separa los dos tramos de la fuga de Gülich 3.5.10.
 const LEAKAGE_NQ_SPLIT: f64 = 27.0;
 
@@ -3070,6 +3075,18 @@ fn design_once(
             ("psi", quantity(selection.psi, one.clone())),
         ],
     )?;
+    if !d2.si.is_finite() || d2.si <= 0.0 || d2.si > IMPELLER_DIAMETER_MAX {
+        let advice = if options.casing.is_some() {
+            "Ese D2 es el de la carcasa y no cabe en el diseño preliminar de una etapa."
+        } else {
+            "Sube n o baja H."
+        };
+        return Err(DesignError::Input(format!(
+            "`d2` = {:.3} m no es válido; el diseño preliminar admite hasta \
+             {IMPELLER_DIAMETER_MAX} m. {advice}",
+            d2.si
+        )));
+    }
 
     let mut cm2 = evaluate(
         &registry,

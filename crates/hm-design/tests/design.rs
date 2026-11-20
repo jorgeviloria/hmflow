@@ -1,10 +1,10 @@
 use hm_design::geometry::{BLADE_STEPS, DEFAULT_INCIDENCE_DEG, blade_length, camber_line};
 use hm_design::{
-    CYLINDRICAL_BLADE_MAX_NQ, DesignInput, DesignOptions, DesignReport, PARAM_SPECS,
-    REFERENCE_WATER_NU, blade_loading_allowable, default_mechanical_efficiency, design,
-    design_with_options, designed_si, gulich_b2_star, inlet_throat_area, inlet_throat_ratio,
-    npshr_ratio, param_spec, performance_curve, required_npsha, seal_rotation_is_laminar,
-    stored_si_matches, validate_duty, water_density,
+    CYLINDRICAL_BLADE_MAX_NQ, DesignInput, DesignOptions, DesignReport, IMPELLER_DIAMETER_MAX,
+    PARAM_SPECS, REFERENCE_WATER_NU, blade_loading_allowable, default_mechanical_efficiency,
+    design, design_with_options, designed_si, gulich_b2_star, inlet_throat_area,
+    inlet_throat_ratio, npshr_ratio, param_spec, performance_curve, required_npsha,
+    seal_rotation_is_laminar, stored_si_matches, validate_duty, water_density,
 };
 use hm_units::parse_quantity;
 
@@ -1575,6 +1575,19 @@ fn allowable_blade_loading_follows_nq() {
     assert!(blade_loading_allowable(0.0).is_finite());
     assert!(blade_loading_allowable(-1.0).is_finite());
     assert!(blade_loading_allowable(f64::NAN).is_finite());
+}
+
+#[test]
+fn an_impeller_of_kilometers_is_refused() {
+    // 10 000 m³/s, 13,8 m y 0,001 1/s (0,06 rpm) daban un rodete de unos 4,8 km.
+    let error = design(&input("10000 m3/s", "13.8 m", "0.06 rpm"))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("d2"), "{error}");
+    assert!(error.contains("5"), "{error}");
+
+    let usual = design(&input("0.016 m3/s", "13.8 m", "1800 rpm")).unwrap();
+    assert!(usual.d2.si < IMPELLER_DIAMETER_MAX, "{}", usual.d2.si);
 }
 
 #[test]

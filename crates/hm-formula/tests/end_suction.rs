@@ -30,13 +30,13 @@ const FORCE_90_30: f64 = 1182.24;
 const FORCE_90_100: f64 = -331.08;
 
 #[test]
-fn pack_has_ninety_three_formulas() {
-    assert_eq!(Registry::from_toml(END_SUCTION_V01_PACK).unwrap().len(), 93);
+fn pack_has_ninety_six_formulas() {
+    assert_eq!(Registry::from_toml(END_SUCTION_V01_PACK).unwrap().len(), 96);
 }
 
 #[test]
 fn all_merges_every_pack() {
-    assert_eq!(Registry::all().len(), 110);
+    assert_eq!(Registry::all().len(), 113);
 }
 
 #[test]
@@ -407,6 +407,80 @@ fn slip_factor() {
     let kw = 1.0 - ((0.9 - eps_lim) / (1.0 - eps_lim)).powi(3);
     close(limited, base * kw, 1e-4);
     assert!(limited < base);
+}
+
+#[test]
+fn slip_factor_aungier() {
+    // f1 = 1, eps = 0 no corrige. γ = 1 − √(sen 23,5°)/7^0,7 = 0,82151/0,98.
+    let open = evaluate(
+        "design.slip_factor_aungier",
+        &[("beta2", "23.5 deg"), ("Z", "7"), ("eps", "0")],
+    );
+    close(open, 0.82151 / 0.98, 1e-4);
+
+    let beta = 23.5_f64.to_radians();
+    let gamma = 1.0 - (beta.sin().sqrt()) / 7.0_f64.powf(0.7);
+    let angle = 19.0_f64.to_radians() + 0.2 * beta;
+    let eps_lim = (gamma - angle.sin()) / (1.0 - angle.sin());
+    let eps = 0.9;
+    let ratio = ((eps - eps_lim) / (1.0 - eps_lim)).max(0.0);
+    let corrected = gamma * (1.0 - ratio.powf((23.5_f64 / 10.0).sqrt()));
+    close(
+        evaluate(
+            "design.slip_factor_aungier",
+            &[("beta2", "23.5 deg"), ("Z", "7"), ("eps", "0.9")],
+        ),
+        corrected,
+        1e-4,
+    );
+    assert!(corrected < open);
+    assert!(eps > eps_lim);
+}
+
+#[test]
+fn slip_factor_backstrom() {
+    // ε queda en 0,5. sol = 7·(1−0,5)/(2π sen 30°). γ = 1 − 1/(1 + 5·sol·√sen 30°).
+    let sin_beta = 30.0_f64.to_radians().sin();
+    let solidity = 7.0 * (1.0 - 0.5) / (2.0 * std::f64::consts::PI * sin_beta);
+    let gamma = 1.0 - 1.0 / (1.0 + 5.0 * solidity * sin_beta.sqrt());
+    close(
+        evaluate(
+            "design.slip_factor_backstrom",
+            &[("beta2", "30 deg"), ("Z", "7"), ("eps", "0.2")],
+        ),
+        gamma,
+        1e-4,
+    );
+    let wider = evaluate(
+        "design.slip_factor_backstrom",
+        &[("beta2", "30 deg"), ("Z", "7"), ("eps", "0.8")],
+    );
+    assert!(wider < gamma);
+}
+
+#[test]
+fn slip_factor_pfleiderer() {
+    // a = 0,65, β2 = 30°, Z = 6, eps = 0,4, φ = 0,12, τ = 1,05.
+    let beta = 30.0_f64.to_radians();
+    let psi = 0.65 * (1.0 + 30.0 / 60.0);
+    let p = 2.0 * psi / (6.0 * (1.0 - 0.4 * 0.4));
+    let k = 1.0 / (1.0 + p);
+    let gamma = k + (1.0 - k) * 1.05 * 0.12 / beta.tan();
+    close(
+        evaluate(
+            "design.slip_factor_pfleiderer",
+            &[
+                ("beta2", "30 deg"),
+                ("Z", "6"),
+                ("eps", "0.4"),
+                ("phi", "0.12"),
+                ("tau", "1.05"),
+                ("a", "0.65"),
+            ],
+        ),
+        gamma,
+        1e-4,
+    );
 }
 
 #[test]

@@ -872,6 +872,34 @@ impl CasingFit {
     }
 }
 
+/// Modelo de deslizamiento del triángulo de salida.
+///
+/// El defecto es Gülich/Wiesner. Los otros tres son opciones del mismo γ
+/// que multiplica u2 en `design.cu2`. Un γ escrito no consulta el pack.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SlipModel {
+    /// Gülich 2020, tabla 3.2: Wiesner con f1 = 0,98. `design.slip_factor`.
+    #[default]
+    GulichWiesner,
+    /// Aungier 1995: Wiesner con f1 = 1 y otra corrección de radios.
+    AungierWiesner,
+    /// von Backström 2006: un torbellino relativo, F0 = 5.
+    Backstrom,
+    /// Pfleiderer: p = ψ′ r2²/(Z S), con S de la línea radial.
+    Pfleiderer,
+    /// γ escrito en [`DesignOptions::slip_user`].
+    User,
+}
+
+/// Extremo inferior del intervalo de voluta de Pfleiderer, 0,65…0,85.
+/// Gülich cita el intervalo y no elige un valor. El motor usa este cuando
+/// no se escribe `pfleiderer_a`.
+pub const PFLEIDERER_VOLUTE_A: f64 = 0.65;
+
+/// Número de experiencia a que admite el motor: del álabe guiado (0,6) al
+/// extremo de flujo mixto (1,2) de la tabla de Pfleiderer.
+pub const PFLEIDERER_A_RANGE: (f64, f64) = (0.6, 1.2);
+
 /// Selecciones que se pueden fijar desde el proyecto.
 #[derive(Debug, Clone, Default)]
 pub struct DesignOptions {
@@ -922,6 +950,12 @@ pub struct DesignOptions {
     /// El rodete tiene agujeros de equilibrio: la fuga de Gülich 3.5.10 se
     /// duplica (zH = 2).
     pub balance_holes: bool,
+    /// Deslizamiento. Sin dato, [`SlipModel::GulichWiesner`].
+    pub slip_model: SlipModel,
+    /// γ escrito. Solo vale con [`SlipModel::User`]. Mayor que 0 y hasta 1.
+    pub slip_user: Option<f64>,
+    /// Número de experiencia de Pfleiderer. Sin dato, [`PFLEIDERER_VOLUTE_A`].
+    pub pfleiderer_a: Option<f64>,
     /// Carcasa existente. Con ella, D2 es dato y ψ, resultado.
     pub casing: Option<CasingFit>,
 }
@@ -991,6 +1025,36 @@ impl DesignOptions {
                     ),
                 });
             }
+        }
+
+        if self.slip_model == SlipModel::User && self.slip_user.is_none() {
+            return Err(FieldError {
+                name: "slip_user",
+                message: "`slip_user` no es válido; con el deslizamiento escrito hace falta γ"
+                    .to_string(),
+            });
+        }
+        if let Some(value) = self.slip_user
+            && (!value.is_finite() || value <= 0.0 || value > 1.0)
+        {
+            return Err(FieldError {
+                name: "slip_user",
+                message: format!(
+                    "`slip_user` = {value} no es válido; debe ser mayor que 0 y hasta 1"
+                ),
+            });
+        }
+        if let Some(value) = self.pfleiderer_a
+            && (!value.is_finite()
+                || !(PFLEIDERER_A_RANGE.0..=PFLEIDERER_A_RANGE.1).contains(&value))
+        {
+            return Err(FieldError {
+                name: "pfleiderer_a",
+                message: format!(
+                    "`pfleiderer_a` = {value} no es válido; debe estar entre {} y {}",
+                    PFLEIDERER_A_RANGE.0, PFLEIDERER_A_RANGE.1
+                ),
+            });
         }
 
         if self.volute_channels == Some(0) {
@@ -1169,6 +1233,9 @@ pub fn table_selection(nq: f64, eta_h: f64) -> Result<DesignSelection, DesignErr
             radius_ratio: 0.0,
             casing_d2: None,
             blade_count_fixed: false,
+            slip_model: SlipModel::GulichWiesner,
+            slip_user: None,
+            pfleiderer_a: PFLEIDERER_VOLUTE_A,
         },
     )?;
     Ok(selection)
@@ -1409,14 +1476,78 @@ struct EulerTarget {
     casing_d2: Option<f64>,
     /// Z impuesto: la búsqueda no lo ha cambiado.
     blade_count_fixed: bool,
+    slip_model: SlipModel,
+    slip_user: Option<f64>,
+    pfleiderer_a: f64,
+}
+
+/// Datos para un γ. `phi` es cm2/u2.
+struct SlipRequest<'a> {
+    model: SlipModel,
+    beta2: &'a Quantity,
+    blade_count: u32,
+    eps: f64,
+    phi: f64,
+    tau: f64,
+    pfleiderer_a: f64,
+    user: Option<f64>,
+}
+
+/// γ del modelo pedido.
+fn slip_factor(registry: &Registry, request: SlipRequest<'_>) -> Result<f64, DesignError> {
+    let one = Unit::dimensionless();
+    let z = quantity(f64::from(request.blade_count), one.clone());
+    let eps = quantity(request.eps, one.clone());
+    let beta2 = request.beta2;
+    let value = match request.model {
+        SlipModel::User => request.user.ok_or_else(|| {
+            DesignError::Input("falta el γ escrito del deslizamiento".to_string())
+        })?,
+        SlipModel::GulichWiesner => evaluate(
+            registry,
+            "design.slip_factor",
+            &[("beta2", beta2.clone()), ("Z", z), ("eps", eps)],
+        )?
+        .value(),
+        SlipModel::AungierWiesner => evaluate(
+            registry,
+            "design.slip_factor_aungier",
+            &[("beta2", beta2.clone()), ("Z", z), ("eps", eps)],
+        )?
+        .value(),
+        SlipModel::Backstrom => evaluate(
+            registry,
+            "design.slip_factor_backstrom",
+            &[("beta2", beta2.clone()), ("Z", z), ("eps", eps)],
+        )?
+        .value(),
+        SlipModel::Pfleiderer => evaluate(
+            registry,
+            "design.slip_factor_pfleiderer",
+            &[
+                ("beta2", beta2.clone()),
+                ("Z", z),
+                ("eps", eps),
+                ("phi", quantity(request.phi, one.clone())),
+                ("tau", quantity(request.tau, one.clone())),
+                ("a", quantity(request.pfleiderer_a, one)),
+            ],
+        )?
+        .value(),
+    };
+    if !value.is_finite() {
+        return Err(DesignError::Input(
+            "el factor de deslizamiento no es finito".to_string(),
+        ));
+    }
+    Ok(value)
 }
 
 /// Ángulo de salida del álabe β2, en grados, que hace que el rodete dé la
 /// altura pedida (Gülich 2020, p. 412, paso 10).
 ///
-/// Resuelve `design.cu2` con el deslizamiento de Wiesner (incluido kw si
-/// `radius_ratio` = d1/d2 supera εLim) igual a `ψ/(2ηh)`. `u2` = 1 y
-/// `cm2/u2` = φ.
+/// Resuelve `design.cu2` con el deslizamiento pedido igual a `ψ/(2ηh)`.
+/// `u2` = 1 y `cm2/u2` = φ.
 fn euler_blade_angle(registry: &Registry, target: &EulerTarget) -> Result<f64, DesignError> {
     let one = Unit::dimensionless();
     let ms = unit("m/s")?;
@@ -1430,15 +1561,22 @@ fn euler_blade_angle(registry: &Registry, target: &EulerTarget) -> Result<f64, D
             target.outlet_diameter,
             beta2_rad,
         );
-        let slip = evaluate(
-            registry,
-            "design.slip_factor",
-            &[
-                ("beta2", beta2.clone()),
-                ("Z", quantity(f64::from(target.blade_count), one.clone())),
-                ("eps", quantity(target.radius_ratio, one.clone())),
-            ],
-        )?;
+        let slip = quantity(
+            slip_factor(
+                registry,
+                SlipRequest {
+                    model: target.slip_model,
+                    beta2: &beta2,
+                    blade_count: target.blade_count,
+                    eps: target.radius_ratio,
+                    phi: target.phi,
+                    tau,
+                    pfleiderer_a: target.pfleiderer_a,
+                    user: target.slip_user,
+                },
+            )?,
+            one.clone(),
+        );
         Ok(evaluate(
             registry,
             "design.cu2",
@@ -1530,6 +1668,9 @@ struct OutletRequest {
     /// Lenguas de la voluta, zLe.
     volute_channels: u32,
     casing_d2: Option<f64>,
+    slip_model: SlipModel,
+    slip_user: Option<f64>,
+    pfleiderer_a: f64,
 }
 
 /// Z y β2. Con Z manual se resuelve solo β2. Con β2 manual, Z se queda en
@@ -1566,6 +1707,9 @@ fn select_outlet(
                     radius_ratio: eps,
                     casing_d2: request.casing_d2,
                     blade_count_fixed: request.blade_count.is_some(),
+                    slip_model: request.slip_model,
+                    slip_user: request.slip_user,
+                    pfleiderer_a: request.pfleiderer_a,
                 },
             )?
         };
@@ -2417,6 +2561,9 @@ fn design_once(
             blade_count: options.blade_count,
             beta2_rad: options.beta2_rad,
             volute_channels,
+            slip_model: options.slip_model,
+            slip_user: options.slip_user,
+            pfleiderer_a: options.pfleiderer_a.unwrap_or(PFLEIDERER_VOLUTE_A),
         },
     )
     .map_err(|error| match error {
@@ -2435,16 +2582,19 @@ fn design_once(
     } else {
         0.0
     };
-    let slip = evaluate(
+    let slip = slip_factor(
         &registry,
-        "design.slip_factor",
-        &[
-            ("beta2", beta2.clone()),
-            ("Z", quantity(f64::from(selection.blade_count), one.clone())),
-            ("eps", quantity(radius_ratio, one.clone())),
-        ],
-    )?
-    .value();
+        SlipRequest {
+            model: options.slip_model,
+            beta2: &beta2,
+            blade_count: selection.blade_count,
+            eps: radius_ratio,
+            phi: selection.phi,
+            tau: tau2,
+            pfleiderer_a: options.pfleiderer_a.unwrap_or(PFLEIDERER_VOLUTE_A),
+            user: options.slip_user,
+        },
+    )?;
     let cu2 = evaluate(
         &registry,
         "design.cu2",

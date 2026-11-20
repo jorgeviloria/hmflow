@@ -645,7 +645,76 @@ eps = "1"
 value = "0.98*(1 - sqrt(sin(beta2))/Z^0.7)*(1 - (max(eps - exp(-8.16*sin(beta2)/Z), 0)/max(1 - exp(-8.16*sin(beta2)/Z), 1e-9))^3)"
 
 [formula.notes]
-assumptions = "γ = f1 (1 − √(sen β2B)/z^0,7) kw con f1 = 0,98 (rodetes radiales). kw = 1 si eps = d1/d2 no supera εLim = exp(−8,16 sen β2B/z); si lo supera, kw = 1 − ((eps − εLim)/(1 − εLim))^3. eps = 0 deja kw = 1."
+assumptions = "γ = f1 (1 − √(sen β2B)/z^0,7) kw con f1 = 0,98 (rodetes radiales). kw = 1 si eps = d1/d2 no supera εLim = exp(−8,16 sen β2B/z); si lo supera, kw = 1 − ((eps − εLim)/(1 − εLim))^3. eps = 0 deja kw = 1. El f1 de flujo mixto y el promedio cubo/tapa no entran: este rodete es radial y el Euler usa un solo d1."
+
+[[formula]]
+id = "design.slip_factor_aungier"
+version = 1
+validation = "pilot"
+module = "design"
+title = "Factor de deslizamiento de Aungier"
+source = "Aungier, Trans. ASME 117 (1995), ecs. (3) a (5); el exponente es √(β2B/10) con β2B en grados"
+units = "1"
+range = "0 .. 1"
+test = "crates/hm-formula/tests/end_suction.rs::slip_factor_aungier"
+
+[formula.inputs]
+beta2 = "deg"
+Z = "1"
+eps = "1"
+
+[formula.expr]
+value = "(1 - sqrt(sin(beta2))/Z^0.7)*(1 - pow(max(eps - (1 - sqrt(sin(beta2))/Z^0.7 - sin(19*pi/180 + 0.2*beta2))/max(1 - sin(19*pi/180 + 0.2*beta2), 1e-9), 0)/max(1 - (1 - sqrt(sin(beta2))/Z^0.7 - sin(19*pi/180 + 0.2*beta2))/max(1 - sin(19*pi/180 + 0.2*beta2), 1e-9), 1e-9), sqrt(beta2*18/pi)))"
+
+[formula.notes]
+assumptions = "Wiesner con f1 = 1. εLim = (γ − sen(19° + 0,2 β2B))/(1 − sen(19° + 0,2 β2B)), con el mismo β2B desde la tangente que design.slip_factor. Si eps = r/r2 supera εLim, γ se multiplica por 1 − ((eps − εLim)/(1 − εLim))^√(β2B/10). Sin álabes partidos."
+
+[[formula]]
+id = "design.slip_factor_backstrom"
+version = 1
+validation = "pilot"
+module = "design"
+title = "Factor de deslizamiento de von Backström"
+source = "von Backström, J. Turbomach. 128 (2006); un torbellino relativo, F0 = 5, ε = max(r1/r2, 0,5)"
+units = "1"
+range = "0 .. 1"
+test = "crates/hm-formula/tests/end_suction.rs::slip_factor_backstrom"
+
+[formula.inputs]
+beta2 = "deg"
+Z = "1"
+eps = "1"
+
+[formula.expr]
+value = "1 - 1/(1 + 5*Z*(1 - max(eps, 0.5))/(2*pi*sqrt(sin(beta2))))"
+
+[formula.notes]
+assumptions = "γ = 1 − 1/(1 + F0·sol·√sen β2B) con sol = Z(1 − ε)/(2π sen β2B). β2B se mide desde la tangente: el coseno del artículo, medido desde el radio, es este seno. ε no baja de 0,5."
+
+[[formula]]
+id = "design.slip_factor_pfleiderer"
+version = 1
+validation = "pilot"
+module = "design"
+title = "Factor de deslizamiento de Pfleiderer"
+source = "Pfleiderer, Kreiselpumpen, 5.ª ed. 1961; Gülich 2020, §3.3, p. 90, cita el intervalo y no fija a"
+units = "1"
+range = "0 .. 1.5"
+test = "crates/hm-formula/tests/end_suction.rs::slip_factor_pfleiderer"
+
+[formula.inputs]
+beta2 = "deg"
+Z = "1"
+eps = "1"
+phi = "1"
+tau = "1"
+a = "1"
+
+[formula.expr]
+value = "1/(1 + 2*a*(1 + 3*beta2/pi)/(Z*max(1 - eps*eps, 1e-9))) + (1 - 1/(1 + 2*a*(1 + 3*beta2/pi)/(Z*max(1 - eps*eps, 1e-9))))*tau*phi/tan(beta2)"
+
+[formula.notes]
+assumptions = "p = ψ′ r2²/(Z S) con S = (r2² − r1²)/2 de la línea radial, ψ′ = a(1 + β2/60°) y kL = 1/(1+p). Sin prerrotación, cu2 = kL·cu2∞. γ es el que deja design.cu2 igual a ese cu2: γ = kL + (1 − kL)·τ·φ/tan β2. a de voluta está entre 0,65 y 0,85; el motor no elige el punto medio."
 
 [[formula]]
 id = "design.cu2"

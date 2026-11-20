@@ -131,6 +131,16 @@ fn infer_call(
             }
             Ok(a)
         }
+        "pow" => {
+            arity(name, args, 2)?;
+            let base = infer(&args[0], env)?;
+            if let Some(exponent) = const_eval(&args[1]) {
+                return Ok(base.powf(exponent));
+            }
+            require_dimensionless(name, infer(&args[1], env)?)?;
+            require_dimensionless(name, base)?;
+            Ok(Dimension::NONE)
+        }
         "nq" => {
             arity(name, args, 3)?;
             let n = infer(&args[0], env)?;
@@ -205,6 +215,30 @@ fn eval_call(
                 a.si >= b.si
             };
             Ok(if take_a { a } else { b })
+        }
+        "pow" => {
+            arity(name, args, 2)?;
+            let base = eval(&args[0], env)?;
+            let exponent = dimensionless_arg(name, eval(&args[1], env)?)?;
+            let exp = exponent.si;
+            if (exp - exp.round()).abs() < 1e-9 {
+                return Ok(base.powi(exp.round() as i32));
+            }
+            require_dimensionless(name, base.dim())?;
+            if base.si < 0.0 {
+                return Err(FormulaError::NonPhysical(
+                    "potencia de una base negativa".to_string(),
+                ));
+            }
+            if base.si == 0.0 {
+                if exp > 0.0 {
+                    return Ok(Quantity::new(0.0, Unit::dimensionless()));
+                }
+                return Err(FormulaError::NonPhysical(
+                    "potencia no positiva de cero".to_string(),
+                ));
+            }
+            Ok(Quantity::new(base.si.powf(exp), Unit::dimensionless()))
         }
         "nq" => {
             arity(name, args, 3)?;
@@ -329,6 +363,21 @@ mod tests {
         let result = eval(&expr, &values).unwrap();
         assert!((result.si - 9.0).abs() < 1e-12);
         assert_eq!(result.dim(), Dimension::AREA);
+    }
+
+    #[test]
+    fn evaluates_variable_power() {
+        let expr = parse("pow(a, b)").unwrap();
+        let values = env(&[("a", "0.25"), ("b", "0.5")]);
+        let result = eval(&expr, &values).unwrap();
+        assert!((result.si - 0.5).abs() < 1e-12);
+
+        let zero = env(&[("a", "0"), ("b", "1.5")]);
+        let result = eval(&expr, &zero).unwrap();
+        assert_eq!(result.si, 0.0);
+
+        let negative = env(&[("a", "-0.25"), ("b", "0.5")]);
+        assert!(eval(&expr, &negative).is_err());
     }
 
     #[test]

@@ -317,7 +317,8 @@ pub fn camber_line_shaped(
 
 /// Fibras de cubo, media y tapa. El cubo se omite si llega al eje: ahí el
 /// plano conforme no está definido. La media es la del canal, el punto medio
-/// entre las dos tapas, no la fibra que parte el área del ojo.
+/// entre las dos tapas, no la fibra que parte el área del ojo. Cada fibra
+/// lleva su desviación de β: la suya o, sin ella, la de la media.
 fn fiber_cambers(result: &DesignResult) -> Result<Vec<FiberCamber>, DesignError> {
     let channel = crate::meridian::meridional_model(result)?.channel();
     if channel.len() < 2 {
@@ -325,7 +326,6 @@ fn fiber_cambers(result: &DesignResult) -> Result<Vec<FiberCamber>, DesignError>
             "el meridiano no deja una fibra entre los dos bordes".to_string(),
         ));
     }
-    let bow = result.selection.blade_bow_deg;
     let blades = f64::from(result.selection.blade_count);
     let spans = [
         (
@@ -378,6 +378,11 @@ fn fiber_cambers(result: &DesignResult) -> Result<Vec<FiberCamber>, DesignError>
                 fiber.name()
             )));
         }
+        let bow = match fiber {
+            Fiber::Hub => result.selection.blade_bow_hub_deg,
+            Fiber::Mean => result.selection.blade_bow_deg,
+            Fiber::Shroud => result.selection.blade_bow_shroud_deg,
+        };
         let betas: Vec<f64> = arc
             .iter()
             .map(|length| beta_profile(beta1, beta2, bow, length / total))

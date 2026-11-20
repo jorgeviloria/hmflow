@@ -315,6 +315,63 @@ fn above_nq_40_each_fiber_follows_its_meridian() {
     }
 }
 
+fn fiber(
+    geometry: &hm_design::geometry::Geometry,
+    name: Fiber,
+) -> &hm_design::geometry::FiberCamber {
+    geometry
+        .impeller
+        .fibers
+        .iter()
+        .find(|fiber| fiber.fiber == name)
+        .unwrap_or_else(|| panic!("falta la fibra {}", name.name()))
+}
+
+#[test]
+fn a_fiber_bow_changes_only_that_fiber() {
+    let input = input("360 m3/h", "20 m", "1450 rpm");
+    let plain_result = design(&input).unwrap();
+    assert!(plain_result.nq > hm_design::CYLINDRICAL_BLADE_MAX_NQ);
+    let plain = geometry(&input, &plain_result).unwrap();
+    let options = DesignOptions {
+        beta_bow1_hub_deg: Some(9.0),
+        beta_bow2_hub_deg: Some(9.0),
+        ..DesignOptions::default()
+    };
+    let bowed_result = design_with_options(&input, &options).unwrap();
+    let bowed = geometry(&input, &bowed_result).unwrap();
+
+    let hub_plain = fiber(&plain, Fiber::Hub);
+    let hub_bowed = fiber(&bowed, Fiber::Hub);
+    let mid = hub_plain.points.len() / 2;
+    // Más β en el centro del cubo, menos envolvimiento: la manija del cubo
+    // solo manda ahí.
+    assert!(hub_bowed.points[mid].beta > hub_plain.points[mid].beta);
+    assert!(hub_bowed.wrap_angle < hub_plain.wrap_angle);
+    for name in [Fiber::Mean, Fiber::Shroud] {
+        assert_eq!(fiber(&plain, name).points, fiber(&bowed, name).points);
+    }
+    // La línea cilíndrica del informe 2D tampoco se mueve.
+    assert_eq!(plain.impeller.blade, bowed.impeller.blade);
+}
+
+#[test]
+fn a_shroud_bow_that_leaves_beta_under_the_minimum_names_its_parameter() {
+    let input = input("360 m3/h", "20 m", "1450 rpm");
+    let options = DesignOptions {
+        beta_bow1_shroud_deg: Some(-30.0),
+        beta_bow2_shroud_deg: Some(-30.0),
+        ..DesignOptions::default()
+    };
+    let error = design_with_options(&input, &options)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("beta_bow1_shroud_deg"), "{error}");
+    assert!(error.contains("beta_bow2_shroud_deg"), "{error}");
+    assert!(error.contains("tapa"), "{error}");
+    assert!(error.contains("(5°, 90°)"), "{error}");
+}
+
 mod beta_bow {
     use hm_design::geometry::{
         BLADE_STEPS, BLADE_STEPS_SHAPED, beta_profile, camber_line, camber_line_shaped,

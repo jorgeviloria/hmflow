@@ -93,7 +93,12 @@ pub struct DesignSelection {
     pub margin: f64,
     /// Desviación cúbica de β(r) respecto de la recta, en grados: las dos
     /// manijas de [`geometry::beta_profile`]. (0, 0) es la recta de siempre.
+    /// Con fibras, es la de la fibra media y el defecto de las otras dos.
     pub blade_bow_deg: (f64, f64),
+    /// Desviación de β en el cubo. Sin desviación propia, la media.
+    pub blade_bow_hub_deg: (f64, f64),
+    /// Desviación de β en la tapa. Sin desviación propia, la media.
+    pub blade_bow_shroud_deg: (f64, f64),
 }
 
 /// Pérdidas del rodete de Gülich 2020, tabla 3.8 (1), referidas a u2²/2g.
@@ -1059,6 +1064,15 @@ pub struct DesignOptions {
     /// 0: la línea media recta de siempre. Entre [`BETA_BOW_RANGE_DEG`].
     pub beta_bow1_deg: Option<f64>,
     pub beta_bow2_deg: Option<f64>,
+    /// Desviación de β en el cubo, en grados, en las dos manijas de la Bézier
+    /// ([`geometry::beta_profile`]). Sin dato, la de [`Self::beta_bow1_deg`] y
+    /// [`Self::beta_bow2_deg`]. Solo se usa por encima de
+    /// [`CYLINDRICAL_BLADE_MAX_NQ`], donde el álabe tiene fibras.
+    pub beta_bow1_hub_deg: Option<f64>,
+    pub beta_bow2_hub_deg: Option<f64>,
+    /// Desviación de β en la tapa. Mismo criterio que la del cubo.
+    pub beta_bow1_shroud_deg: Option<f64>,
+    pub beta_bow2_shroud_deg: Option<f64>,
     /// Número de lenguas de la voluta zLe: 1 en una voluta simple (por
     /// defecto), 2 en una doble. Con un zLe par se evita un Z par (Gülich
     /// p. 491).
@@ -1157,6 +1171,10 @@ impl DesignOptions {
         for (name, value) in [
             ("beta_bow1_deg", self.beta_bow1_deg),
             ("beta_bow2_deg", self.beta_bow2_deg),
+            ("beta_bow1_hub_deg", self.beta_bow1_hub_deg),
+            ("beta_bow2_hub_deg", self.beta_bow2_hub_deg),
+            ("beta_bow1_shroud_deg", self.beta_bow1_shroud_deg),
+            ("beta_bow2_shroud_deg", self.beta_bow2_shroud_deg),
         ] {
             if let Some(value) = value
                 && (!value.is_finite()
@@ -1498,6 +1516,8 @@ fn base_selection(
         j: DEFAULT_EYE_RATIO,
         margin: 1.1,
         blade_bow_deg: (0.0, 0.0),
+        blade_bow_hub_deg: (0.0, 0.0),
+        blade_bow_shroud_deg: (0.0, 0.0),
     })
 }
 
@@ -2968,6 +2988,18 @@ fn design_once(
     let casing_psi = casing_psi(&registry, input, options)?;
     let table = base_selection(&registry, nq, eta_v, casing_psi)?;
     let manual_beta2 = options.beta2_rad.map(f64::to_degrees);
+    let blade_bow = (
+        options.beta_bow1_deg.unwrap_or(0.0),
+        options.beta_bow2_deg.unwrap_or(0.0),
+    );
+    let blade_bow_hub = (
+        options.beta_bow1_hub_deg.unwrap_or(blade_bow.0),
+        options.beta_bow2_hub_deg.unwrap_or(blade_bow.1),
+    );
+    let blade_bow_shroud = (
+        options.beta_bow1_shroud_deg.unwrap_or(blade_bow.0),
+        options.beta_bow2_shroud_deg.unwrap_or(blade_bow.1),
+    );
     let mut selection = DesignSelection {
         psi: selected_psi(options, casing_psi, table.psi)?,
         phi: options.phi.unwrap_or(table.phi),
@@ -2982,10 +3014,9 @@ fn design_once(
         a: options.a.unwrap_or(table.a),
         j: options.j.unwrap_or(table.j),
         margin: options.margin.unwrap_or(table.margin),
-        blade_bow_deg: (
-            options.beta_bow1_deg.unwrap_or(0.0),
-            options.beta_bow2_deg.unwrap_or(0.0),
-        ),
+        blade_bow_deg: blade_bow,
+        blade_bow_hub_deg: blade_bow_hub,
+        blade_bow_shroud_deg: blade_bow_shroud,
     };
     // R3 = k3·D2/2 (Srinivasan 2017, ec. 5.7) con k3 por defecto el dz/d2
     // mínimo de Gülich 2020, tabla 10.2, para pulsaciones de presión bajas.
@@ -3854,6 +3885,52 @@ fn design_once(
         mean_eps,
         radius_ratio,
     )?;
+    // Cada fibra puede llevar su propia desviación de β. La del cubo y la de la
+    // tapa se comprueban con los ángulos de su triángulo, que no son los del
+    // álabe 2D. Por debajo de nq 40 no hay fibras y la desviación propia no se usa.
+    if nq > CYLINDRICAL_BLADE_MAX_NQ {
+        for (fiber, bow, beta1, beta2, first, second) in [
+            (
+                "cubo",
+                selection.blade_bow_hub_deg,
+                inlet_hub.beta_b,
+                outlet_hub.beta_b,
+                "beta_bow1_hub_deg",
+                "beta_bow2_hub_deg",
+            ),
+            (
+                "fibra media",
+                selection.blade_bow_deg,
+                inlet_mean.beta_b,
+                outlet_mean.beta_b,
+                "beta_bow1_deg",
+                "beta_bow2_deg",
+            ),
+            (
+                "tapa",
+                selection.blade_bow_shroud_deg,
+                inlet_shroud.beta_b,
+                outlet_shroud.beta_b,
+                "beta_bow1_shroud_deg",
+                "beta_bow2_shroud_deg",
+            ),
+        ] {
+            if bow == (0.0, 0.0) {
+                continue;
+            }
+            let (min, max, _) = beta_profile_range(beta1, beta2, bow);
+            if min < geometry::BLADE_BETA_MIN_DEG.to_radians() || max >= std::f64::consts::FRAC_PI_2
+            {
+                return Err(DesignError::Input(format!(
+                    "`{first}` = {} y `{second}` = {} sacan β de la {fiber} de (5°, 90°): va de {:.1}° a {:.1}°",
+                    bow.0,
+                    bow.1,
+                    min.to_degrees(),
+                    max.to_degrees()
+                )));
+            }
+        }
+    }
     let mut result = DesignResult {
         nq,
         specific_diameter_mm,

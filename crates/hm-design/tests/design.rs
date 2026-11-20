@@ -2393,3 +2393,72 @@ fn nss_and_cm_ratio_name_their_parameter_when_invalid() {
     .unwrap_err();
     assert_eq!(ratio.name, "cm_ratio");
 }
+
+#[test]
+fn fiber_bows_fall_back_to_the_mean_component_by_component() {
+    let duty = input("360 m3/h", "20 m", "1450 rpm");
+    let result = design_with_options(
+        &duty,
+        &DesignOptions {
+            beta_bow1_deg: Some(6.0),
+            beta_bow2_deg: Some(-4.0),
+            ..DesignOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(result.nq > hm_design::CYLINDRICAL_BLADE_MAX_NQ);
+    // Sin desviación propia, cubo y tapa copian la media.
+    assert_eq!(result.selection.blade_bow_hub_deg, (6.0, -4.0));
+    assert_eq!(result.selection.blade_bow_shroud_deg, (6.0, -4.0));
+    // Con una sola manija escrita, la otra sigue a la media.
+    let partial = design_with_options(
+        &duty,
+        &DesignOptions {
+            beta_bow1_deg: Some(6.0),
+            beta_bow2_deg: Some(-4.0),
+            beta_bow1_hub_deg: Some(3.0),
+            ..DesignOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(partial.selection.blade_bow_hub_deg, (3.0, -4.0));
+    assert_eq!(partial.selection.blade_bow_shroud_deg, (6.0, -4.0));
+}
+
+#[test]
+fn invalid_fiber_bow_names_its_parameter() {
+    for (name, options) in [
+        (
+            "beta_bow1_hub_deg",
+            DesignOptions {
+                beta_bow1_hub_deg: Some(45.0),
+                ..DesignOptions::default()
+            },
+        ),
+        (
+            "beta_bow2_hub_deg",
+            DesignOptions {
+                beta_bow2_hub_deg: Some(-45.0),
+                ..DesignOptions::default()
+            },
+        ),
+        (
+            "beta_bow1_shroud_deg",
+            DesignOptions {
+                beta_bow1_shroud_deg: Some(f64::NAN),
+                ..DesignOptions::default()
+            },
+        ),
+        (
+            "beta_bow2_shroud_deg",
+            DesignOptions {
+                beta_bow2_shroud_deg: Some(45.0),
+                ..DesignOptions::default()
+            },
+        ),
+    ] {
+        let error = options.validate().unwrap_err();
+        assert_eq!(error.name, name);
+        assert!(error.message.contains(name), "{}", error.message);
+    }
+}

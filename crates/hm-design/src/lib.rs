@@ -136,7 +136,9 @@ pub struct ImpellerLosses {
 
 /// Triángulo de salida de una fibra.
 ///
-/// En el radial las dos fibras comparten r2 = D2/2. `beta_b` es el ángulo
+/// Sin [`DesignOptions::outlet_hub_radius`], las dos fibras comparten
+/// r2 = D2/2. Con él, y solo por encima de nq 40, el cubo sale a ese radio
+/// y la tapa sigue en D2/2: D2 es el diámetro exterior. `beta_b` es el ángulo
 /// del metal. Por encima de nq 40, y sin β2 escrito, es el que deja el mismo
 /// cu·r que el triángulo medio. Por debajo es el β2 único del álabe cilíndrico.
 /// Ángulos en radianes, desde la tangente. `cu` en m/s, `radius` en m,
@@ -303,8 +305,9 @@ pub struct DesignResult {
     /// Salida del cubo. Comparte cu·r con [`Self::outlet_shroud`] cuando
     /// `matched` es verdadero en las dos.
     pub outlet_hub: OutletSpan,
-    /// Salida de la fibra que parte el área del ojo. En el radial comparte
-    /// r2 con las otras. Su γ es el de su ε, no el promedio que dimensiona.
+    /// Salida de la fibra media del canal: el punto medio del borde de salida.
+    /// Sin radio de cubo escrito coincide con las otras. Su γ es el de su ε,
+    /// no el promedio que dimensiona.
     pub outlet_mean: OutletSpan,
     /// Salida de la tapa.
     pub outlet_shroud: OutletSpan,
@@ -1112,8 +1115,22 @@ pub struct DesignOptions {
     /// La fibra media lleva el promedio de los dos: el triángulo que
     /// dimensiona no privilegia un extremo. Ese promedio no es una página
     /// de Gülich; es el mismo criterio con que el deslizamiento junta cubo
-    /// y tapa.
+    /// y tapa. No se combina con [`Self::draft_angle_deg`]: los dos fijan
+    /// este metal.
     pub blade_thickness_shroud: Option<f64>,
+    /// Ángulo de desmoldeo, grados, de cubo a tapa. Sin dato, la tapa usa
+    /// su espesor escrito o el nominal. Con dato, y sin espesor de tapa,
+    /// e_tapa = e_cubo − b·tan δ, donde b es la longitud del borde de salida.
+    /// Entre 0 y [`DRAFT_ANGLE_MAX_DEG`]. El 0 deja las dos fibras iguales.
+    /// No es una página de Gülich. No mueve D2 ni un β2 escrito.
+    pub draft_angle_deg: Option<f64>,
+    /// Radio de salida del cubo, m. Sin dato, D2/2, el de la tapa. Con dato,
+    /// solo por encima de nq 40: la tapa sigue en D2/2 y el borde de salida
+    /// es la recta entre los dos. Tiene que ser mayor que el radio del cubo
+    /// a la entrada y menor que D2/2. El triángulo que dimensiona no se
+    /// mueve: cm2 sigue siendo el del diseño, y cada fibra busca el β2B que
+    /// conserva cu·r. Por debajo de nq 40 el álabe es un solo cilindro.
+    pub outlet_hub_radius: Option<f64>,
     /// Número de lenguas de la voluta zLe: 1 en una voluta simple (por
     /// defecto), 2 en una doble. Con un zLe par se evita un Z par (Gülich
     /// p. 491).
@@ -1273,6 +1290,35 @@ impl DesignOptions {
                     ),
                 });
             }
+        }
+        if self.draft_angle_deg.is_some() && self.blade_thickness_shroud.is_some() {
+            return Err(FieldError {
+                name: "draft_angle_deg",
+                message: "`draft_angle_deg` y `blade_thickness_shroud` fijan los dos el metal \
+                          de la tapa"
+                    .to_string(),
+            });
+        }
+        if let Some(value) = self.draft_angle_deg
+            && (!value.is_finite() || !(0.0..=DRAFT_ANGLE_MAX_DEG).contains(&value))
+        {
+            return Err(FieldError {
+                name: "draft_angle_deg",
+                message: format!(
+                    "`draft_angle_deg` = {value} no es válido; debe estar entre 0 y \
+                     {DRAFT_ANGLE_MAX_DEG} grados"
+                ),
+            });
+        }
+        if let Some(value) = self.outlet_hub_radius
+            && (!value.is_finite() || value <= 0.0)
+        {
+            return Err(FieldError {
+                name: "outlet_hub_radius",
+                message: format!(
+                    "`outlet_hub_radius` = {value} no es válido; debe ser mayor que 0"
+                ),
+            });
         }
 
         if self.slip_model == SlipModel::User && self.slip_user.is_none() {
@@ -1547,6 +1593,10 @@ const BLADE_BLOCKAGE_LIMIT: f64 = 0.6;
 /// milímetros. No es una página de Gülich.
 const BLADE_THICKNESS_MAX: f64 = 0.5;
 
+/// Desmoldeo que admite el motor, grados. No es una página de Gülich: el
+/// cubo queda más grueso que la tapa, y 5° es el tope de modelo del motor.
+pub const DRAFT_ANGLE_MAX_DEG: f64 = 5.0;
+
 /// J por defecto cuando se fijan las velocidades de entrada y no el diámetro
 /// del álabe. Es el de D1.A1 (Srinivasan 2017, p. 415), no una tabla de nq.
 const DEFAULT_EYE_RATIO: f64 = 1.03;
@@ -1660,12 +1710,32 @@ pub fn blade_blockage(blade_count: u32, thickness: f64, diameter: f64, beta_rad:
 
 /// Metal del álabe en cubo, fibra media y tapa, m.
 ///
+/// Metal del álabe en cubo, fibra media y tapa, m.
+///
 /// Sin espesor escrito, los tres son el nominal de Gülich. La fibra media
-/// es el promedio de los extremos.
-fn fiber_metal(nominal: f64, hub: Option<f64>, shroud: Option<f64>) -> (f64, f64, f64) {
+/// es el promedio de los extremos. `draft_drop` es el metal que el desmoldeo
+/// quita a la tapa: e_tapa = e_cubo − b·tan δ, con b la longitud del borde
+/// de salida. No es una página de Gülich.
+fn fiber_metal(
+    nominal: f64,
+    hub: Option<f64>,
+    shroud: Option<f64>,
+    draft_drop: Option<f64>,
+) -> Result<(f64, f64, f64), DesignError> {
     let hub = hub.unwrap_or(nominal);
-    let shroud = shroud.unwrap_or(nominal);
-    (hub, 0.5 * (hub + shroud), shroud)
+    let shroud = if let Some(drop) = draft_drop {
+        let shroud = hub - drop;
+        if !(shroud.is_finite() && shroud > 0.0 && shroud <= BLADE_THICKNESS_MAX) {
+            return Err(DesignError::Input(format!(
+                "el desmoldeo deja la tapa en {shroud:.4} m; el cubo tiene {hub:.4} m y el \
+                 borde de salida le quita {drop:.4} m"
+            )));
+        }
+        shroud
+    } else {
+        shroud.unwrap_or(nominal)
+    };
+    Ok((hub, 0.5 * (hub + shroud), shroud))
 }
 
 /// Frase que explica que el caudal queda fuera del rango del ηh estadístico.
@@ -2223,6 +2293,8 @@ struct OutletRequest {
     metal_hub: Option<f64>,
     /// Espesor escrito de la tapa, m. Vacío: el nominal de Gülich.
     metal_shroud: Option<f64>,
+    /// Metal que el desmoldeo quita a la tapa, m. Vacío: no hay desmoldeo.
+    draft_drop: Option<f64>,
 }
 
 /// Z y β2. Con Z manual se resuelve solo β2. Con β2 manual, Z se queda en
@@ -2244,7 +2316,12 @@ fn select_outlet(
     };
     let solve = |z: u32| -> Result<OutletGeometry, DesignError> {
         let (_, nominal, _) = mechanics::blade_thicknesses(z, request.u2, request.nq, request.d2)?;
-        let (hub, mean, shroud) = fiber_metal(nominal, request.metal_hub, request.metal_shroud);
+        let (hub, mean, shroud) = fiber_metal(
+            nominal,
+            request.metal_hub,
+            request.metal_shroud,
+            request.draft_drop,
+        )?;
         // El triángulo que da la altura usa la fibra media. El inductor
         // necesita el β1 de la tapa, que es el del álabe 2D.
         let trailing = mean / 2.0;
@@ -2499,16 +2576,60 @@ fn outlet_span(
     finish(root, true)
 }
 
+/// Radios de salida del cubo, de la media y de la tapa, y la longitud del
+/// borde, en metros. Sin radio escrito los tres radios son D2/2 y el borde
+/// mide b2. El radio escrito solo vale por encima de nq 40.
+fn outlet_edge(
+    nq: f64,
+    d1: f64,
+    b1: f64,
+    d2: f64,
+    b2: f64,
+    written: Option<f64>,
+) -> Result<(f64, f64, f64, f64), DesignError> {
+    let r_shroud = d2 / 2.0;
+    let r_hub = match written {
+        None => r_shroud,
+        Some(radius) => {
+            if nq <= CYLINDRICAL_BLADE_MAX_NQ {
+                return Err(DesignError::Input(format!(
+                    "`outlet_hub_radius` no cabe en el álabe cilíndrico: nq = {nq:.1} está por \
+                     debajo de {CYLINDRICAL_BLADE_MAX_NQ}"
+                )));
+            }
+            if radius >= r_shroud {
+                return Err(DesignError::Input(format!(
+                    "`outlet_hub_radius` = {:.1} mm tiene que ser menor que D2/2 = {:.1} mm",
+                    radius * 1000.0,
+                    r_shroud * 1000.0
+                )));
+            }
+            let inlet = d1 * d1 - 4.0 * d1 * b1;
+            if inlet > 0.0 {
+                let inlet_radius = 0.5 * inlet.sqrt();
+                if radius <= inlet_radius {
+                    return Err(DesignError::Input(format!(
+                        "`outlet_hub_radius` = {:.1} mm no pasa del cubo a la entrada ({:.1} mm)",
+                        radius * 1000.0,
+                        inlet_radius * 1000.0
+                    )));
+                }
+            }
+            radius
+        }
+    };
+    let r_mean = 0.5 * (r_hub + r_shroud);
+    Ok((r_hub, r_mean, r_shroud, b2.hypot(r_shroud - r_hub)))
+}
+
 fn outlet_spans(
     registry: &Registry,
     shared: &SpanShared<'_>,
-    hub_eps: f64,
-    mean_eps: f64,
-    shroud_eps: f64,
+    radii: (f64, f64, f64),
+    eps: (f64, f64, f64),
     trailing: (f64, f64, f64),
 ) -> Result<(OutletSpan, OutletSpan, OutletSpan), DesignError> {
-    let radius = shared.d2 / 2.0;
-    let at = |eps, thickness| {
+    let at = |eps: f64, radius: f64, thickness: f64| {
         let local = SpanShared {
             trailing: thickness,
             ..*shared
@@ -2516,9 +2637,9 @@ fn outlet_spans(
         outlet_span(registry, &local, eps, radius)
     };
     Ok((
-        at(hub_eps, trailing.0)?,
-        at(mean_eps, trailing.1)?,
-        at(shroud_eps, trailing.2)?,
+        at(eps.0, radii.0, trailing.0)?,
+        at(eps.1, radii.1, trailing.1)?,
+        at(eps.2, radii.2, trailing.2)?,
     ))
 }
 
@@ -3524,6 +3645,17 @@ fn design_once(
         "impeller.peripheral_speed",
         &[("d2", d1.clone()), ("n", input.n.clone())],
     )?;
+    let (r_hub, r_mean, r_shroud, edge_span) = outlet_edge(
+        nq,
+        d1.si,
+        b1.si,
+        d2.si,
+        b2.si,
+        options.outlet_hub_radius,
+    )?;
+    let draft_drop = options
+        .draft_angle_deg
+        .map(|angle| edge_span * angle.to_radians().tan());
     let eps_hub = (d2.si > 0.0).then_some((hub / d2.si).clamp(0.0, 0.999));
     let mut slip_context = options.slip_context(nq, eps_hub);
     let outlet = select_outlet(
@@ -3546,6 +3678,7 @@ fn design_once(
             u1: u1.si,
             metal_hub: options.blade_thickness_hub,
             metal_shroud: options.blade_thickness_shroud,
+            draft_drop,
         },
     )
     .map_err(|error| match error {
@@ -4015,15 +4148,12 @@ fn design_once(
         || (options.casing.is_some()
             && d1.si * d1.si - hub * hub >= d0.si * d0.si * (1.0 - EYE_AREA_TOLERANCE));
     let cm_ratio = cm2.si / selection.cm0;
-    let hub_eps = if d2.si > 0.0 {
-        (hub / d2.si).clamp(0.0, 0.999)
-    } else {
-        0.0
-    };
-    let mean_eps = if d2.si > 0.0 {
-        (d_mean / d2.si).clamp(0.0, 0.999)
-    } else {
-        0.0
+    let eps_at = |inlet_diameter: f64, outlet_radius: f64| {
+        if outlet_radius > 0.0 {
+            (0.5 * inlet_diameter / outlet_radius).clamp(0.0, 0.999)
+        } else {
+            0.0
+        }
     };
     let (outlet_hub, outlet_mean, outlet_shroud) = outlet_spans(
         &registry,
@@ -4039,9 +4169,12 @@ fn design_once(
             beta_mean: selection.beta2_deg.to_radians(),
             equalize: nq > CYLINDRICAL_BLADE_MAX_NQ && options.beta2_rad.is_none(),
         },
-        hub_eps,
-        mean_eps,
-        radius_ratio,
+        (r_hub, r_mean, r_shroud),
+        (
+            eps_at(hub, r_hub),
+            eps_at(d_mean, r_mean),
+            eps_at(d1.si, r_shroud),
+        ),
         (outlet.hub / 2.0, outlet.mean / 2.0, outlet.shroud / 2.0),
     )?;
     // Cada fibra puede llevar su propia desviación de β. La del cubo y la de la

@@ -438,6 +438,9 @@ impl DesignReport {
             ("e2_hub", result.outlet_hub.thickness, "m"),
             ("e2_mean", result.outlet_mean.thickness, "m"),
             ("e2_shroud", result.outlet_shroud.thickness, "m"),
+            ("r2_hub", result.outlet_hub.radius, "m"),
+            ("r2_mean", result.outlet_mean.radius, "m"),
+            ("r2_shroud", result.outlet_shroud.radius, "m"),
         ] {
             results.insert(name.to_string(), Measure::new(value, unit));
         }

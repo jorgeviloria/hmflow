@@ -859,7 +859,21 @@ pub fn meridional_model_with(
     let d1 = result.d1.si * MM;
     let b1 = result.b1.si * MM;
     let r1 = d1 / 2.0;
-    let r2 = result.d2.si * MM / 2.0;
+    // Sin radio de cubo escrito los dos extremos coinciden y el dibujo sigue
+    // a D2, también si alguien cambia el diámetro sobre el resultado. Con
+    // radios distintos el borde deja de ser un cilindro: la tapa queda en el
+    // radio que cerró el triángulo y el cubo en el suyo.
+    let tilted = (result.outlet_hub.radius - result.outlet_shroud.radius).abs() > 1.0e-12;
+    let r_shroud = if tilted {
+        result.outlet_shroud.radius * MM
+    } else {
+        result.d2.si * MM / 2.0
+    };
+    let r_hub = if tilted {
+        result.outlet_hub.radius * MM
+    } else {
+        r_shroud
+    };
     let b2 = result.b2.si * MM;
 
     let hub_squared = d1 * d1 - 4.0 * d1 * b1;
@@ -898,8 +912,8 @@ pub fn meridional_model_with(
     let z_e = ZE_A * inlet_width * result.nq.powf(ZE_X);
     let r_ds = RDS_RATIO * inlet_width;
 
-    let shroud_ends = ([0.0, r1], [z_e, r2]);
-    let hub_ends = ([0.0, d1i / 2.0], [z_e + b2, r2]);
+    let shroud_ends = ([0.0, r1], [z_e, r_shroud]);
+    let hub_ends = ([0.0, d1i / 2.0], [z_e + b2, r_hub]);
     let shroud_corner = [z_e, r1];
     let hub_corner = [z_e + b2, d1i / 2.0];
 
@@ -984,7 +998,7 @@ pub fn meridional_model_with(
         },
         PlanCurve {
             name: "Borde de salida".to_string(),
-            points: vec![[z_e + b2, r2], [z_e, r2]],
+            points: vec![[z_e + b2, r_hub], [z_e, r_shroud]],
         },
     ];
     if let Some(cut) = &hub_cut {

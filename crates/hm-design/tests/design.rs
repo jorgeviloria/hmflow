@@ -1719,6 +1719,136 @@ fn inlet_angle_past_ninety_degrees_is_refused() {
 }
 
 #[test]
+fn draft_angle_thins_the_shroud_across_the_outlet_edge() {
+    // e_tapa = e_cubo − b2·tan δ. Con β2 escrito, D2 no se entera. El borde
+    // de salida sigue usando la mitad de ese metal (Gülich T14.3.2).
+    let duty = input("120 m3/h", "45 m", "2900 rpm");
+    let fixed = DesignOptions {
+        blade_count: Some(7),
+        beta2_rad: Some(25.0_f64.to_radians()),
+        phi: Some(0.1),
+        c0: Some(3.0),
+        ..DesignOptions::default()
+    };
+    let base = design_with_options(&duty, &fixed).unwrap();
+    assert!(base.nq <= CYLINDRICAL_BLADE_MAX_NQ);
+    let book = base.inlet_hub.thickness;
+    close(base.inlet_shroud.thickness, book, 1e-12);
+    let angle = 1.5_f64;
+    let drafted = design_with_options(
+        &duty,
+        &DesignOptions {
+            draft_angle_deg: Some(angle),
+            ..fixed.clone()
+        },
+    )
+    .unwrap();
+    let drop = drafted.b2.si * angle.to_radians().tan();
+    close(drafted.d2.si, base.d2.si, 1e-12);
+    close(drafted.selection.beta2_deg, 25.0, 1e-9);
+    close(drafted.inlet_hub.thickness, book, 1e-12);
+    close(drafted.inlet_shroud.thickness, book - drop, 1e-9);
+    close(drafted.inlet_mean.thickness, book - 0.5 * drop, 1e-9);
+    close(drafted.outlet_shroud.thickness, (book - drop) / 2.0, 1e-9);
+    assert!(
+        drafted.cu2.si > base.cu2.si,
+        "menos metal, menos bloqueo: {} frente a {}",
+        drafted.cu2.si,
+        base.cu2.si
+    );
+
+    let clash = design_with_options(
+        &duty,
+        &DesignOptions {
+            draft_angle_deg: Some(angle),
+            blade_thickness_shroud: Some(book),
+            ..fixed.clone()
+        },
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(clash.contains("draft_angle_deg"), "{clash}");
+
+    let eaten = design_with_options(
+        &duty,
+        &DesignOptions {
+            draft_angle_deg: Some(hm_design::DRAFT_ANGLE_MAX_DEG),
+            blade_thickness_hub: Some(1.0e-4),
+            ..fixed
+        },
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(eaten.contains("desmoldeo"), "{eaten}");
+}
+
+#[test]
+fn outlet_hub_radius_tilts_the_trailing_edge_above_nq_40() {
+    let duty = input("1500 m3/h", "15 m", "1450 rpm");
+    let base = design(&duty).unwrap();
+    assert!(base.nq > CYLINDRICAL_BLADE_MAX_NQ);
+    close(base.outlet_hub.radius, base.d2.si / 2.0, 1e-12);
+    close(base.outlet_mean.radius, base.d2.si / 2.0, 1e-12);
+    close(base.outlet_shroud.radius, base.d2.si / 2.0, 1e-12);
+
+    let radius = base.outlet_hub.radius * 0.92;
+    let tilted = design_with_options(
+        &duty,
+        &DesignOptions {
+            outlet_hub_radius: Some(radius),
+            ..DesignOptions::default()
+        },
+    )
+    .unwrap();
+    close(tilted.d2.si, base.d2.si, 1e-9);
+    close(tilted.cu2.si, base.cu2.si, 1e-9);
+    close(tilted.outlet_hub.radius, radius, 1e-12);
+    close(tilted.outlet_shroud.radius, tilted.d2.si / 2.0, 1e-12);
+    close(
+        tilted.outlet_mean.radius,
+        0.5 * (radius + tilted.outlet_shroud.radius),
+        1e-12,
+    );
+    assert!(tilted.outlet_hub.matched && tilted.outlet_shroud.matched);
+    let momentum = tilted.cu2.si * tilted.d2.si / 2.0;
+    close(tilted.outlet_hub.angular_momentum, momentum, 1e-3);
+    close(tilted.outlet_shroud.angular_momentum, momentum, 1e-3);
+    assert!(tilted.outlet_hub.cu > tilted.outlet_shroud.cu);
+
+    let model = hm_design::meridian::meridional_model(&tilted).unwrap();
+    let edge = model
+        .curves
+        .iter()
+        .find(|curve| curve.name == "Borde de salida")
+        .unwrap();
+    close(edge.points[0][1] / 1000.0, radius, 1e-6);
+    close(edge.points[1][1] / 1000.0, tilted.d2.si / 2.0, 1e-6);
+
+    let geometry = hm_design::geometry::geometry(&duty, &tilted).unwrap();
+    let hub = geometry
+        .impeller
+        .fibers
+        .iter()
+        .find(|fiber| fiber.fiber == hm_design::geometry::Fiber::Hub)
+        .unwrap();
+    close(hub.points.last().unwrap().r, radius, 1e-6);
+
+    let low = input("120 m3/h", "45 m", "2900 rpm");
+    let radial = design(&low).unwrap();
+    assert!(radial.nq <= CYLINDRICAL_BLADE_MAX_NQ);
+    let refused = design_with_options(
+        &low,
+        &DesignOptions {
+            outlet_hub_radius: Some(radial.d2.si * 0.4),
+            ..DesignOptions::default()
+        },
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(refused.contains("cilíndrico"), "{refused}");
+}
+
+#[test]
 fn effective_blade_loading_follows_the_impeller() {
     // Gülich 7.1.10: ξeff = 2π·ψ/(ηh·zLa·L*·(w1* + w2*)) con L* = L/d2 y
     // w* = w/u2; L es la línea media del álabe. Con ξeff > 1,15·ξal avisa

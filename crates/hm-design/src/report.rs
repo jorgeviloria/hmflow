@@ -34,6 +34,13 @@ pub struct Measure {
     pub unit: String,
 }
 
+fn zero_metres() -> Measure {
+    Measure {
+        value: 0.0,
+        unit: "m".to_string(),
+    }
+}
+
 impl Measure {
     fn new(value: f64, unit: &str) -> Self {
         // Un valor no finito se serializa como `null` y deja el informe
@@ -87,6 +94,10 @@ pub struct ReportBladePoint {
     pub beta: Measure,
     pub theta: Measure,
     pub width: Measure,
+    /// Espesor normal a la línea media. Lineal en la cuerda desarrollada.
+    /// Un informe anterior, sin el campo, se lee como 0 m.
+    #[serde(default = "zero_metres")]
+    pub thickness: Measure,
 }
 
 /// Punto de una fibra en el plano conforme (t, m).
@@ -101,6 +112,10 @@ pub struct ReportConformalPoint {
     pub beta: Measure,
     /// t, el envolvimiento.
     pub theta: Measure,
+    /// Espesor normal a la línea media. Lineal en la cuerda desarrollada.
+    /// Un informe anterior, sin el campo, se lee como 0 m.
+    #[serde(default = "zero_metres")]
+    pub thickness: Measure,
 }
 
 /// Fibra integrada sobre su meridiano. Solo con nq > 40.
@@ -531,6 +546,7 @@ impl DesignReport {
                         beta: Measure::new(point.beta, "rad"),
                         theta: Measure::new(point.theta, "rad"),
                         width: Measure::new(point.width, "m"),
+                        thickness: Measure::new(point.thickness, "m"),
                     })
                     .collect(),
                 fibers: impeller
@@ -551,6 +567,7 @@ impl DesignReport {
                                 m: Measure::new(point.m, "1"),
                                 beta: Measure::new(point.beta, "rad"),
                                 theta: Measure::new(point.theta, "rad"),
+                                thickness: Measure::new(point.thickness, "m"),
                             })
                             .collect(),
                     })

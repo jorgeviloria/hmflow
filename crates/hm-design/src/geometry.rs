@@ -61,6 +61,9 @@ pub struct BladePoint {
     pub theta: f64,
     /// Anchura meridional del canal, m.
     pub width: f64,
+    /// Espesor normal a la línea media, m. En la línea que solo integra θ
+    /// queda en 0: el metal lo pone [`assign_blade_thickness`].
+    pub thickness: f64,
 }
 
 /// Fibra del álabe sobre la que se integra el plano conforme.
@@ -104,6 +107,9 @@ pub struct ConformalPoint {
     pub beta: f64,
     /// Abscisa conforme t, rad: el envolvimiento desde el borde de ataque.
     pub theta: f64,
+    /// Espesor normal a la línea media, m. [`conformal_camber`] lo deja en 0:
+    /// el metal lo pone [`assign_fiber_thickness`].
+    pub thickness: f64,
 }
 
 /// Línea media de una fibra, integrada en su meridiano.
@@ -223,6 +229,7 @@ pub fn conformal_camber(meridional: &[(f64, f64)], betas: &[f64]) -> Option<Vec<
         m: 0.0,
         beta: betas[0],
         theta: 0.0,
+        thickness: 0.0,
     });
     for index in 1..meridional.len() {
         let (r0, z0, arc0, m0, beta0, theta0) = {
@@ -248,6 +255,7 @@ pub fn conformal_camber(meridional: &[(f64, f64)], betas: &[f64]) -> Option<Vec<
             m: m0 + mean_inverse_radius * arc_step,
             beta: betas[index],
             theta: theta0 + theta_step,
+            thickness: 0.0,
         });
     }
     Some(points)
@@ -264,6 +272,57 @@ pub fn conformal_length(points: &[ConformalPoint]) -> f64 {
             meridional.hypot(mean_radius * (pair[1].theta - pair[0].theta))
         })
         .sum()
+}
+
+/// Espesor normal a la línea media, m, a la fracción `fraction` de la cuerda.
+///
+/// La cuerda es el desarrollo de la línea media, de 0 en el ataque a 1 en la
+/// salida. No es la abscisa de β: esa sigue siendo r en el álabe cilíndrico y
+/// el arco meridional en una fibra, y elegir m conforme, arco o r queda fuera.
+///
+/// Lineal entre los dos bordes. No es una página de Gülich: la tabla 14.3 fija
+/// el nominal y el borde de salida en la mitad del metal; cómo se reparte por
+/// el medio es decisión del motor, como el arco de β. Una Bézier queda para
+/// después. Fuera de 0..1 la fracción se recorta, así que el espesor se queda
+/// entre los dos extremos.
+#[must_use]
+pub fn chord_thickness(leading: f64, trailing: f64, fraction: f64) -> f64 {
+    let chord = fraction.clamp(0.0, 1.0);
+    leading + (trailing - leading) * chord
+}
+
+/// Pone [`chord_thickness`] en cada punto. La fracción es el desarrollo
+/// acumulado partido por la longitud de la línea, el mismo tramo que
+/// [`blade_length`].
+fn assign_blade_thickness(points: &mut [BladePoint], leading: f64, trailing: f64) {
+    let total = blade_length(points);
+    let mut covered = 0.0;
+    for index in 0..points.len() {
+        if index > 0 {
+            let radial = points[index].r - points[index - 1].r;
+            let mean_radius = 0.5 * (points[index].r + points[index - 1].r);
+            covered += radial.hypot(mean_radius * (points[index].theta - points[index - 1].theta));
+        }
+        let fraction = if total > 0.0 { covered / total } else { 0.0 };
+        points[index].thickness = chord_thickness(leading, trailing, fraction);
+    }
+}
+
+/// Como [`assign_blade_thickness`], con el desarrollo de [`conformal_length`].
+fn assign_fiber_thickness(points: &mut [ConformalPoint], leading: f64, trailing: f64) {
+    let total = conformal_length(points);
+    let mut covered = 0.0;
+    for index in 0..points.len() {
+        if index > 0 {
+            let meridional = (points[index].r - points[index - 1].r)
+                .hypot(points[index].z - points[index - 1].z);
+            let mean_radius = 0.5 * (points[index].r + points[index - 1].r);
+            covered +=
+                meridional.hypot(mean_radius * (points[index].theta - points[index - 1].theta));
+        }
+        let fraction = if total > 0.0 { covered / total } else { 0.0 };
+        points[index].thickness = chord_thickness(leading, trailing, fraction);
+    }
 }
 
 /// β a la fracción `fraction` (0 a 1) de r, en rad: la recta de `beta1` a
@@ -354,6 +413,7 @@ pub fn camber_line_shaped(
             beta,
             theta,
             width: qth / (2.0 * std::f64::consts::PI * r * cm),
+            thickness: 0.0,
         });
     }
     points
@@ -376,20 +436,26 @@ fn fiber_cambers(result: &DesignResult) -> Result<Vec<FiberCamber>, DesignError>
             Fiber::Hub,
             result.inlet_hub.beta_b,
             result.outlet_hub.beta_b,
+            result.inlet_hub.thickness,
+            result.outlet_hub.thickness,
         ),
         (
             Fiber::Mean,
             result.inlet_mean.beta_b,
             result.outlet_mean.beta_b,
+            result.inlet_mean.thickness,
+            result.outlet_mean.thickness,
         ),
         (
             Fiber::Shroud,
             result.inlet_shroud.beta_b,
             result.outlet_shroud.beta_b,
+            result.inlet_shroud.thickness,
+            result.outlet_shroud.thickness,
         ),
     ];
     let mut fibers = Vec::with_capacity(spans.len());
-    for (fiber, beta1, beta2) in spans {
+    for (fiber, beta1, beta2, leading, trailing) in spans {
         let meridional: Vec<(f64, f64)> = channel
             .iter()
             .map(|station| {
@@ -434,12 +500,16 @@ fn fiber_cambers(result: &DesignResult) -> Result<Vec<FiberCamber>, DesignError>
             .iter()
             .map(|length| beta_profile(beta1, beta2, bow, beta_hold_fraction(length / total, hold)))
             .collect();
-        let Some(points) = conformal_camber(&meridional, &betas) else {
+        let Some(mut points) = conformal_camber(&meridional, &betas) else {
             return Err(DesignError::Input(format!(
                 "la fibra {} no admite el plano conforme: hace falta r > 0 y β entre 0° y 90°",
                 fiber.name()
             )));
         };
+        // e(0) es el metal que ya entró en τ a la entrada; e(1), el del borde
+        // de salida. La cuerda es el desarrollo, no el arco con el que se
+        // reparte β.
+        assign_fiber_thickness(&mut points, leading, trailing);
         let wrap_angle = points.last().map_or(0.0, |point| point.theta);
         fibers.push(FiberCamber {
             fiber,
@@ -459,7 +529,7 @@ pub fn geometry(input: &DesignInput, result: &DesignResult) -> Result<Geometry, 
     let beta1b = result.beta1b;
     let bow = result.selection.blade_bow_deg;
     let hold = result.selection.blade_hold;
-    let blade = camber_line_shaped(
+    let mut blade = camber_line_shaped(
         (result.d1.si / 2.0, result.d2.si / 2.0),
         (beta1b, result.selection.beta2_deg.to_radians()),
         (result.selection.cm0, result.cm2.si),
@@ -467,6 +537,14 @@ pub fn geometry(input: &DesignInput, result: &DesignResult) -> Result<Geometry, 
         bow,
         hold,
         blade_step_count(bow, hold),
+    );
+    // El álabe cilíndrico es una sola sección, la de la tapa: su β1 es el del
+    // álabe 2D. Por encima de nq 40 esa línea no es el diseño; las tres fibras
+    // llevan cada una su metal. La abscisa de β no se elige aquí.
+    assign_blade_thickness(
+        &mut blade,
+        result.inlet_shroud.thickness,
+        result.outlet_shroud.thickness,
     );
     let wrap = blade.last().map_or(0.0, |point| point.theta);
     // Por encima de nq 40 el álabe no es cilíndrico: cada fibra integra θ sobre

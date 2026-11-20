@@ -1,6 +1,6 @@
 use hm_design::geometry::{
-    BLADE_STEPS, BladePoint, Fiber, blade_length, conformal_camber, conformal_length, geometry,
-    wrap_angle,
+    BLADE_STEPS, BladePoint, Fiber, blade_length, chord_thickness, conformal_camber,
+    conformal_length, geometry, wrap_angle,
 };
 use hm_design::{DesignInput, DesignOptions, design, design_with_options};
 use hm_units::parse_quantity;
@@ -167,6 +167,7 @@ fn point(r: f64, theta: f64) -> BladePoint {
         beta: 0.3,
         theta,
         width: 0.02,
+        thickness: 0.0,
     }
 }
 
@@ -232,6 +233,7 @@ fn conformal_camber_matches_the_radial_integral() {
             beta: point.beta,
             theta: point.theta,
             width: 0.0,
+            thickness: 0.0,
         })
         .collect();
     close(conformal_length(&curve), blade_length(&blade), 1e-12);
@@ -551,4 +553,110 @@ mod beta_bow {
             assert_eq!(a.width, b.width);
         }
     }
+}
+
+#[test]
+fn chord_thickness_is_linear_between_the_two_edges() {
+    close(chord_thickness(0.004, 0.002, 0.0), 0.004, 1e-15);
+    close(chord_thickness(0.004, 0.002, 1.0), 0.002, 1e-15);
+    close(chord_thickness(0.004, 0.002, 0.25), 0.0035, 1e-15);
+    // Fuera de la cuerda el espesor se queda en el borde.
+    close(chord_thickness(0.004, 0.002, -0.2), 0.004, 1e-15);
+    close(chord_thickness(0.004, 0.002, 1.4), 0.002, 1e-15);
+}
+
+#[test]
+fn below_nq_40_one_cylindrical_thickness_follows_the_shroud() {
+    // B1 está bajo nq 40: una sola curva, la del álabe cilíndrico, que es la
+    // tapa. Un cubo más grueso no dibuja una segunda.
+    let duty = input("1060 gpm", "83 m", "1750 rpm");
+    let plain = design(&duty).unwrap();
+    assert!(plain.nq <= hm_design::CYLINDRICAL_BLADE_MAX_NQ);
+    let hub_metal = plain.inlet_shroud.thickness * 2.0;
+    let result = design_with_options(
+        &duty,
+        &DesignOptions {
+            blade_thickness_hub: Some(hub_metal),
+            ..DesignOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(result.nq <= hm_design::CYLINDRICAL_BLADE_MAX_NQ);
+    let shape = geometry(&duty, &result).unwrap();
+    assert!(shape.impeller.fibers.is_empty());
+    let blade = &shape.impeller.blade;
+    let leading = result.inlet_shroud.thickness;
+    let trailing = result.outlet_shroud.thickness;
+    assert!(
+        (leading - hub_metal).abs() > 1e-6,
+        "la sección 2D no debe tomar el metal del cubo"
+    );
+    let total = blade_length(blade);
+    for (index, point) in blade.iter().enumerate() {
+        let fraction = blade_length(&blade[..=index]) / total;
+        close(
+            point.thickness,
+            chord_thickness(leading, trailing, fraction),
+            1e-12,
+        );
+        assert!(point.thickness > 0.0);
+    }
+}
+
+#[test]
+fn above_nq_40_each_fiber_has_its_own_chord_thickness() {
+    let duty = input("360 m3/h", "20 m", "1450 rpm");
+    let base = design(&duty).unwrap();
+    assert!(base.nq > hm_design::CYLINDRICAL_BLADE_MAX_NQ);
+    let shroud_metal = base.inlet_shroud.thickness;
+    let result = design_with_options(
+        &duty,
+        &DesignOptions {
+            blade_thickness_hub: Some(shroud_metal * 2.0),
+            blade_thickness_shroud: Some(shroud_metal * 0.7),
+            ..DesignOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(result.nq > hm_design::CYLINDRICAL_BLADE_MAX_NQ);
+    let shape = geometry(&duty, &result).unwrap();
+    assert_eq!(shape.impeller.fibers.len(), 3);
+    let mut mid_thickness = Vec::new();
+    for name in [Fiber::Hub, Fiber::Mean, Fiber::Shroud] {
+        let camber = fiber(&shape, name);
+        let (leading, trailing) = match name {
+            Fiber::Hub => (result.inlet_hub.thickness, result.outlet_hub.thickness),
+            Fiber::Mean => (result.inlet_mean.thickness, result.outlet_mean.thickness),
+            Fiber::Shroud => (
+                result.inlet_shroud.thickness,
+                result.outlet_shroud.thickness,
+            ),
+        };
+        let points = &camber.points;
+        let total = conformal_length(points);
+        let mid = points.len() / 2;
+        let chord = conformal_length(&points[..=mid]) / total;
+        let arc = points[mid].arc / points.last().unwrap().arc;
+        for (index, point) in points.iter().enumerate() {
+            let fraction = conformal_length(&points[..=index]) / total;
+            close(
+                point.thickness,
+                chord_thickness(leading, trailing, fraction),
+                1e-12,
+            );
+            assert!(point.thickness > 0.0);
+        }
+        // La cuerda desarrollada no es el arco meridional con el que hoy se
+        // reparte β. Esa abscisa sigue sin elegir.
+        assert!(
+            (chord - arc).abs() > 1e-3,
+            "{} cuerda {chord} arco {arc}",
+            name.name()
+        );
+        assert!((points[mid].thickness - chord_thickness(leading, trailing, arc)).abs() > 1e-6);
+        mid_thickness.push(points[mid].thickness);
+    }
+    assert!((mid_thickness[0] - mid_thickness[1]).abs() > 1e-6);
+    assert!((mid_thickness[1] - mid_thickness[2]).abs() > 1e-6);
+    assert!((mid_thickness[0] - mid_thickness[2]).abs() > 1e-6);
 }

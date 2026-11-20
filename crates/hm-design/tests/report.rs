@@ -258,7 +258,13 @@ fn geometry_block_is_si_and_round_trips() {
         &outlet.half_angle,
     ];
     for point in &geometry.impeller.blade {
-        measures.extend([&point.r, &point.beta, &point.theta, &point.width]);
+        measures.extend([
+            &point.r,
+            &point.beta,
+            &point.theta,
+            &point.width,
+            &point.thickness,
+        ]);
     }
     for measure in measures {
         let unit = parse_unit(&measure.unit).unwrap();
@@ -271,6 +277,16 @@ fn geometry_block_is_si_and_round_trips() {
     }
     assert_eq!(geometry.impeller.blade.len(), shape.impeller.blade.len());
     assert!(geometry.impeller.fibers.is_empty());
+    let mut value = serde_json::to_value(&report).unwrap();
+    value["geometry"]["impeller"]["blade"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("thickness");
+    let legacy: DesignReport = serde_json::from_value(value).unwrap();
+    assert_eq!(
+        legacy.geometry.unwrap().impeller.blade[0].thickness.value,
+        0.0
+    );
     let text = serde_json::to_string(&report).unwrap();
     let back: DesignReport = serde_json::from_str(&text).unwrap();
     assert_eq!(back, report);
@@ -299,6 +315,8 @@ fn above_nq_40_the_report_lists_each_conformal_fiber() {
         assert!(!fiber.blade.is_empty());
         assert_eq!(fiber.blade[0].m.unit, "1");
         assert_eq!(fiber.blade[0].theta.value, 0.0);
+        assert_eq!(fiber.blade[0].thickness.unit, "m");
+        assert!(fiber.blade[0].thickness.value > 0.0);
     }
 }
 

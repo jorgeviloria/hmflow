@@ -7,6 +7,7 @@ mod catalogue;
 mod design;
 mod kit;
 mod mesh;
+mod project;
 mod shell;
 mod state;
 mod viewport3d;

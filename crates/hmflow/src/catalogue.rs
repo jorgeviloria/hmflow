@@ -143,6 +143,19 @@ pub(crate) fn panels(tab: Tab) -> &'static [Panel] {
                     },
                 ],
             },
+            Panel {
+                title: "Automáticos",
+                buttons: &[
+                    RibbonButton {
+                        icon: i::ARROW_CLOCKWISE,
+                        label: "Recalcular",
+                    },
+                    RibbonButton {
+                        icon: i::ARROW_COUNTER_CLOCKWISE,
+                        label: "Reseleccionar",
+                    },
+                ],
+            },
         ],
         Tab::Rodete => &[Panel {
             title: "Rodete",
@@ -339,6 +352,10 @@ pub(crate) fn panels(tab: Tab) -> &'static [Panel] {
         Tab::Resultados => &[Panel {
             title: "Resultados",
             buttons: &[
+                RibbonButton {
+                    icon: i::CHART_LINE,
+                    label: "Curvas",
+                },
                 RibbonButton {
                     icon: i::CHART_LINE,
                     label: "Campos",

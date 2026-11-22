@@ -7,15 +7,11 @@ use egui_phosphor::regular;
 use crate::app::App;
 use crate::kit::{tokens, widgets};
 
-fn history_kind(app: &App) -> &'static str {
-    match app.state.project.as_ref() {
-        Some(project)
-            if project.point.blade_count.is_some() || project.point.beta2_deg.is_some() =>
-        {
-            "Rodete"
-        }
-        Some(_) => "Punto",
-        None => "Punto",
+fn history_kind(app: &App) -> &str {
+    if app.state.project.is_some() {
+        &app.state.last_action
+    } else {
+        "Punto"
     }
 }
 

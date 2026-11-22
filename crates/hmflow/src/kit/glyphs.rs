@@ -51,6 +51,8 @@ pub(crate) enum Mark {
     Warning,
     Speed,
     Preview,
+    Refresh,
+    Reselect,
     Diamond,
 }
 
@@ -81,6 +83,7 @@ impl Mark {
             ("Tapa", _) => Self::Cover,
             ("Fricción", _) => Self::Friction,
             ("Choque", _) => Self::Shock,
+            ("Curvas", _) => Self::Contours,
             ("H(Q)", _) => Self::HeadCurve,
             ("η(Q)", _) => Self::EtaCurve,
             ("NPSHr(Q)", _) => Self::NpshCurve,
@@ -101,6 +104,8 @@ impl Mark {
             ("Diagnósticos", _) => Self::Warning,
             ("Velocidad", _) => Self::Speed,
             ("Vista previa", _) => Self::Preview,
+            ("Recalcular", _) => Self::Refresh,
+            ("Reseleccionar", _) => Self::Reselect,
             _ => Self::Diamond,
         }
     }
@@ -156,6 +161,8 @@ pub(crate) fn paint(painter: &egui::Painter, rect: egui::Rect, mark: Mark, color
         Mark::Warning => ink.warning(),
         Mark::Speed => ink.speed(),
         Mark::Preview => ink.preview(),
+        Mark::Refresh => ink.refresh(),
+        Mark::Reselect => ink.reselect(),
         Mark::Diamond => ink.diamond(),
     }
 }
@@ -633,6 +640,21 @@ impl<'a> Ink<'a> {
         self.outline(&[[3.5, 6.5], [15.5, 6.5], [15.5, 17.5], [3.5, 17.5]]);
         self.circle(16.2, 15.6, 3.3);
         self.line([18.6, 18.0], [21.2, 20.6]);
+    }
+
+    fn refresh(&self) {
+        self.arc(12.0, 12.0, 7.0, 40.0, 320.0);
+        self.line([17.2, 4.6], [17.6, 10.0]);
+        self.line([17.6, 10.0], [12.6, 8.2]);
+    }
+
+    fn reselect(&self) {
+        self.line([5.0, 8.0], [19.0, 8.0]);
+        self.line([19.0, 8.0], [15.8, 4.8]);
+        self.line([19.0, 8.0], [15.8, 11.2]);
+        self.line([19.0, 16.0], [5.0, 16.0]);
+        self.line([5.0, 16.0], [8.2, 12.8]);
+        self.line([5.0, 16.0], [8.2, 19.2]);
     }
 
     fn diamond(&self) {

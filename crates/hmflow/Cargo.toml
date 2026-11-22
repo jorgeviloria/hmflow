@@ -22,4 +22,7 @@ egui-pop-phosphor = "0.15"
 glam = "0.30"
 hm-core = { path = "../hm-core" }
 hm-design = { path = "../hm-design" }
+hm-engine = { path = "../hm-engine" }
+hm-project = { path = "../hm-project" }
 hm-units = { path = "../hm-units" }
+rfd = "0.17.2"

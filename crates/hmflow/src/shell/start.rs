@@ -97,13 +97,46 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui, view: egui::Rect) {
                     ui.add_space(gap);
                 }
                 ui.add_space(4.0);
-                ui.label(
-                    RichText::new(
-                        "Los proyectos recientes y la recuperación aparecen aquí al abrir uno.",
-                    )
-                    .size(9.0)
-                    .color(t.text_weak),
-                );
+                if app.state.recents.is_empty() {
+                    ui.label(
+                        RichText::new(
+                            "Los proyectos recientes aparecen aquí al abrir o guardar uno.",
+                        )
+                        .size(9.0)
+                        .color(t.text_weak),
+                    );
+                } else {
+                    ui.label(
+                        RichText::new("Recientes")
+                            .size(12.0)
+                            .family(FontFamily::Name(Arc::from("InterSemiBold"))),
+                    );
+                    ui.add_space(4.0);
+                    let recents = app.state.recents.clone();
+                    for path in recents.iter().take(6) {
+                        let exists = path.exists();
+                        let name = path
+                            .file_name()
+                            .and_then(|name| name.to_str())
+                            .unwrap_or("proyecto.hmf");
+                        let label = if exists {
+                            name.to_string()
+                        } else {
+                            format!("{name} · no encontrado")
+                        };
+                        let response = ui.add(
+                            egui::Button::new(RichText::new(label).size(10.0).color(if exists {
+                                t.text
+                            } else {
+                                t.text_weak
+                            }))
+                            .frame(false),
+                        );
+                        if response.on_hover_text(path.display().to_string()).clicked() {
+                            app.state.request_open_path(path.clone());
+                        }
+                    }
+                }
             });
     });
 }

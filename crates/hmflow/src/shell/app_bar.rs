@@ -69,9 +69,13 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
                     .inner_margin(egui::Margin::symmetric(12, 4))
                     .show(ui, |ui| {
                         ui.label(
-                            RichText::new(app.state.project_name())
-                                .size(10.5)
-                                .color(t.text_on_dark),
+                            RichText::new(format!(
+                                "{}{}",
+                                app.state.project_name(),
+                                if app.state.dirty() { " ●" } else { "" }
+                            ))
+                            .size(10.5)
+                            .color(t.text_on_dark),
                         );
                     });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

@@ -16,6 +16,8 @@ pub(crate) fn show(app: &App, ui: &mut egui::Ui, view: egui::Rect) {
     let Some(project) = &app.state.project else {
         return;
     };
+    let result = &project.analysis.result;
+    let geometry = project.analysis.geometry.as_ref().ok();
     let t = tokens::of(ui.ctx());
     let width = 292.0;
     let height = 128.0;
@@ -55,17 +57,17 @@ pub(crate) fn show(app: &App, ui: &mut egui::Ui, view: egui::Rect) {
             cell(
                 &mut columns[0],
                 "D2",
-                &format!("{:.0} mm", project.result.d2.si * 1000.0),
+                &format!("{:.0} mm", result.d2.si * 1000.0),
             );
             cell(
                 &mut columns[1],
                 "D1",
-                &format!("{:.0} mm", project.result.d1.si * 1000.0),
+                &format!("{:.0} mm", result.d1.si * 1000.0),
             );
             cell(
                 &mut columns[2],
                 "b2",
-                &format!("{:.1} mm", project.result.b2.si * 1000.0),
+                &format!("{:.1} mm", result.b2.si * 1000.0),
             );
         });
         ui.add_space(3.0);
@@ -73,17 +75,19 @@ pub(crate) fn show(app: &App, ui: &mut egui::Ui, view: egui::Rect) {
             cell(
                 &mut columns[0],
                 "Z",
-                &format!("{}", project.result.selection.blade_count),
+                &format!("{}", result.selection.blade_count),
             );
             cell(
                 &mut columns[1],
                 "β2",
-                &format!("{:.1}°", project.result.selection.beta2_deg),
+                &format!("{:.1}°", result.selection.beta2_deg),
             );
             cell(
                 &mut columns[2],
                 "φ",
-                &format!("{:.0}°", project.geometry.impeller.wrap_angle.to_degrees()),
+                &geometry
+                    .map(|geometry| format!("{:.0}°", geometry.impeller.wrap_angle.to_degrees()))
+                    .unwrap_or_else(|| "—".to_string()),
             );
         });
         ui.add_space(5.0);

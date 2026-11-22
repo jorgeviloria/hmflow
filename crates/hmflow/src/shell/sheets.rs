@@ -20,12 +20,13 @@ pub(crate) fn show(app: &mut App, ctx: &egui::Context) {
 fn show_impeller(app: &mut App, ctx: &egui::Context) {
     let t = tokens::of(ctx);
     let summary = app.state.project.as_ref().map(|project| {
+        let result = &project.analysis.result;
         format!(
             "Ahora: Z {} · β2 {:.1}° · D2 {:.0} mm · b2 {:.1} mm",
-            project.result.selection.blade_count,
-            project.result.selection.beta2_deg,
-            project.result.d2.si * 1000.0,
-            project.result.b2.si * 1000.0
+            result.selection.blade_count,
+            result.selection.beta2_deg,
+            result.d2.si * 1000.0,
+            result.b2.si * 1000.0
         )
     });
     let errors = app.state.impeller_errors.clone();
@@ -108,8 +109,8 @@ fn show_impeller(app: &mut App, ctx: &egui::Context) {
 fn show_results(app: &mut App, ctx: &egui::Context) {
     let t = tokens::of(ctx);
     let lines = app.state.project.as_ref().map(|project| {
-        let throat = project
-            .result
+        let result = &project.analysis.result;
+        let throat = result
             .model_volute
             .as_ref()
             .map(|volute| format!("{:.0} mm", volute.throat_diameter.si * 1000.0))
@@ -117,31 +118,32 @@ fn show_results(app: &mut App, ctx: &egui::Context) {
         let mut rows = vec![
             format!(
                 "D2 {:.0} mm · Z {} · β2 {:.1}° · b2 {:.1} mm",
-                project.result.d2.si * 1000.0,
-                project.result.selection.blade_count,
-                project.result.selection.beta2_deg,
-                project.result.b2.si * 1000.0
+                result.d2.si * 1000.0,
+                result.selection.blade_count,
+                result.selection.beta2_deg,
+                result.b2.si * 1000.0
             ),
             format!(
                 "η {:.1} % · NPSHr {:.2} m · P eje {:.1} kW",
-                project.result.eta * 100.0,
-                project.result.npshr_design.si,
-                project.result.p_shaft.si / 1000.0
+                result.eta * 100.0,
+                result.npshr_design.si,
+                result.p_shaft.si / 1000.0
             ),
             format!(
                 "Voluta calculada · ancho {:.0} mm · garganta {throat}",
-                project.result.volute.width.si * 1000.0
+                result.volute.width.si * 1000.0
             ),
             format!("{} triángulos en el rodete", project.triangles),
         ];
-        for warning in project.warnings.iter().take(4) {
-            rows.push(warning.clone());
+        for warning in project.warnings().into_iter().take(4) {
+            rows.push(warning);
         }
         rows
     });
     let mut close = false;
     let mut point = false;
     let mut impeller = false;
+    let mut curves = false;
 
     modal(ctx, "hmflow_results_modal", 460.0, |ui| {
         header(
@@ -170,6 +172,9 @@ fn show_results(app: &mut App, ctx: &egui::Context) {
             {
                 impeller = true;
             }
+            if ui.button(RichText::new("Ver curvas").size(11.0)).clicked() {
+                curves = true;
+            }
         });
     });
 
@@ -179,6 +184,8 @@ fn show_results(app: &mut App, ctx: &egui::Context) {
         app.state.open_point_modal();
     } else if impeller {
         app.state.open_impeller();
+    } else if curves {
+        app.state.open_curves();
     }
 }
 

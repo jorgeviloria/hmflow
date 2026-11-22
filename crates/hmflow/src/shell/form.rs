@@ -109,18 +109,8 @@ pub(crate) fn show_modal(app: &mut App, ctx: &egui::Context) {
         return;
     };
     let errors = app.state.form_errors.clone();
-    let metrics = app
-        .state
-        .project
-        .as_ref()
-        .map(|project| project.metrics().to_vec())
-        .unwrap_or_default();
-    let warnings = app
-        .state
-        .project
-        .as_ref()
-        .map(|project| project.warnings.iter().take(3).cloned().collect::<Vec<_>>())
-        .unwrap_or_default();
+    let metrics = app.state.metrics();
+    let warnings = app.state.warnings().into_iter().take(3).collect::<Vec<_>>();
     let t = tokens::of(ctx);
     let mut generate = false;
     let mut cancel = false;

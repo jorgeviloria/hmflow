@@ -34,6 +34,11 @@ const ENTRIES: &[Entry] = &[
         command: "Álabes",
     },
     Entry {
+        label: "Curvas",
+        hint: "H(Q), η(Q), NPSHr(Q) y P(Q) del proyecto",
+        command: "Curvas",
+    },
+    Entry {
         label: "Resultados",
         hint: "Cifras, voluta calculada y avisos",
         command: "Resultados",
@@ -44,8 +49,28 @@ const ENTRIES: &[Entry] = &[
         command: "Generar",
     },
     Entry {
+        label: "Recalcular",
+        hint: "Pone al día los parámetros automáticos",
+        command: "Recalcular",
+    },
+    Entry {
+        label: "Reseleccionar",
+        hint: "Rehace ψ, φ, β2, Z y el ojo",
+        command: "Reseleccionar",
+    },
+    Entry {
+        label: "Abrir proyecto",
+        hint: "Carga un archivo .hmf",
+        command: "Abrir…",
+    },
+    Entry {
+        label: "Guardar",
+        hint: "Escribe el proyecto en disco",
+        command: "Guardar",
+    },
+    Entry {
         label: "Inicio",
-        hint: "Vuelve a los ejemplos",
+        hint: "Vuelve a los ejemplos y recientes",
         command: "Inicio",
     },
 ];

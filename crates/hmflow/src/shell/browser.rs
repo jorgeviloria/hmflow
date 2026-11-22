@@ -76,6 +76,13 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui, view: egui::Rect) {
                     ),
                     (
                         regular::CHART_LINE,
+                        "Curvas",
+                        "Curvas",
+                        if has_project { "4" } else { "0" },
+                        None,
+                    ),
+                    (
+                        regular::FILE_TEXT,
                         "Resultados",
                         "Resultados",
                         if has_project { "1" } else { "0" },

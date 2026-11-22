@@ -67,12 +67,27 @@ pub struct Inputs {
     /// Desviación de β(r) en las dos manijas de la gráfica, en grados.
     pub beta_bow1: String,
     pub beta_bow2: String,
+    /// Desviación propia de β en cubo y tapa (nq > 40), en grados.
+    pub beta_bow1_hub: String,
+    pub beta_bow2_hub: String,
+    pub beta_bow1_shroud: String,
+    pub beta_bow2_shroud: String,
+    /// Tramo de β plano junto a cada borde, fracción de la abscisa.
+    pub beta_hold1: String,
+    pub beta_hold2: String,
+    /// Espesor de metal escrito en cubo y tapa.
+    pub thickness_hub: String,
+    pub thickness_shroud: String,
+    /// Desmoldeo de cubo a tapa, con unidad.
+    pub draft_angle: String,
+    /// Radio de salida del cubo (nq > 40).
+    pub outlet_hub_radius: String,
     /// Lo editado del meridiano (`[meridian]`); vacío es lo del motor.
     pub meridian: Meridian,
 }
 
 /// Cajas de selecciones y medidas: parámetro, etiqueta y ejemplo.
-pub const SELECTION_BOXES: [(&str, &str, &str); 7] = [
+pub const SELECTION_BOXES: [(&str, &str, &str); 17] = [
     ("phi", "φ (vacío: el motor)", "0.0785"),
     ("blade_count", "Z (vacío: el motor)", "7"),
     ("beta2", "β2 (vacío: Euler)", "24 deg"),
@@ -88,6 +103,48 @@ pub const SELECTION_BOXES: [(&str, &str, &str); 7] = [
         "Desviación de β, 2/3 (vacío: recta)",
         "-4 deg",
     ),
+    (
+        "beta_bow1_hub_deg",
+        "Desviación en el cubo, 1/3 (nq > 40; vacío: la media)",
+        "6 deg",
+    ),
+    (
+        "beta_bow2_hub_deg",
+        "Desviación en el cubo, 2/3 (nq > 40; vacío: la media)",
+        "-4 deg",
+    ),
+    (
+        "beta_bow1_shroud_deg",
+        "Desviación en la tapa, 1/3 (nq > 40; vacío: la media)",
+        "6 deg",
+    ),
+    (
+        "beta_bow2_shroud_deg",
+        "Desviación en la tapa, 2/3 (nq > 40; vacío: la media)",
+        "-4 deg",
+    ),
+    ("beta_hold1", "Tramo plano en la entrada (vacío: 0)", "0.08"),
+    ("beta_hold2", "Tramo plano en la salida (vacío: 0)", "0.08"),
+    (
+        "blade_thickness_hub",
+        "Espesor en el cubo (vacío: nominal)",
+        "8 mm",
+    ),
+    (
+        "blade_thickness_shroud",
+        "Espesor en la tapa (vacío: nominal)",
+        "5 mm",
+    ),
+    (
+        "draft_angle_deg",
+        "Desmoldeo de cubo a tapa (sin espesor de tapa)",
+        "1 deg",
+    ),
+    (
+        "outlet_hub_radius",
+        "Radio de salida del cubo (nq > 40; vacío: D2/2)",
+        "90 mm",
+    ),
 ];
 
 impl Inputs {
@@ -101,6 +158,16 @@ impl Inputs {
             "incidence_deg" => &mut self.incidence,
             "beta_bow1_deg" => &mut self.beta_bow1,
             "beta_bow2_deg" => &mut self.beta_bow2,
+            "beta_bow1_hub_deg" => &mut self.beta_bow1_hub,
+            "beta_bow2_hub_deg" => &mut self.beta_bow2_hub,
+            "beta_bow1_shroud_deg" => &mut self.beta_bow1_shroud,
+            "beta_bow2_shroud_deg" => &mut self.beta_bow2_shroud,
+            "beta_hold1" => &mut self.beta_hold1,
+            "beta_hold2" => &mut self.beta_hold2,
+            "blade_thickness_hub" => &mut self.thickness_hub,
+            "blade_thickness_shroud" => &mut self.thickness_shroud,
+            "draft_angle_deg" => &mut self.draft_angle,
+            "outlet_hub_radius" => &mut self.outlet_hub_radius,
             _ => return None,
         })
     }
@@ -248,6 +315,16 @@ impl Default for Inputs {
             incidence: String::new(),
             beta_bow1: String::new(),
             beta_bow2: String::new(),
+            beta_bow1_hub: String::new(),
+            beta_bow2_hub: String::new(),
+            beta_bow1_shroud: String::new(),
+            beta_bow2_shroud: String::new(),
+            beta_hold1: String::new(),
+            beta_hold2: String::new(),
+            thickness_hub: String::new(),
+            thickness_shroud: String::new(),
+            draft_angle: String::new(),
+            outlet_hub_radius: String::new(),
             meridian: Meridian::default(),
         }
     }
@@ -366,6 +443,16 @@ fn edits_from(inputs: &Inputs) -> Result<DesignEdits, (Field, String)> {
         incidence: inputs.incidence.clone(),
         beta_bow1: inputs.beta_bow1.clone(),
         beta_bow2: inputs.beta_bow2.clone(),
+        beta_bow1_hub: inputs.beta_bow1_hub.clone(),
+        beta_bow2_hub: inputs.beta_bow2_hub.clone(),
+        beta_bow1_shroud: inputs.beta_bow1_shroud.clone(),
+        beta_bow2_shroud: inputs.beta_bow2_shroud.clone(),
+        beta_hold1: inputs.beta_hold1.clone(),
+        beta_hold2: inputs.beta_hold2.clone(),
+        thickness_hub: inputs.thickness_hub.clone(),
+        thickness_shroud: inputs.thickness_shroud.clone(),
+        draft_angle: inputs.draft_angle.clone(),
+        outlet_hub_radius: inputs.outlet_hub_radius.clone(),
     })
 }
 
@@ -783,6 +870,7 @@ pub fn case_to_inputs(case: &Case) -> Inputs {
         beta_bow1: String::new(),
         beta_bow2: String::new(),
         meridian: Meridian::default(),
+        ..Inputs::default()
     }
 }
 
@@ -838,6 +926,24 @@ pub fn open_loaded(project: Project) -> Result<OpenedFile, String> {
     inputs.incidence.clone_from(&opened.edits.incidence);
     inputs.beta_bow1.clone_from(&opened.edits.beta_bow1);
     inputs.beta_bow2.clone_from(&opened.edits.beta_bow2);
+    inputs.beta_bow1_hub.clone_from(&opened.edits.beta_bow1_hub);
+    inputs.beta_bow2_hub.clone_from(&opened.edits.beta_bow2_hub);
+    inputs
+        .beta_bow1_shroud
+        .clone_from(&opened.edits.beta_bow1_shroud);
+    inputs
+        .beta_bow2_shroud
+        .clone_from(&opened.edits.beta_bow2_shroud);
+    inputs.beta_hold1.clone_from(&opened.edits.beta_hold1);
+    inputs.beta_hold2.clone_from(&opened.edits.beta_hold2);
+    inputs.thickness_hub.clone_from(&opened.edits.thickness_hub);
+    inputs
+        .thickness_shroud
+        .clone_from(&opened.edits.thickness_shroud);
+    inputs.draft_angle.clone_from(&opened.edits.draft_angle);
+    inputs
+        .outlet_hub_radius
+        .clone_from(&opened.edits.outlet_hub_radius);
     inputs.meridian = project.meridian.clone().unwrap_or_default();
     let basis = Basis::from_opened(&project, &opened, &inputs);
     Ok(OpenedFile {
@@ -1398,6 +1504,45 @@ mod tests {
     }
 
     #[test]
+    fn the_blade_handle_boxes_reach_the_design_options() {
+        let inputs = free(|inputs| {
+            inputs.beta_bow1_hub = "5 deg".to_string();
+            inputs.beta_bow2_hub = "-3 deg".to_string();
+            inputs.beta_bow1_shroud = "4 deg".to_string();
+            inputs.beta_bow2_shroud = "2 deg".to_string();
+            inputs.beta_hold1 = "0.08".to_string();
+            inputs.beta_hold2 = "0.05".to_string();
+            inputs.thickness_hub = "8 mm".to_string();
+            inputs.thickness_shroud = "6 mm".to_string();
+            inputs.outlet_hub_radius = "95 mm".to_string();
+        });
+        let case = super::case_from_inputs(&inputs, &Basis::default()).unwrap();
+        assert_eq!(case.design.beta_bow1_hub_deg, Some(5.0));
+        assert_eq!(case.design.beta_bow2_hub_deg, Some(-3.0));
+        assert_eq!(case.design.beta_bow1_shroud_deg, Some(4.0));
+        assert_eq!(case.design.beta_bow2_shroud_deg, Some(2.0));
+        assert_eq!(case.design.beta_hold1, Some(0.08));
+        assert_eq!(case.design.beta_hold2, Some(0.05));
+        assert_eq!(case.design.blade_thickness_hub, Some(0.008));
+        assert_eq!(case.design.blade_thickness_shroud, Some(0.006));
+        assert_eq!(case.design.outlet_hub_radius, Some(0.095));
+    }
+
+    #[test]
+    fn a_draft_angle_with_a_shroud_thickness_marks_the_draft_box() {
+        let inputs = free(|inputs| {
+            inputs.thickness_shroud = "6 mm".to_string();
+            inputs.draft_angle = "1 deg".to_string();
+        });
+        let errors = errors_of(&inputs);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(
+            matches!(errors[0].0, Field::Selection("draft_angle_deg")),
+            "{errors:?}"
+        );
+    }
+
+    #[test]
     fn beta2_text_is_a_locked_decision() {
         let outcome = super::compute(
             &free(|inputs| inputs.beta2 = "24 deg".to_string()),
@@ -1457,6 +1602,9 @@ mod tests {
             }),
             ("incidence_deg", |inputs| {
                 inputs.incidence = "5 kg".to_string()
+            }),
+            ("beta_bow1_hub_deg", |inputs| {
+                inputs.beta_bow1_hub = "5 kg".to_string()
             }),
         ] {
             let errors = errors_of(&free(edit));

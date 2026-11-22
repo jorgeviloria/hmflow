@@ -41,6 +41,16 @@ fn case_from_project_reads_every_manual_option() {
         ("volute_channels", "2"),
         ("volute_wrap_deg", "150 deg"),
         ("incidence_deg", "3 deg"),
+        ("beta_bow1_hub_deg", "5 deg"),
+        ("beta_bow2_hub_deg", "-3 deg"),
+        ("beta_bow1_shroud_deg", "4 deg"),
+        ("beta_bow2_shroud_deg", "2 deg"),
+        ("beta_hold1", "0.08"),
+        ("beta_hold2", "0.05"),
+        ("blade_thickness_hub", "8 mm"),
+        ("blade_thickness_shroud", "6 mm"),
+        ("draft_angle_deg", "1 deg"),
+        ("outlet_hub_radius", "95 mm"),
     ] {
         set(&mut project, name, value);
     }
@@ -66,6 +76,16 @@ fn case_from_project_reads_every_manual_option() {
         ("volute_channels", 2.0),
         ("volute_wrap_deg", 150.0),
         ("incidence_deg", 3.0),
+        ("beta_bow1_hub_deg", 5.0),
+        ("beta_bow2_hub_deg", -3.0),
+        ("beta_bow1_shroud_deg", 4.0),
+        ("beta_bow2_shroud_deg", 2.0),
+        ("beta_hold1", 0.08),
+        ("beta_hold2", 0.05),
+        ("blade_thickness_hub", 0.008),
+        ("blade_thickness_shroud", 0.006),
+        ("draft_angle_deg", 1.0),
+        ("outlet_hub_radius", 0.095),
     ] {
         let param = MANUAL_PARAMS
             .iter()
@@ -557,6 +577,77 @@ fn design_edits_show_only_a_set_bow() {
     let edits = hm_engine::design_edits(&project);
     assert_eq!(edits.beta_bow1, "6 deg");
     assert_eq!(edits.beta_bow2, "");
+}
+
+#[test]
+fn the_blade_handles_are_shown_written_and_read_back() {
+    let mut project = project();
+    let empty = hm_engine::design_edits(&project);
+    for text in [
+        &empty.beta_bow1_hub,
+        &empty.beta_bow2_hub,
+        &empty.beta_bow1_shroud,
+        &empty.beta_bow2_shroud,
+        &empty.beta_hold1,
+        &empty.beta_hold2,
+        &empty.thickness_hub,
+        &empty.thickness_shroud,
+        &empty.draft_angle,
+        &empty.outlet_hub_radius,
+    ] {
+        assert!(text.is_empty());
+    }
+
+    for (name, value) in [
+        ("beta_bow1_hub_deg", "5 deg"),
+        ("beta_bow2_hub_deg", "-3 deg"),
+        ("beta_bow1_shroud_deg", "4 deg"),
+        ("beta_bow2_shroud_deg", "2 deg"),
+        ("beta_hold1", "0.08"),
+        ("beta_hold2", "0.05"),
+        ("blade_thickness_hub", "8 mm"),
+        ("blade_thickness_shroud", "6 mm"),
+        ("draft_angle_deg", "1 deg"),
+        ("outlet_hub_radius", "95 mm"),
+    ] {
+        set(&mut project, name, value);
+    }
+    let edits = hm_engine::design_edits(&project);
+    assert_eq!(edits.beta_bow1_hub, "5 deg");
+    assert_eq!(edits.beta_bow2_shroud, "2 deg");
+    assert_eq!(edits.beta_hold1, "0.08");
+    assert_eq!(edits.thickness_hub, "8 mm");
+    assert_eq!(edits.draft_angle, "1 deg");
+    assert_eq!(edits.outlet_hub_radius, "95 mm");
+
+    let options = hm_engine::edited_options(Some(&project), &edits).unwrap();
+    assert_eq!(options.beta_bow1_hub_deg, Some(5.0));
+    assert_eq!(options.beta_bow2_hub_deg, Some(-3.0));
+    assert_eq!(options.beta_bow1_shroud_deg, Some(4.0));
+    assert_eq!(options.beta_bow2_shroud_deg, Some(2.0));
+    assert_eq!(options.beta_hold1, Some(0.08));
+    assert_eq!(options.beta_hold2, Some(0.05));
+    assert_eq!(options.blade_thickness_hub, Some(0.008));
+    assert_eq!(options.blade_thickness_shroud, Some(0.006));
+    assert_eq!(options.draft_angle_deg, Some(1.0));
+    assert_eq!(options.outlet_hub_radius, Some(0.095));
+}
+
+#[test]
+fn a_written_zero_in_a_blade_handle_is_a_value_not_an_absence() {
+    let mut project = project();
+    set(&mut project, "beta_bow1_hub_deg", "0 deg");
+    set(&mut project, "draft_angle_deg", "0 deg");
+
+    let case = case_from_project(&project).unwrap();
+    assert_eq!(case.design.beta_bow1_hub_deg, Some(0.0));
+    assert_eq!(case.design.draft_angle_deg, Some(0.0));
+    assert_eq!(case.design.beta_bow2_hub_deg, None);
+
+    let edits = hm_engine::design_edits(&project);
+    assert_eq!(edits.beta_bow1_hub, "0 deg");
+    assert_eq!(edits.beta_bow2_hub, "");
+    assert_eq!(edits.draft_angle, "0 deg");
 }
 
 #[test]

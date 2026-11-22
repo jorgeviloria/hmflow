@@ -173,6 +173,21 @@ pub struct DesignEdits {
     /// Desviación de β(r) en las dos manijas (texto con unidad, vacío: recta).
     pub beta_bow1: String,
     pub beta_bow2: String,
+    /// Desviación propia de β en cubo y tapa (nq > 40). Vacío: la media.
+    pub beta_bow1_hub: String,
+    pub beta_bow2_hub: String,
+    pub beta_bow1_shroud: String,
+    pub beta_bow2_shroud: String,
+    /// Fracción de la abscisa con β plano en cada borde. Vacío: 0.
+    pub beta_hold1: String,
+    pub beta_hold2: String,
+    /// Espesor de metal escrito en cubo y tapa. Vacío: el nominal.
+    pub thickness_hub: String,
+    pub thickness_shroud: String,
+    /// Desmoldeo de cubo a tapa, con unidad. Vacío: sin desmoldeo.
+    pub draft_angle: String,
+    /// Radio de salida del cubo (nq > 40). Vacío: D2/2 en las dos fibras.
+    pub outlet_hub_radius: String,
 }
 
 /// Lo que hay que mostrar en las cajas: solo las decisiones y las medidas. Un φ
@@ -195,6 +210,16 @@ pub fn design_edits(project: &Project) -> DesignEdits {
             .unwrap_or_default()
             .to_string()
     };
+    // Un cero escrito es un valor, no «sin dato»: la desviación propia
+    // plana del cubo y el desmoldeo nulo se muestran tal cual.
+    let written = |name: &str| {
+        project
+            .params
+            .get(name)
+            .and_then(param_value)
+            .unwrap_or_default()
+            .to_string()
+    };
     DesignEdits {
         casing: project.casing.clone(),
         phi: locked("phi"),
@@ -204,6 +229,16 @@ pub fn design_edits(project: &Project) -> DesignEdits {
         incidence: measure("incidence_deg", DEFAULT_INCIDENCE_DEG.to_radians()),
         beta_bow1: measure("beta_bow1_deg", 0.0),
         beta_bow2: measure("beta_bow2_deg", 0.0),
+        beta_bow1_hub: written("beta_bow1_hub_deg"),
+        beta_bow2_hub: written("beta_bow2_hub_deg"),
+        beta_bow1_shroud: written("beta_bow1_shroud_deg"),
+        beta_bow2_shroud: written("beta_bow2_shroud_deg"),
+        beta_hold1: measure("beta_hold1", 0.0),
+        beta_hold2: measure("beta_hold2", 0.0),
+        thickness_hub: measure("blade_thickness_hub", 0.0),
+        thickness_shroud: measure("blade_thickness_shroud", 0.0),
+        draft_angle: written("draft_angle_deg"),
+        outlet_hub_radius: measure("outlet_hub_radius", 0.0),
     }
 }
 
@@ -229,6 +264,16 @@ fn apply_edits(project: &mut Project, edits: &DesignEdits) -> Result<(), EngineE
     write_measure(project, "incidence_deg", &edits.incidence);
     write_measure(project, "beta_bow1_deg", &edits.beta_bow1);
     write_measure(project, "beta_bow2_deg", &edits.beta_bow2);
+    write_measure(project, "beta_bow1_hub_deg", &edits.beta_bow1_hub);
+    write_measure(project, "beta_bow2_hub_deg", &edits.beta_bow2_hub);
+    write_measure(project, "beta_bow1_shroud_deg", &edits.beta_bow1_shroud);
+    write_measure(project, "beta_bow2_shroud_deg", &edits.beta_bow2_shroud);
+    write_measure(project, "beta_hold1", &edits.beta_hold1);
+    write_measure(project, "beta_hold2", &edits.beta_hold2);
+    write_measure(project, "blade_thickness_hub", &edits.thickness_hub);
+    write_measure(project, "blade_thickness_shroud", &edits.thickness_shroud);
+    write_measure(project, "draft_angle_deg", &edits.draft_angle);
+    write_measure(project, "outlet_hub_radius", &edits.outlet_hub_radius);
     Ok(())
 }
 

@@ -563,6 +563,56 @@ pub const PARAM_SPECS: &[ParamSpec] = &[
         formula: None,
     },
     ParamSpec {
+        name: "beta_bow1_hub_deg",
+        unit: "deg",
+        formula: None,
+    },
+    ParamSpec {
+        name: "beta_bow2_hub_deg",
+        unit: "deg",
+        formula: None,
+    },
+    ParamSpec {
+        name: "beta_bow1_shroud_deg",
+        unit: "deg",
+        formula: None,
+    },
+    ParamSpec {
+        name: "beta_bow2_shroud_deg",
+        unit: "deg",
+        formula: None,
+    },
+    ParamSpec {
+        name: "beta_hold1",
+        unit: "1",
+        formula: None,
+    },
+    ParamSpec {
+        name: "beta_hold2",
+        unit: "1",
+        formula: None,
+    },
+    ParamSpec {
+        name: "blade_thickness_hub",
+        unit: "m",
+        formula: None,
+    },
+    ParamSpec {
+        name: "blade_thickness_shroud",
+        unit: "m",
+        formula: None,
+    },
+    ParamSpec {
+        name: "draft_angle_deg",
+        unit: "deg",
+        formula: None,
+    },
+    ParamSpec {
+        name: "outlet_hub_radius",
+        unit: "m",
+        formula: None,
+    },
+    ParamSpec {
         name: "radial_inlet",
         unit: "1",
         formula: None,
@@ -3645,14 +3695,8 @@ fn design_once(
         "impeller.peripheral_speed",
         &[("d2", d1.clone()), ("n", input.n.clone())],
     )?;
-    let (r_hub, r_mean, r_shroud, edge_span) = outlet_edge(
-        nq,
-        d1.si,
-        b1.si,
-        d2.si,
-        b2.si,
-        options.outlet_hub_radius,
-    )?;
+    let (r_hub, r_mean, r_shroud, edge_span) =
+        outlet_edge(nq, d1.si, b1.si, d2.si, b2.si, options.outlet_hub_radius)?;
     let draft_drop = options
         .draft_angle_deg
         .map(|angle| edge_span * angle.to_radians().tan());
@@ -4516,9 +4560,19 @@ pub const MODEL_VOLUTE_PARAMS: [&str; 3] = ["a360", "d360", "r4"];
 /// escribe si el proyecto ya los tiene, así un proyecto anterior sigue siendo
 /// válido. `nss` y `cm_ratio` no están en las selecciones que `reselect`
 /// borra: sobreviven y vuelven a fijar el ojo y b2 cuando se sueltan c0 y φ.
-pub const OPTIONAL_PARAMS: [&str; 5] = [
+pub const OPTIONAL_PARAMS: [&str; 15] = [
     "beta_bow1_deg",
     "beta_bow2_deg",
+    "beta_bow1_hub_deg",
+    "beta_bow2_hub_deg",
+    "beta_bow1_shroud_deg",
+    "beta_bow2_shroud_deg",
+    "beta_hold1",
+    "beta_hold2",
+    "blade_thickness_hub",
+    "blade_thickness_shroud",
+    "draft_angle_deg",
+    "outlet_hub_radius",
     "radial_inlet",
     "nss",
     "cm_ratio",

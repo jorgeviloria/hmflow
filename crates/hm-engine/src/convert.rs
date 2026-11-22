@@ -94,6 +94,44 @@ direct_param!(get_volute_wrap_deg, set_volute_wrap_deg, volute_wrap_deg);
 direct_param!(get_incidence_deg, set_incidence_deg, incidence_deg);
 direct_param!(get_beta_bow1_deg, set_beta_bow1_deg, beta_bow1_deg);
 direct_param!(get_beta_bow2_deg, set_beta_bow2_deg, beta_bow2_deg);
+direct_param!(
+    get_beta_bow1_hub_deg,
+    set_beta_bow1_hub_deg,
+    beta_bow1_hub_deg
+);
+direct_param!(
+    get_beta_bow2_hub_deg,
+    set_beta_bow2_hub_deg,
+    beta_bow2_hub_deg
+);
+direct_param!(
+    get_beta_bow1_shroud_deg,
+    set_beta_bow1_shroud_deg,
+    beta_bow1_shroud_deg
+);
+direct_param!(
+    get_beta_bow2_shroud_deg,
+    set_beta_bow2_shroud_deg,
+    beta_bow2_shroud_deg
+);
+direct_param!(get_beta_hold1, set_beta_hold1, beta_hold1);
+direct_param!(get_beta_hold2, set_beta_hold2, beta_hold2);
+direct_param!(
+    get_blade_thickness_hub,
+    set_blade_thickness_hub,
+    blade_thickness_hub
+);
+direct_param!(
+    get_blade_thickness_shroud,
+    set_blade_thickness_shroud,
+    blade_thickness_shroud
+);
+direct_param!(get_draft_angle_deg, set_draft_angle_deg, draft_angle_deg);
+direct_param!(
+    get_outlet_hub_radius,
+    set_outlet_hub_radius,
+    outlet_hub_radius
+);
 direct_param!(get_nss, set_nss, suction_specific_speed);
 direct_param!(get_cm_ratio, set_cm_ratio, meridional_ratio);
 
@@ -312,6 +350,86 @@ pub const MANUAL_PARAMS: &[ManualParam] = &[
         decode: Decode::Degrees { zero_is_none: true },
         get: get_beta_bow2_deg,
         set: set_beta_bow2_deg,
+    },
+    ManualParam {
+        name: "beta_bow1_hub_deg",
+        unit: "deg",
+        decode: Decode::Degrees {
+            zero_is_none: false,
+        },
+        get: get_beta_bow1_hub_deg,
+        set: set_beta_bow1_hub_deg,
+    },
+    ManualParam {
+        name: "beta_bow2_hub_deg",
+        unit: "deg",
+        decode: Decode::Degrees {
+            zero_is_none: false,
+        },
+        get: get_beta_bow2_hub_deg,
+        set: set_beta_bow2_hub_deg,
+    },
+    ManualParam {
+        name: "beta_bow1_shroud_deg",
+        unit: "deg",
+        decode: Decode::Degrees {
+            zero_is_none: false,
+        },
+        get: get_beta_bow1_shroud_deg,
+        set: set_beta_bow1_shroud_deg,
+    },
+    ManualParam {
+        name: "beta_bow2_shroud_deg",
+        unit: "deg",
+        decode: Decode::Degrees {
+            zero_is_none: false,
+        },
+        get: get_beta_bow2_shroud_deg,
+        set: set_beta_bow2_shroud_deg,
+    },
+    ManualParam {
+        name: "beta_hold1",
+        unit: "1",
+        decode: Decode::Float { zero_is_none: true },
+        get: get_beta_hold1,
+        set: set_beta_hold1,
+    },
+    ManualParam {
+        name: "beta_hold2",
+        unit: "1",
+        decode: Decode::Float { zero_is_none: true },
+        get: get_beta_hold2,
+        set: set_beta_hold2,
+    },
+    ManualParam {
+        name: "blade_thickness_hub",
+        unit: "m",
+        decode: Decode::Float { zero_is_none: true },
+        get: get_blade_thickness_hub,
+        set: set_blade_thickness_hub,
+    },
+    ManualParam {
+        name: "blade_thickness_shroud",
+        unit: "m",
+        decode: Decode::Float { zero_is_none: true },
+        get: get_blade_thickness_shroud,
+        set: set_blade_thickness_shroud,
+    },
+    ManualParam {
+        name: "draft_angle_deg",
+        unit: "deg",
+        decode: Decode::Degrees {
+            zero_is_none: false,
+        },
+        get: get_draft_angle_deg,
+        set: set_draft_angle_deg,
+    },
+    ManualParam {
+        name: "outlet_hub_radius",
+        unit: "m",
+        decode: Decode::Float { zero_is_none: true },
+        get: get_outlet_hub_radius,
+        set: set_outlet_hub_radius,
     },
     ManualParam {
         name: "radial_inlet",

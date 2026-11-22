@@ -425,12 +425,13 @@ impl State {
                 let Some(model) = &self.plan else {
                     return;
                 };
+                let model = crate::project::impeller_plan(model);
                 (
                     model.to_csv(),
                     model.fingerprint_text(),
                     "planta",
                     "csv",
-                    "Planta CSV",
+                    "Planta del impulsor CSV",
                 )
             }
         };

@@ -23,6 +23,14 @@ use crate::mesh::{self, ImpellerMesh};
 
 pub(crate) const CURVE_POINTS: usize = 51;
 
+/// La planta que se enseña mientras la voluta no tenga sólido: D1, D2 y
+/// álabes. La voluta calculada y su lengua esperan a estar en el modelo.
+pub(crate) fn impeller_plan(model: &PlanModel) -> PlanModel {
+    let mut curves = model.curves.clone();
+    curves.retain(|curve| curve.name != "Lengua" && curve.name != "Voluta");
+    PlanModel { curves }
+}
+
 /// Un proyecto con todo lo que la ventana necesita para pintarlo.
 pub(crate) struct Workspace {
     pub project: Project,
@@ -660,6 +668,26 @@ mod tests {
         let json = serde_json::to_string_pretty(&report).expect("json");
         assert!(json.contains(hm_engine::REPORT_FORMAT));
         assert!(json.contains("\"curve\""));
+    }
+
+    #[test]
+    fn the_plan_view_hides_the_volute_until_it_has_a_solid() {
+        let workspace =
+            Workspace::generate(&DesignPoint::default(), "planta").expect("diseño válido");
+        let full = workspace.plan().expect("planta");
+        assert!(full.curves.iter().any(|curve| curve.name == "Voluta"));
+        assert!(full.curves.iter().any(|curve| curve.name == "Lengua"));
+        let visible = impeller_plan(&full);
+        assert!(!visible.curves.iter().any(|curve| curve.name == "Voluta"));
+        assert!(!visible.curves.iter().any(|curve| curve.name == "Lengua"));
+        assert!(visible.curves.iter().any(|curve| curve.name == "D1"));
+        assert!(visible.curves.iter().any(|curve| curve.name == "D2"));
+        assert!(
+            visible
+                .curves
+                .iter()
+                .any(|curve| curve.name.starts_with("Álabe"))
+        );
     }
 
     #[test]

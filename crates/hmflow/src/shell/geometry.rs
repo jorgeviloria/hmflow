@@ -33,7 +33,7 @@ pub(crate) fn show(app: &mut App, ctx: &egui::Context) {
     }
     let tab = app.state.geometry_tab;
     let meridian = app.state.meridian.clone();
-    let plan = app.state.plan.clone();
+    let plan = app.state.plan.as_ref().map(crate::project::impeller_plan);
     let mut close = false;
     let mut export = false;
     let mut export_both = false;
@@ -169,10 +169,16 @@ pub(crate) fn show(app: &mut App, ctx: &egui::Context) {
             }
             ui.add_space(4.0);
             ui.label(
-                RichText::new(
-                    "Puntos exactos de hm-engine, en milímetros. Esta vista es la fuente de \
-                     cotas; el 3D es ilustrativo.",
-                )
+                RichText::new(match tab {
+                    GeometryTab::Meridian => {
+                        "Puntos exactos de hm-engine, en milímetros. Esta vista es la fuente \
+                         de cotas; el 3D es ilustrativo."
+                    }
+                    GeometryTab::Plan => {
+                        "Solo el impulsor: D1, D2 y álabes. La voluta calculada y su lengua \
+                         se mostrarán cuando la voluta tenga sólido."
+                    }
+                })
                 .size(9.0)
                 .color(t.text_weak),
             );

@@ -542,6 +542,18 @@ $ hmflow-cli report suction-custom.hmf --curve-points 11
       "value": 0.033976929151,
       "unit": "m3/s"
     },
+    "r2_hub": {
+      "value": 0.100003609305,
+      "unit": "m"
+    },
+    "r2_mean": {
+      "value": 0.100003609305,
+      "unit": "m"
+    },
+    "r2_shroud": {
+      "value": 0.100003609305,
+      "unit": "m"
+    },
     "r3": {
       "value": 0.110890226295,
       "unit": "m"

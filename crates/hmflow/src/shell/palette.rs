@@ -34,6 +34,16 @@ const ENTRIES: &[Entry] = &[
         command: "Álabes",
     },
     Entry {
+        label: "Editar meridiano",
+        hint: "Cubo y borde de ataque, con vista previa",
+        command: "Editar meridiano",
+    },
+    Entry {
+        label: "Editar álabe",
+        hint: "β por fibra, tramo plano, metal y abscisa",
+        command: "Editar álabe",
+    },
+    Entry {
         label: "Curvas",
         hint: "H(Q), η(Q), NPSHr(Q) y P(Q) del proyecto",
         command: "Curvas",

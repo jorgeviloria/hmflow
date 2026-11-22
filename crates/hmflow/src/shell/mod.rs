@@ -1,6 +1,7 @@
 //! Shell de la aplicación: barra, ribbon, visor, browser, pie e historial.
 
 mod app_bar;
+mod blade;
 mod browser;
 mod curves;
 mod diagnostics;
@@ -9,6 +10,7 @@ mod footer;
 mod form;
 mod geometry;
 mod history;
+mod meridian_edit;
 mod palette;
 mod report;
 mod ribbon;
@@ -69,6 +71,8 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
         });
     form::show_modal(app, ui.ctx());
     sheets::show(app, ui.ctx());
+    blade::show(app, ui.ctx());
+    meridian_edit::show(app, ui.ctx());
     curves::show(app, ui.ctx());
     diagnostics::show(app, ui.ctx());
     report::show(app, ui.ctx());

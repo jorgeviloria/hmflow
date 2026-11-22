@@ -9,7 +9,10 @@ use hm_engine::{DesignEdits, design_edits};
 
 use crate::catalogue::{Tab, Workspace as WorkspaceTab};
 use crate::design::{self, DesignPoint, PointForm};
-use crate::project::{Journal, Workspace, pick_export, pick_open, pick_save};
+use crate::project::{
+    BladeCurves, Journal, MeridianForm, Workspace, normalized_blade_edits, pick_export, pick_open,
+    pick_save,
+};
 
 /// Lo que espera a que el usuario decida si guarda.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -85,6 +88,14 @@ pub(crate) struct State {
     pub impeller_blades: String,
     pub impeller_beta: String,
     pub impeller_errors: Vec<String>,
+    pub meridian_open: bool,
+    pub meridian_form: MeridianForm,
+    pub meridian_errors: Vec<String>,
+    pub meridian_preview: Option<MeridionalModel>,
+    pub blade_open: bool,
+    pub blade_edits: DesignEdits,
+    pub blade_errors: Vec<String>,
+    pub blade_preview: Option<BladeCurves>,
     pub results_open: bool,
     pub curves_open: bool,
     pub diagnostics_open: bool,
@@ -133,6 +144,14 @@ impl Default for State {
             impeller_blades: String::new(),
             impeller_beta: String::new(),
             impeller_errors: Vec::new(),
+            meridian_open: false,
+            meridian_form: MeridianForm::default(),
+            meridian_errors: Vec::new(),
+            meridian_preview: None,
+            blade_open: false,
+            blade_edits: DesignEdits::default(),
+            blade_errors: Vec::new(),
+            blade_preview: None,
             results_open: false,
             curves_open: false,
             diagnostics_open: false,
@@ -197,6 +216,8 @@ impl State {
 
     fn dismiss_sheets(&mut self) {
         self.impeller_open = false;
+        self.meridian_open = false;
+        self.blade_open = false;
         self.results_open = false;
         self.curves_open = false;
         self.diagnostics_open = false;
@@ -230,6 +251,123 @@ impl State {
         self.impeller_errors.clear();
         self.impeller_open = true;
         self.start = false;
+    }
+
+    pub(crate) fn open_meridian_editor(&mut self) {
+        let Some(project) = &self.project else {
+            self.open_new_project();
+            return;
+        };
+        self.meridian_form = MeridianForm::from_project(&project.project);
+        self.meridian_errors.clear();
+        self.meridian_preview = None;
+        self.dismiss_sheets();
+        self.meridian_open = true;
+        self.start = false;
+        self.preview_meridian();
+    }
+
+    pub(crate) fn preview_meridian(&mut self) {
+        let Some(workspace) = &self.project else {
+            return;
+        };
+        match workspace.meridian_preview(&self.meridian_form) {
+            Ok(model) => {
+                self.meridian_preview = Some(model);
+                self.meridian_errors.clear();
+            }
+            Err(errors) => {
+                self.meridian_preview = None;
+                self.meridian_errors = errors;
+            }
+        }
+    }
+
+    pub(crate) fn apply_meridian(&mut self) -> bool {
+        let Some(workspace) = &self.project else {
+            return false;
+        };
+        match workspace.with_meridian(&self.meridian_form) {
+            Ok(edited) => {
+                self.install_edit(edited, "Meridiano");
+                self.meridian_open = false;
+                true
+            }
+            Err(errors) => {
+                self.meridian_errors = errors;
+                false
+            }
+        }
+    }
+
+    pub(crate) fn open_blade_editor(&mut self) {
+        let Some(project) = &self.project else {
+            self.open_new_project();
+            return;
+        };
+        self.blade_edits = design_edits(&project.project);
+        self.blade_errors.clear();
+        self.blade_preview = None;
+        self.dismiss_sheets();
+        self.blade_open = true;
+        self.start = false;
+        self.preview_blade();
+    }
+
+    pub(crate) fn preview_blade(&mut self) {
+        let Some(workspace) = &self.project else {
+            return;
+        };
+        let edits = normalized_blade_edits(&self.blade_edits);
+        match workspace.blade_preview(&edits) {
+            Ok(curves) => {
+                self.blade_preview = Some(curves);
+                self.blade_errors.clear();
+            }
+            Err(errors) => {
+                self.blade_preview = None;
+                self.blade_errors = errors;
+            }
+        }
+    }
+
+    pub(crate) fn apply_blade(&mut self) -> bool {
+        let Some(workspace) = &self.project else {
+            return false;
+        };
+        let edits = normalized_blade_edits(&self.blade_edits);
+        match workspace.with_design(&edits) {
+            Ok(edited) => {
+                self.install_edit(edited, "Álabe β(r)");
+                self.blade_open = false;
+                true
+            }
+            Err(errors) => {
+                self.blade_errors = errors;
+                false
+            }
+        }
+    }
+
+    pub(crate) fn reset_blade(&mut self) {
+        let Some(project) = &self.project else {
+            return;
+        };
+        self.blade_edits = design_edits(&project.project);
+        self.blade_edits.beta_bow1.clear();
+        self.blade_edits.beta_bow2.clear();
+        self.blade_edits.beta_bow1_hub.clear();
+        self.blade_edits.beta_bow2_hub.clear();
+        self.blade_edits.beta_bow1_shroud.clear();
+        self.blade_edits.beta_bow2_shroud.clear();
+        self.blade_edits.beta_hold1.clear();
+        self.blade_edits.beta_hold2.clear();
+        self.blade_edits.thickness_hub.clear();
+        self.blade_edits.thickness_shroud.clear();
+        self.blade_edits.draft_angle.clear();
+        self.blade_edits.outlet_hub_radius.clear();
+        self.blade_edits.beta_abscissa.clear();
+        self.preview_blade();
     }
 
     pub(crate) fn open_results(&mut self) {
@@ -864,6 +1002,8 @@ impl State {
 
     fn close_sheets(&mut self) {
         self.impeller_open = false;
+        self.meridian_open = false;
+        self.blade_open = false;
         self.results_open = false;
         self.curves_open = false;
         self.diagnostics_open = false;
@@ -1012,6 +1152,40 @@ mod tests {
                 .blade_count,
             6
         );
+    }
+
+    #[test]
+    fn the_meridian_editor_previews_and_applies() {
+        let mut state = State::default();
+        assert!(state.generate_sample(DesignPoint::default()));
+        state.open_meridian_editor();
+        assert!(state.meridian_open);
+        assert!(state.meridian_preview.is_some());
+        state.meridian_form.hub_diameter = "40".to_string();
+        state.preview_meridian();
+        assert!(state.meridian_errors.is_empty());
+        assert!(state.apply_meridian());
+        assert!(!state.meridian_open);
+        let edits = hm_engine::meridian_edits(&state.project.as_ref().unwrap().project);
+        assert_eq!(edits.hub_diameter, Some(40.0));
+        assert!(state.undo());
+    }
+
+    #[test]
+    fn the_blade_editor_previews_and_applies() {
+        let mut state = State::default();
+        assert!(state.generate_sample(DesignPoint::default()));
+        state.open_blade_editor();
+        assert!(state.blade_open);
+        assert!(state.blade_preview.is_some());
+        state.blade_edits.beta_bow1 = "8".to_string();
+        state.preview_blade();
+        assert!(state.blade_errors.is_empty());
+        assert!(state.apply_blade());
+        assert!(!state.blade_open);
+        let result = &state.project.as_ref().unwrap().analysis.result;
+        assert!((result.selection.blade_bow_deg.0 - 8.0).abs() < 1.0e-9);
+        assert!(state.undo());
     }
 
     #[test]

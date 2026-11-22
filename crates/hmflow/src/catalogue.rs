@@ -173,6 +173,10 @@ pub(crate) fn panels(tab: Tab) -> &'static [Panel] {
                     label: "Meridiano",
                 },
                 RibbonButton {
+                    icon: i::PENCIL,
+                    label: "Editar meridiano",
+                },
+                RibbonButton {
                     icon: i::COMPASS,
                     label: "Álabe β(r)",
                 },

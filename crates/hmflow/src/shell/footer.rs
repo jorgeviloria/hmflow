@@ -34,6 +34,8 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
                         "nuevo" => app.command("Nuevo"),
                         "punto" | "fluido" => app.command("Punto"),
                         "rodete" | "alabes" | "álabes" => app.command("Álabes"),
+                        "meridiano" | "editar meridiano" => app.command("Editar meridiano"),
+                        "alabe" | "álabe" => app.command("Álabe β(r)"),
                         "resultados" | "voluta" => app.command("Resultados"),
                         "curvas" => app.command("Curvas"),
                         "diagnosticos" | "diagnósticos" => app.command("Diagnósticos"),

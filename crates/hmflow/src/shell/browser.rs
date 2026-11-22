@@ -74,6 +74,13 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui, view: egui::Rect) {
                         Some(impeller_eye),
                     ),
                     (
+                        regular::COMPASS,
+                        "Álabe β(r)",
+                        "Álabe β(r)",
+                        if has_project { "edit" } else { "0" },
+                        None,
+                    ),
+                    (
                         regular::SPIRAL,
                         "Voluta",
                         "Resultados",

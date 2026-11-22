@@ -73,6 +73,14 @@ impl App {
                     app.load_sample(crate::design::SAMPLES[0].2);
                     app.state.open_summary();
                 }
+                Some("meridian") => {
+                    app.load_sample(crate::design::SAMPLES[0].2);
+                    app.state.open_meridian_editor();
+                }
+                Some("blade") => {
+                    app.load_sample(crate::design::SAMPLES[0].2);
+                    app.state.open_blade_editor();
+                }
                 Some("4hh") => {
                     let point = crate::design::SAMPLES
                         .iter()
@@ -149,7 +157,9 @@ impl App {
         match label {
             "Nuevo" => self.state.open_new_project(),
             "Punto" | "Fluido" => self.state.open_point_modal(),
-            "Álabes" | "Diámetros" | "Álabe β(r)" => self.state.open_impeller(),
+            "Álabes" | "Diámetros" => self.state.open_impeller(),
+            "Álabe β(r)" | "Editar álabe" => self.state.open_blade_editor(),
+            "Editar meridiano" => self.state.open_meridian_editor(),
             "Meridiano" | "Geometría 2D" => self.state.open_geometry(GeometryTab::Meridian),
             "Planta" => self.state.open_geometry(GeometryTab::Plan),
             "Resultados" | "Campos" | "Sección" | "Lengua" | "Salida" => {
@@ -278,6 +288,10 @@ impl App {
             self.state.geometry_open = false;
         } else if escape && self.state.summary_open {
             self.state.summary_open = false;
+        } else if escape && self.state.meridian_open {
+            self.state.meridian_open = false;
+        } else if escape && self.state.blade_open {
+            self.state.blade_open = false;
         } else if escape && self.state.impeller_open {
             self.state.impeller_open = false;
         } else if escape && self.state.results_open {

@@ -8,20 +8,25 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use hm_core::{Diagnostic, Severity};
+use hm_design::geometry::{BladePoint, Fiber};
+use hm_design::meridian::{EdgeExtent, EdgeMode};
 use hm_design::plan::PlanModel;
 use hm_design::{CurvePoint, meridian::MeridionalModel};
 use hm_engine::{
     Analysis, Case, CurvePoints, Density, DensitySource, DesignEdits, DesignOptions, DesignReport,
     Duty, Entered, Fluid, FluidKind, Intake, Opened, Temperature, analyze, audit,
-    case_from_project, cli_message, lock_selection, meridian_edits, new_project, open_project,
-    recalc, report, update_design, update_point, water_density_at,
+    case_from_project, cli_message, edited_options, lock_selection, meridian_edits, new_project,
+    open_project, recalc, report, update_design, update_point, water_density_at,
 };
-use hm_project::Project;
+use hm_project::{Meridian, MeridianEdge, MeridianWall, Project};
 
 use crate::design::DesignPoint;
 use crate::mesh::{self, ImpellerMesh};
 
 pub(crate) const CURVE_POINTS: usize = 51;
+
+/// β(r) de una o varias fibras: nombre y pares `[r_mm, beta_deg]`.
+pub(crate) type BladeCurves = Vec<(String, Vec<[f64; 2]>)>;
 
 /// La planta que se enseña mientras la voluta no tenga sólido: D1, D2 y
 /// álabes. La voluta calculada y su lengua esperan a estar en el modelo.
@@ -29,6 +34,211 @@ pub(crate) fn impeller_plan(model: &PlanModel) -> PlanModel {
     let mut curves = model.curves.clone();
     curves.retain(|curve| curve.name != "Lengua" && curve.name != "Voluta");
     PlanModel { curves }
+}
+
+/// Las cajas del corte meridional. Deja en paz la Bézier, las tapas y los
+/// recortes: solo mueve el cubo y el borde de ataque.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct MeridianForm {
+    pub hub_diameter: String,
+    pub edge_shroud: String,
+    pub edge_hub: String,
+    pub edge_extent: MeridianExtent,
+    pub edge_extent_delta: String,
+    pub edge_shape: MeridianShape,
+    pub edge: MeridianEdge,
+    pub shroud: MeridianWall,
+    pub hub: MeridianWall,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum MeridianExtent {
+    #[default]
+    Independent,
+    DeltaZ,
+    DeltaR,
+}
+
+impl MeridianExtent {
+    pub(crate) const ALL: [Self; 3] = [Self::Independent, Self::DeltaZ, Self::DeltaR];
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Independent => "Independiente",
+            Self::DeltaZ => "Δz constante",
+            Self::DeltaR => "Δr constante",
+        }
+    }
+
+    pub(crate) fn token(self) -> &'static str {
+        match self {
+            Self::Independent => "independent",
+            Self::DeltaZ => "delta_z",
+            Self::DeltaR => "delta_r",
+        }
+    }
+
+    fn from_edge(edge: EdgeExtent) -> Self {
+        match edge {
+            EdgeExtent::Independent => Self::Independent,
+            EdgeExtent::DeltaZ => Self::DeltaZ,
+            EdgeExtent::DeltaR => Self::DeltaR,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum MeridianShape {
+    #[default]
+    Channel,
+    Line,
+}
+
+impl MeridianShape {
+    pub(crate) const ALL: [Self; 2] = [Self::Channel, Self::Line];
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Channel => "Sigue el canal",
+            Self::Line => "Recta entre extremos",
+        }
+    }
+
+    pub(crate) fn token(self) -> &'static str {
+        match self {
+            Self::Channel => "channel",
+            Self::Line => "line",
+        }
+    }
+
+    fn from_mode(mode: EdgeMode) -> Self {
+        match mode {
+            EdgeMode::Channel => Self::Channel,
+            EdgeMode::Line => Self::Line,
+        }
+    }
+}
+
+impl MeridianForm {
+    pub(crate) fn from_project(project: &Project) -> Self {
+        let edits = meridian_edits(project);
+        let section = project.meridian.clone().unwrap_or_default();
+        Self {
+            hub_diameter: edits
+                .hub_diameter
+                .map(|value| format!("{value:.3}"))
+                .unwrap_or_default(),
+            edge_shroud: edits.edge_shroud.map(number_text).unwrap_or_default(),
+            edge_hub: edits.edge_hub.map(number_text).unwrap_or_default(),
+            edge_extent: MeridianExtent::from_edge(edits.edge_extent),
+            edge_extent_delta: edits
+                .edge_extent_delta
+                .map(|value| format!("{value:.3}"))
+                .unwrap_or_default(),
+            edge_shape: MeridianShape::from_mode(edits.edge_mode),
+            edge: section.edge,
+            shroud: section.shroud,
+            hub: section.hub,
+        }
+    }
+
+    /// Escribe las cajas sobre la sección que ya hubiera. Lo que no se toca
+    /// —Bézier, tapas, recortes y segmentos— se conserva.
+    pub(crate) fn to_meridian(&self, base: Option<&Meridian>) -> Meridian {
+        let mut meridian = base.cloned().unwrap_or_default();
+        meridian.hub_diameter = length_field(&self.hub_diameter);
+        meridian.edge_shroud = fraction_field(&self.edge_shroud);
+        meridian.edge_hub = fraction_field(&self.edge_hub);
+        meridian.edge_extent = self.edge_extent.token().to_string();
+        meridian.edge_extent_delta = length_field(&self.edge_extent_delta);
+        meridian.edge_shape = self.edge_shape.token().to_string();
+        meridian.edge = normalize_edge(self.edge.clone());
+        meridian.shroud = normalize_wall(self.shroud.clone());
+        meridian.hub = normalize_wall(self.hub.clone());
+        meridian
+    }
+}
+
+fn normalize_wall(mut wall: MeridianWall) -> MeridianWall {
+    wall.p2_z = length_field(&wall.p2_z);
+    wall.p2_r = length_field(&wall.p2_r);
+    wall.start_angle_deg = fraction_field(&wall.start_angle_deg);
+    wall.start_length = length_field(&wall.start_length);
+    wall.end_angle_deg = fraction_field(&wall.end_angle_deg);
+    wall.end_length = length_field(&wall.end_length);
+    wall
+}
+
+fn normalize_edge(mut edge: MeridianEdge) -> MeridianEdge {
+    edge.p2_along = fraction_field(&edge.p2_along);
+    edge.p2_offset = length_field(&edge.p2_offset);
+    edge.start_angle_deg = fraction_field(&edge.start_angle_deg);
+    edge.start_length = length_field(&edge.start_length);
+    edge.end_angle_deg = fraction_field(&edge.end_angle_deg);
+    edge.end_length = length_field(&edge.end_length);
+    edge
+}
+
+fn blade_points(points: &[BladePoint]) -> Vec<[f64; 2]> {
+    points
+        .iter()
+        .map(|point| [point.r * 1000.0, point.beta.to_degrees()])
+        .collect()
+}
+
+/// Escribe `mm` si el número va sin unidad. Vacío sigue siendo automático.
+pub(crate) fn length_field(text: &str) -> String {
+    let text = text.trim();
+    if text.is_empty() || text.chars().any(char::is_alphabetic) {
+        text.to_string()
+    } else {
+        format!("{text} mm")
+    }
+}
+
+/// Escribe `deg` si el número va sin unidad. Vacío sigue siendo automático.
+pub(crate) fn angle_field(text: &str) -> String {
+    let text = text.trim();
+    if text.is_empty() || text.chars().any(char::is_alphabetic) {
+        text.to_string()
+    } else {
+        format!("{text} deg")
+    }
+}
+
+fn fraction_field(text: &str) -> String {
+    text.trim().to_string()
+}
+
+fn number_text(value: f64) -> String {
+    let mut text = format!("{value:.4}");
+    while text.ends_with('0') {
+        text.pop();
+    }
+    if text.ends_with('.') {
+        text.pop();
+    }
+    text
+}
+
+/// Deja las cajas del álabe con unidad antes de escribirlas.
+pub(crate) fn normalized_blade_edits(edits: &DesignEdits) -> DesignEdits {
+    DesignEdits {
+        beta_bow1: angle_field(&edits.beta_bow1),
+        beta_bow2: angle_field(&edits.beta_bow2),
+        beta_bow1_hub: angle_field(&edits.beta_bow1_hub),
+        beta_bow2_hub: angle_field(&edits.beta_bow2_hub),
+        beta_bow1_shroud: angle_field(&edits.beta_bow1_shroud),
+        beta_bow2_shroud: angle_field(&edits.beta_bow2_shroud),
+        beta_hold1: fraction_field(&edits.beta_hold1),
+        beta_hold2: fraction_field(&edits.beta_hold2),
+        thickness_hub: length_field(&edits.thickness_hub),
+        thickness_shroud: length_field(&edits.thickness_shroud),
+        draft_angle: angle_field(&edits.draft_angle),
+        outlet_hub_radius: length_field(&edits.outlet_hub_radius),
+        beta_abscissa: edits.beta_abscissa.trim().to_string(),
+        ..edits.clone()
+    }
 }
 
 /// Un proyecto con todo lo que la ventana necesita para pintarlo.
@@ -96,6 +306,61 @@ impl Workspace {
         let mut diagnostics = recalculated.diagnostics.into_vec();
         diagnostics.extend(audit(&recalculated.project).into_vec());
         Self::from_analysis(recalculated.project, analysis, diagnostics)
+    }
+
+    /// Aplica las cajas del meridiano y recalcula.
+    pub(crate) fn with_meridian(&self, form: &MeridianForm) -> Result<Self, Vec<String>> {
+        let mut project = self.project.clone();
+        project.meridian = Some(form.to_meridian(project.meridian.as_ref()));
+        let recalculated = recalc(project, false).map_err(engine_errors)?;
+        let case = case_from_project(&recalculated.project).map_err(engine_errors)?;
+        let analysis = analyze(&case, CurvePoints::clamped(CURVE_POINTS)).map_err(engine_errors)?;
+        let mut diagnostics = recalculated.diagnostics.into_vec();
+        diagnostics.extend(audit(&recalculated.project).into_vec());
+        Self::from_analysis(recalculated.project, analysis, diagnostics)
+    }
+
+    /// Dibuja el meridiano de las cajas sin escribir nada.
+    pub(crate) fn meridian_preview(
+        &self,
+        form: &MeridianForm,
+    ) -> Result<MeridionalModel, Vec<String>> {
+        let mut project = self.project.clone();
+        project.meridian = Some(form.to_meridian(project.meridian.as_ref()));
+        hm_engine::meridian(&project).map_err(engine_errors)
+    }
+
+    /// β(r) de las cajas del álabe, sin escribir nada.
+    pub(crate) fn blade_preview(&self, edits: &DesignEdits) -> Result<BladeCurves, Vec<String>> {
+        let options = edited_options(Some(&self.project), edits).map_err(engine_errors)?;
+        let mut case = case_from_project(&self.project).map_err(engine_errors)?;
+        case.design = options;
+        let analysis = analyze(&case, CurvePoints::MINIMUM).map_err(engine_errors)?;
+        let geometry = analysis
+            .geometry
+            .as_ref()
+            .map_err(|error| vec![error.to_string()])?;
+        let mut curves = Vec::new();
+        if geometry.impeller.fibers.is_empty() {
+            curves.push(("Álabe".to_string(), blade_points(&geometry.impeller.blade)));
+        } else {
+            for fiber in &geometry.impeller.fibers {
+                let name = match fiber.fiber {
+                    Fiber::Hub => "Cubo",
+                    Fiber::Mean => "Media",
+                    Fiber::Shroud => "Tapa",
+                };
+                curves.push((
+                    name.to_string(),
+                    fiber
+                        .points
+                        .iter()
+                        .map(|point| [point.r * 1000.0, point.beta.to_degrees()])
+                        .collect(),
+                ));
+            }
+        }
+        Ok(curves)
     }
 
     /// Rehace los automáticos. Con `reselect`, también las selecciones manuales.
@@ -656,6 +921,79 @@ mod tests {
         let design = workspace.design_flow();
         assert!((curves[0].q.value() / design - 0.3).abs() < 1.0e-9);
         assert!((curves[curves.len() - 1].q.value() / design - 1.3).abs() < 1.0e-9);
+    }
+
+    #[test]
+    fn a_meridian_edit_changes_the_cut_and_persists() {
+        let workspace =
+            Workspace::generate(&DesignPoint::default(), "meridiano").expect("diseño válido");
+        let mut form = MeridianForm::from_project(&workspace.project);
+        form.hub_diameter = "45".to_string();
+        form.edge_shroud = "0.1".to_string();
+        form.edge_extent = MeridianExtent::DeltaZ;
+        form.edge_extent_delta = "2".to_string();
+        form.shroud.p2_z = "10".to_string();
+        form.shroud.p2_r = "50".to_string();
+        form.edge.start_length = "3".to_string();
+        let edited = workspace.with_meridian(&form).expect("meridiano válido");
+        let project = &edited.project;
+        let section = project.meridian.as_ref().expect("sección escrita");
+        assert_eq!(section.hub_diameter, "45 mm");
+        assert_eq!(section.edge_extent, "delta_z");
+        assert_eq!(section.edge_extent_delta, "2 mm");
+        let edits = meridian_edits(project);
+        assert_eq!(edits.hub_diameter, Some(45.0));
+        assert_eq!(edits.edge_shroud, Some(0.1));
+        assert_eq!(edits.edge_extent, EdgeExtent::DeltaZ);
+        assert_eq!(
+            edits.wall(hm_design::meridian::Wall::Shroud).p2,
+            Some([10.0, 50.0])
+        );
+        assert_eq!(edits.edge.start_length, Some(3.0));
+        let text = project.to_toml().expect("toml");
+        let loaded = Project::from_toml(&text).expect("proyecto válido");
+        assert_eq!(
+            meridian_edits(&loaded).hub_diameter,
+            Some(45.0),
+            "el .hmf conserva el cubo"
+        );
+    }
+
+    #[test]
+    fn an_impossible_meridian_edit_is_rejected() {
+        let workspace =
+            Workspace::generate(&DesignPoint::default(), "meridiano malo").expect("diseño válido");
+        let mut form = MeridianForm::from_project(&workspace.project);
+        form.edge_shroud = "1.5".to_string();
+        assert!(workspace.with_meridian(&form).is_err());
+    }
+
+    #[test]
+    fn a_blade_edit_changes_the_bow_and_persists() {
+        let workspace =
+            Workspace::generate(&DesignPoint::default(), "álabe").expect("diseño válido");
+        let mut edits = hm_engine::design_edits(&workspace.project);
+        edits.beta_bow1 = "10".to_string();
+        edits.beta_hold1 = "0.2".to_string();
+        let edits = normalized_blade_edits(&edits);
+        let edited = workspace.with_design(&edits).expect("álabe válido");
+        assert!((edited.analysis.result.selection.blade_bow_deg.0 - 10.0).abs() < 1.0e-9);
+        assert!((edited.analysis.result.selection.blade_hold.0 - 0.2).abs() < 1.0e-9);
+        let loaded =
+            Project::from_toml(&edited.project.to_toml().expect("toml")).expect("proyecto válido");
+        let read = hm_engine::design_edits(&loaded);
+        assert_eq!(read.beta_bow1, "10 deg");
+        assert_eq!(read.beta_hold1, "0.2");
+    }
+
+    #[test]
+    fn the_blade_preview_returns_at_least_one_curve() {
+        let workspace =
+            Workspace::generate(&DesignPoint::default(), "vista álabe").expect("diseño válido");
+        let edits = hm_engine::design_edits(&workspace.project);
+        let curves = workspace.blade_preview(&edits).expect("vista previa");
+        assert!(!curves.is_empty());
+        assert!(curves.iter().all(|(_, points)| points.len() > 1));
     }
 
     #[test]

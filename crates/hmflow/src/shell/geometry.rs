@@ -36,6 +36,7 @@ pub(crate) fn show(app: &mut App, ctx: &egui::Context) {
     let meridian = app.state.meridian.clone();
     let plan = app.state.plan.as_ref().map(crate::project::impeller_plan);
     let mut close = false;
+    let mut edit = false;
     let mut export = false;
     let mut export_both = false;
     let mut chosen = tab;
@@ -114,6 +115,21 @@ pub(crate) fn show(app: &mut App, ctx: &egui::Context) {
                         chosen = candidate;
                     }
                 }
+                if chosen == GeometryTab::Meridian
+                    && ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new("Editar meridiano").size(10.0).color(t.text),
+                            )
+                            .fill(t.panel_alt)
+                            .stroke(Stroke::new(1.0, t.border))
+                            .corner_radius(6.0)
+                            .min_size(vec2(132.0, 28.0)),
+                        )
+                        .clicked()
+                {
+                    edit = true;
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui
                         .add(
@@ -189,6 +205,8 @@ pub(crate) fn show(app: &mut App, ctx: &egui::Context) {
         app.state.geometry_open = false;
     } else if chosen != tab {
         app.state.select_geometry(chosen);
+    } else if edit {
+        app.state.open_meridian_editor();
     } else if export {
         app.state.export_geometry(chosen);
     } else if export_both {
@@ -196,7 +214,7 @@ pub(crate) fn show(app: &mut App, ctx: &egui::Context) {
     }
 }
 
-fn canvas(
+pub(crate) fn canvas(
     ui: &mut egui::Ui,
     size: egui::Vec2,
     curves: &[hm_design::plan::PlanCurve],

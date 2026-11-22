@@ -44,6 +44,26 @@ const ENTRIES: &[Entry] = &[
         command: "Resultados",
     },
     Entry {
+        label: "Diagnósticos",
+        hint: "Todos los avisos, con código y severidad",
+        command: "Diagnósticos",
+    },
+    Entry {
+        label: "Informe",
+        hint: "Vista previa y exportación JSON",
+        command: "Informe",
+    },
+    Entry {
+        label: "Geometría 2D",
+        hint: "Meridiano y planta exactos, con exportación CSV",
+        command: "Geometría 2D",
+    },
+    Entry {
+        label: "Resumen",
+        hint: "Hidráulica, rodete, mecánica y voluta",
+        command: "Resumen",
+    },
+    Entry {
         label: "Generar diseño",
         hint: "Recalcula con lo que haya en el formulario",
         command: "Generar",

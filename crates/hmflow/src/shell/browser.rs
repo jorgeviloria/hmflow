@@ -58,6 +58,12 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui, view: egui::Rect) {
                 } else {
                     regular::EYE_SLASH
                 };
+                let warnings = app
+                    .state
+                    .project
+                    .as_ref()
+                    .map_or(0, |project| project.warning_count());
+                let warning_count = warnings.to_string();
                 let rows = [
                     (regular::GAUGE, "Punto de diseño", "Punto", "", None),
                     (
@@ -79,6 +85,24 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui, view: egui::Rect) {
                         "Curvas",
                         "Curvas",
                         if has_project { "4" } else { "0" },
+                        None,
+                    ),
+                    (
+                        regular::BEZIER_CURVE,
+                        "Geometría 2D",
+                        "Geometría 2D",
+                        if has_project { "2" } else { "0" },
+                        None,
+                    ),
+                    (
+                        regular::WARNING,
+                        "Diagnósticos",
+                        "Diagnósticos",
+                        if has_project {
+                            warning_count.as_str()
+                        } else {
+                            "0"
+                        },
                         None,
                     ),
                     (

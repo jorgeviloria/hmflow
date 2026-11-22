@@ -361,12 +361,20 @@ pub(crate) fn panels(tab: Tab) -> &'static [Panel] {
                     label: "Campos",
                 },
                 RibbonButton {
+                    icon: i::BEZIER_CURVE,
+                    label: "Geometría 2D",
+                },
+                RibbonButton {
                     icon: i::FILE_TEXT,
                     label: "Informe",
                 },
                 RibbonButton {
                     icon: i::WARNING,
                     label: "Diagnósticos",
+                },
+                RibbonButton {
+                    icon: i::LIST_CHECKS,
+                    label: "Resumen",
                 },
             ],
         }],
@@ -392,7 +400,7 @@ pub(crate) fn panels(tab: Tab) -> &'static [Panel] {
                 },
                 RibbonButton {
                     icon: i::EXPORT,
-                    label: "Exportar",
+                    label: "Exportar JSON…",
                 },
             ],
         }],

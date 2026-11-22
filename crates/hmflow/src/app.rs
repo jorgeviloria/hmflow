@@ -4,7 +4,7 @@ use eframe::egui;
 use eframe::egui_wgpu;
 
 use crate::shell;
-use crate::state::{Pending, State};
+use crate::state::{GeometryTab, Pending, State};
 use crate::viewport3d::{self, camera::Camera};
 
 pub(crate) struct App {
@@ -52,6 +52,26 @@ impl App {
                 Some("curves") => {
                     app.load_sample(crate::design::SAMPLES[0].2);
                     app.state.open_curves();
+                }
+                Some("diagnostics") => {
+                    app.load_sample(crate::design::SAMPLES[0].2);
+                    app.state.open_diagnostics();
+                }
+                Some("report") => {
+                    app.load_sample(crate::design::SAMPLES[0].2);
+                    app.state.open_report();
+                }
+                Some("geometry") => {
+                    app.load_sample(crate::design::SAMPLES[0].2);
+                    app.state.open_geometry(GeometryTab::Meridian);
+                }
+                Some("plan") => {
+                    app.load_sample(crate::design::SAMPLES[0].2);
+                    app.state.open_geometry(GeometryTab::Plan);
+                }
+                Some("summary") => {
+                    app.load_sample(crate::design::SAMPLES[0].2);
+                    app.state.open_summary();
                 }
                 Some("4hh") => {
                     let point = crate::design::SAMPLES
@@ -129,12 +149,22 @@ impl App {
         match label {
             "Nuevo" => self.state.open_new_project(),
             "Punto" | "Fluido" => self.state.open_point_modal(),
-            "Álabes" | "Diámetros" | "Meridiano" | "Álabe β(r)" => self.state.open_impeller(),
-            "Resultados" | "Informe" | "Diagnósticos" | "Campos" | "Sección" | "Lengua"
-            | "Salida" => {
+            "Álabes" | "Diámetros" | "Álabe β(r)" => self.state.open_impeller(),
+            "Meridiano" | "Geometría 2D" => self.state.open_geometry(GeometryTab::Meridian),
+            "Planta" => self.state.open_geometry(GeometryTab::Plan),
+            "Resultados" | "Campos" | "Sección" | "Lengua" | "Salida" => {
                 self.state.open_results();
             }
             "Curvas" | "H(Q)" | "η(Q)" | "NPSHr(Q)" | "P(Q)" => self.state.open_curves(),
+            "Diagnósticos" => self.state.open_diagnostics(),
+            "Informe" | "Vista previa" => self.state.open_report(),
+            "Resumen" => self.state.open_summary(),
+            "Exportar JSON…" => self.state.export_report(),
+            "Exportar informe…" => self.state.open_report(),
+            "Exportar geometría…" => self.state.open_geometry(GeometryTab::Meridian),
+            "Exportar meridiano…" => self.state.export_geometry(GeometryTab::Meridian),
+            "Exportar planta…" => self.state.export_geometry(GeometryTab::Plan),
+            "Exportar ambos…" => self.state.export_both_geometry(),
             "Recalcular" => {
                 self.state.recalculate(false);
                 self.frame_project();
@@ -155,10 +185,6 @@ impl App {
             }
             "Guardar como…" => {
                 self.state.save_as();
-            }
-            "Exportar informe…" | "Exportar geometría…" | "Exportar meridiano…" => {
-                self.state
-                    .say("Exportar llega en el tramo 2: primero el proyecto y las curvas.");
             }
             _ => self
                 .state
@@ -244,6 +270,14 @@ impl App {
             self.state.palette_open = false;
         } else if escape && self.state.curves_open {
             self.state.curves_open = false;
+        } else if escape && self.state.diagnostics_open {
+            self.state.diagnostics_open = false;
+        } else if escape && self.state.report_open {
+            self.state.report_open = false;
+        } else if escape && self.state.geometry_open {
+            self.state.geometry_open = false;
+        } else if escape && self.state.summary_open {
+            self.state.summary_open = false;
         } else if escape && self.state.impeller_open {
             self.state.impeller_open = false;
         } else if escape && self.state.results_open {

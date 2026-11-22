@@ -3,11 +3,13 @@
 use std::path::PathBuf;
 
 use hm_core::Diagnostic;
+use hm_design::meridian::MeridionalModel;
+use hm_design::plan::PlanModel;
 use hm_engine::{DesignEdits, design_edits};
 
 use crate::catalogue::{Tab, Workspace as WorkspaceTab};
 use crate::design::{self, DesignPoint, PointForm};
-use crate::project::{Journal, Workspace, pick_open, pick_save};
+use crate::project::{Journal, Workspace, pick_export, pick_open, pick_save};
 
 /// Lo que espera a que el usuario decida si guarda.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -16,6 +18,19 @@ pub(crate) enum Pending {
     OpenPath(PathBuf),
     Sample(usize),
     Quit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DiagnosticFilter {
+    All,
+    Warnings,
+    Errors,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GeometryTab {
+    Meridian,
+    Plan,
 }
 
 pub(crate) struct UiError {
@@ -72,6 +87,16 @@ pub(crate) struct State {
     pub impeller_errors: Vec<String>,
     pub results_open: bool,
     pub curves_open: bool,
+    pub diagnostics_open: bool,
+    pub diagnostic_filter: DiagnosticFilter,
+    pub report_open: bool,
+    pub report_points: usize,
+    pub report_json: Option<String>,
+    pub geometry_open: bool,
+    pub geometry_tab: GeometryTab,
+    pub meridian: Option<MeridionalModel>,
+    pub plan: Option<PlanModel>,
+    pub summary_open: bool,
     pub palette_open: bool,
     pub palette_query: String,
     pub palette_selected: usize,
@@ -110,6 +135,16 @@ impl Default for State {
             impeller_errors: Vec::new(),
             results_open: false,
             curves_open: false,
+            diagnostics_open: false,
+            diagnostic_filter: DiagnosticFilter::All,
+            report_open: false,
+            report_points: 21,
+            report_json: None,
+            geometry_open: false,
+            geometry_tab: GeometryTab::Meridian,
+            meridian: None,
+            plan: None,
+            summary_open: false,
             palette_open: false,
             palette_query: String::new(),
             palette_selected: 0,
@@ -164,6 +199,10 @@ impl State {
         self.impeller_open = false;
         self.results_open = false;
         self.curves_open = false;
+        self.diagnostics_open = false;
+        self.report_open = false;
+        self.geometry_open = false;
+        self.summary_open = false;
         self.palette_open = false;
         self.impeller_errors.clear();
     }
@@ -217,6 +256,237 @@ impl State {
         self.form_for_new = false;
         self.curves_open = true;
         self.start = false;
+    }
+
+    pub(crate) fn open_diagnostics(&mut self) {
+        if self.project.is_none() {
+            self.open_new_project();
+            return;
+        }
+        self.dismiss_sheets();
+        self.diagnostics_open = true;
+        self.start = false;
+    }
+
+    pub(crate) fn open_report(&mut self) {
+        if self.project.is_none() {
+            self.open_new_project();
+            return;
+        }
+        self.dismiss_sheets();
+        self.report_open = true;
+        self.start = false;
+        self.refresh_report();
+    }
+
+    pub(crate) fn set_report_points(&mut self, points: usize) {
+        self.report_points = points;
+        self.refresh_report();
+    }
+
+    fn refresh_report(&mut self) {
+        let Some(workspace) = &self.project else {
+            self.report_json = None;
+            return;
+        };
+        match workspace.report(self.report_points) {
+            Ok(report) => match serde_json::to_string_pretty(&report) {
+                Ok(json) => {
+                    self.report_json = Some(json);
+                    self.error = None;
+                }
+                Err(error) => {
+                    self.report_json = None;
+                    self.error = Some(UiError::message(
+                        "No se pudo preparar el informe",
+                        error.to_string(),
+                    ));
+                }
+            },
+            Err(errors) => {
+                self.report_json = None;
+                self.error = Some(UiError::with_diagnostics(
+                    "No se pudo preparar el informe",
+                    errors.join(" · "),
+                    Vec::new(),
+                ));
+            }
+        }
+    }
+
+    pub(crate) fn export_report(&mut self) {
+        let Some(workspace) = &self.project else {
+            self.say("No hay proyecto que informar.");
+            return;
+        };
+        let report = match workspace.report(self.report_points) {
+            Ok(report) => report,
+            Err(errors) => {
+                self.error = Some(UiError::with_diagnostics(
+                    "No se pudo preparar el informe",
+                    errors.join(" · "),
+                    Vec::new(),
+                ));
+                return;
+            }
+        };
+        let json = match serde_json::to_string_pretty(&report) {
+            Ok(json) => json,
+            Err(error) => {
+                self.error = Some(UiError::message(
+                    "No se pudo escribir el informe",
+                    error.to_string(),
+                ));
+                return;
+            }
+        };
+        let Some(path) = pick_export(
+            &format!("{}-informe", workspace.name()),
+            "json",
+            "Informe JSON",
+        ) else {
+            return;
+        };
+        match std::fs::write(&path, json) {
+            Ok(()) => {
+                self.report_json = Some(
+                    serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".to_string()),
+                );
+                self.say(format!("Informe exportado: {}", path.display()));
+            }
+            Err(error) => {
+                self.error = Some(UiError::message(
+                    "No se pudo exportar el informe",
+                    format!("{}: {error}", path.display()),
+                ));
+            }
+        }
+    }
+
+    pub(crate) fn open_geometry(&mut self, tab: GeometryTab) {
+        let Some(workspace) = &self.project else {
+            self.open_new_project();
+            return;
+        };
+        let mut errors = Vec::new();
+        self.meridian = match workspace.meridian() {
+            Ok(model) => Some(model),
+            Err(error) => {
+                errors.extend(error);
+                None
+            }
+        };
+        self.plan = match workspace.plan() {
+            Ok(model) => Some(model),
+            Err(error) => {
+                errors.extend(error);
+                None
+            }
+        };
+        if self.meridian.is_none() && self.plan.is_none() {
+            self.error = Some(UiError::with_diagnostics(
+                "No se pudo dibujar la geometría",
+                errors.join(" · "),
+                Vec::new(),
+            ));
+            return;
+        }
+        self.geometry_tab = tab;
+        self.dismiss_sheets();
+        self.geometry_open = true;
+        self.start = false;
+        if !errors.is_empty() {
+            self.say(errors.join(" · "));
+        }
+    }
+
+    pub(crate) fn select_geometry(&mut self, tab: GeometryTab) {
+        self.geometry_tab = tab;
+    }
+
+    pub(crate) fn export_geometry(&mut self, tab: GeometryTab) {
+        let Some(workspace) = &self.project else {
+            return;
+        };
+        let (csv, fingerprint, suffix, extension, label) = match tab {
+            GeometryTab::Meridian => {
+                let Some(model) = &self.meridian else {
+                    return;
+                };
+                (
+                    model.to_csv(),
+                    model.fingerprint_text(),
+                    "meridiano",
+                    "csv",
+                    "Meridiano CSV",
+                )
+            }
+            GeometryTab::Plan => {
+                let Some(model) = &self.plan else {
+                    return;
+                };
+                (
+                    model.to_csv(),
+                    model.fingerprint_text(),
+                    "planta",
+                    "csv",
+                    "Planta CSV",
+                )
+            }
+        };
+        let Some(path) = pick_export(&format!("{}-{suffix}", workspace.name()), extension, label)
+        else {
+            return;
+        };
+        match std::fs::write(&path, csv) {
+            Ok(()) => self.say(format!(
+                "{} exportado: {} · huella {fingerprint}",
+                if tab == GeometryTab::Plan {
+                    "Planta"
+                } else {
+                    "Meridiano"
+                },
+                path.display()
+            )),
+            Err(error) => {
+                self.error = Some(UiError::message(
+                    "No se pudo exportar la geometría",
+                    format!("{}: {error}", path.display()),
+                ));
+            }
+        }
+    }
+
+    pub(crate) fn export_both_geometry(&mut self) {
+        self.export_geometry(GeometryTab::Meridian);
+        if self.error.is_none() {
+            self.export_geometry(GeometryTab::Plan);
+        }
+    }
+
+    pub(crate) fn open_summary(&mut self) {
+        if self.project.is_none() {
+            self.open_new_project();
+            return;
+        }
+        self.dismiss_sheets();
+        self.summary_open = true;
+        self.start = false;
+    }
+
+    pub(crate) fn filtered_diagnostics(&self) -> Vec<&Diagnostic> {
+        let Some(workspace) = &self.project else {
+            return Vec::new();
+        };
+        workspace
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| match self.diagnostic_filter {
+                DiagnosticFilter::All => true,
+                DiagnosticFilter::Warnings => diagnostic.severity == hm_core::Severity::Warning,
+                DiagnosticFilter::Errors => diagnostic.is_error(),
+            })
+            .collect()
     }
 
     pub(crate) fn apply_impeller_locks(&mut self, blades: &str, beta: &str) -> bool {
@@ -595,6 +865,10 @@ impl State {
         self.impeller_open = false;
         self.results_open = false;
         self.curves_open = false;
+        self.diagnostics_open = false;
+        self.report_open = false;
+        self.geometry_open = false;
+        self.summary_open = false;
         self.palette_open = false;
         self.impeller_errors.clear();
     }
@@ -737,6 +1011,33 @@ mod tests {
                 .blade_count,
             6
         );
+    }
+
+    #[test]
+    fn the_diagnostic_filters_split_warnings_and_errors() {
+        let mut state = State::default();
+        assert!(state.generate_sample(DesignPoint::default()));
+        state.diagnostic_filter = DiagnosticFilter::All;
+        let all = state.filtered_diagnostics().len();
+        state.diagnostic_filter = DiagnosticFilter::Warnings;
+        let warnings = state.filtered_diagnostics().len();
+        state.diagnostic_filter = DiagnosticFilter::Errors;
+        let errors = state.filtered_diagnostics().len();
+        assert!(warnings + errors <= all);
+        assert!(all > 0);
+    }
+
+    #[test]
+    fn opening_the_report_stores_json_and_respects_the_points() {
+        let mut state = State::default();
+        assert!(state.generate_sample(DesignPoint::default()));
+        state.open_report();
+        let json = state.report_json.as_ref().expect("informe preparado");
+        assert!(json.contains(hm_engine::REPORT_FORMAT));
+        state.set_report_points(11);
+        let json = state.report_json.as_ref().expect("informe preparado");
+        let value: serde_json::Value = serde_json::from_str(json).expect("json válido");
+        assert_eq!(value["curve"].as_array().expect("curva").len(), 11);
     }
 
     #[test]

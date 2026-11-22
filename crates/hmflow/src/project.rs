@@ -8,12 +8,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use hm_core::{Diagnostic, Severity};
-use hm_design::CurvePoint;
+use hm_design::plan::PlanModel;
+use hm_design::{CurvePoint, meridian::MeridionalModel};
 use hm_engine::{
-    Analysis, Case, CurvePoints, Density, DensitySource, DesignEdits, DesignOptions, Duty, Entered,
-    Fluid, FluidKind, Intake, Opened, Temperature, analyze, audit, case_from_project, cli_message,
-    lock_selection, meridian_edits, new_project, open_project, recalc, update_design, update_point,
-    water_density_at,
+    Analysis, Case, CurvePoints, Density, DensitySource, DesignEdits, DesignOptions, DesignReport,
+    Duty, Entered, Fluid, FluidKind, Intake, Opened, Temperature, analyze, audit,
+    case_from_project, cli_message, lock_selection, meridian_edits, new_project, open_project,
+    recalc, report, update_design, update_point, water_density_at,
 };
 use hm_project::Project;
 
@@ -148,6 +149,20 @@ impl Workspace {
 
     pub(crate) fn save(&self, path: &Path) -> Result<(), String> {
         self.project.save(path).map_err(|error| error.to_string())
+    }
+
+    pub(crate) fn report(&self, points: usize) -> Result<DesignReport, Vec<String>> {
+        let points = CurvePoints::new(points)
+            .ok_or_else(|| vec![format!("{points} puntos de curva no es válido")])?;
+        report(&self.project, points).map_err(engine_errors)
+    }
+
+    pub(crate) fn meridian(&self) -> Result<MeridionalModel, Vec<String>> {
+        hm_engine::meridian(&self.project).map_err(engine_errors)
+    }
+
+    pub(crate) fn plan(&self) -> Result<PlanModel, Vec<String>> {
+        hm_engine::plan(&self.project).map_err(engine_errors)
     }
 
     pub(crate) fn name(&self) -> &str {
@@ -486,6 +501,21 @@ pub(crate) fn pick_save(current: Option<&Path>, name: &str) -> Option<PathBuf> {
     Some(with_extension(path))
 }
 
+/// Diálogo nativo para exportar un archivo de texto.
+pub(crate) fn pick_export(stem: &str, extension: &str, label: &str) -> Option<PathBuf> {
+    let path = rfd::FileDialog::new()
+        .add_filter(label, &[extension])
+        .set_file_name(format!("{}.{}", file_stem(stem), extension))
+        .save_file()?;
+    if path.extension().is_none() {
+        let mut path = path;
+        path.set_extension(extension);
+        Some(path)
+    } else {
+        Some(path)
+    }
+}
+
 fn file_stem(name: &str) -> String {
     let stem: String = name
         .chars()
@@ -618,6 +648,40 @@ mod tests {
         let design = workspace.design_flow();
         assert!((curves[0].q.value() / design - 0.3).abs() < 1.0e-9);
         assert!((curves[curves.len() - 1].q.value() / design - 1.3).abs() < 1.0e-9);
+    }
+
+    #[test]
+    fn the_report_has_the_requested_curve_points() {
+        let workspace =
+            Workspace::generate(&DesignPoint::default(), "informe").expect("diseño válido");
+        let report = workspace.report(11).expect("informe válido");
+        assert_eq!(report.format, hm_engine::REPORT_FORMAT);
+        assert_eq!(report.curve.len(), 11);
+        let json = serde_json::to_string_pretty(&report).expect("json");
+        assert!(json.contains(hm_engine::REPORT_FORMAT));
+        assert!(json.contains("\"curve\""));
+    }
+
+    #[test]
+    fn the_2d_views_export_the_same_csv_as_the_kernel() {
+        let workspace =
+            Workspace::generate(&DesignPoint::default(), "geometría").expect("diseño válido");
+        let plan = workspace.plan().expect("planta");
+        assert_eq!(
+            plan.to_csv(),
+            hm_engine::plan(&workspace.project)
+                .expect("planta")
+                .to_csv()
+        );
+        assert_eq!(plan.fingerprint_text().len(), 16);
+        let meridian = workspace.meridian().expect("meridiano");
+        assert_eq!(
+            meridian.to_csv(),
+            hm_engine::meridian(&workspace.project)
+                .expect("meridiano")
+                .to_csv()
+        );
+        assert_eq!(meridian.fingerprint_text().len(), 16);
     }
 
     #[test]

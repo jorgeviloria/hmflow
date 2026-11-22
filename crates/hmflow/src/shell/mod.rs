@@ -3,15 +3,19 @@
 mod app_bar;
 mod browser;
 mod curves;
+mod diagnostics;
 mod dialogs;
 mod footer;
 mod form;
+mod geometry;
 mod history;
 mod palette;
+mod report;
 mod ribbon;
 mod sheets;
 mod spec;
 mod start;
+mod summary;
 
 use eframe::egui;
 
@@ -66,6 +70,10 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
     form::show_modal(app, ui.ctx());
     sheets::show(app, ui.ctx());
     curves::show(app, ui.ctx());
+    diagnostics::show(app, ui.ctx());
+    report::show(app, ui.ctx());
+    geometry::show(app, ui.ctx());
+    summary::show(app, ui.ctx());
     dialogs::show(app, ui.ctx());
     palette::show(app, ui.ctx());
 }

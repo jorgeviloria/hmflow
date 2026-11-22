@@ -15,6 +15,7 @@ mod palette;
 mod report;
 mod ribbon;
 mod sheets;
+mod sketch;
 mod spec;
 mod start;
 mod summary;
@@ -28,6 +29,13 @@ use crate::viewport3d;
 pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
     let t = tokens::of(ui.ctx());
     ui.painter().rect_filled(ui.max_rect(), 0.0, t.background);
+    if app.state.sketch_open {
+        app_bar::show(app, ui);
+        sketch::show(app, ui);
+        dialogs::show(app, ui.ctx());
+        palette::show(app, ui.ctx());
+        return;
+    }
     history::show(app, ui);
     footer::show(app, ui);
     app_bar::show(app, ui);
@@ -72,7 +80,6 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
     form::show_modal(app, ui.ctx());
     sheets::show(app, ui.ctx());
     blade::show(app, ui.ctx());
-    meridian_edit::show(app, ui.ctx());
     curves::show(app, ui.ctx());
     diagnostics::show(app, ui.ctx());
     report::show(app, ui.ctx());

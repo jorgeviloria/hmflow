@@ -75,7 +75,7 @@ impl App {
                 }
                 Some("meridian") => {
                     app.load_sample(crate::design::SAMPLES[0].2);
-                    app.state.open_meridian_editor();
+                    app.state.open_meridian_sketch();
                 }
                 Some("blade") => {
                     app.load_sample(crate::design::SAMPLES[0].2);
@@ -159,7 +159,7 @@ impl App {
             "Punto" | "Fluido" => self.state.open_point_modal(),
             "Álabes" | "Diámetros" => self.state.open_impeller(),
             "Álabe β(r)" | "Editar álabe" => self.state.open_blade_editor(),
-            "Editar meridiano" => self.state.open_meridian_editor(),
+            "Editar meridiano" => self.state.open_meridian_sketch(),
             "Meridiano" | "Geometría 2D" => self.state.open_geometry(GeometryTab::Meridian),
             "Planta" => self.state.open_geometry(GeometryTab::Plan),
             "Resultados" | "Campos" | "Sección" | "Lengua" | "Salida" => {
@@ -288,8 +288,8 @@ impl App {
             self.state.geometry_open = false;
         } else if escape && self.state.summary_open {
             self.state.summary_open = false;
-        } else if escape && self.state.meridian_open {
-            self.state.meridian_open = false;
+        } else if escape && self.state.sketch_open {
+            self.state.close_sketch();
         } else if escape && self.state.blade_open {
             self.state.blade_open = false;
         } else if escape && self.state.impeller_open {

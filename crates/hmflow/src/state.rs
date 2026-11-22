@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use hm_core::Diagnostic;
-use hm_design::meridian::MeridionalModel;
+use hm_design::meridian::{ControlPoint, MeridionalModel};
 use hm_design::plan::PlanModel;
 use hm_engine::{DesignEdits, design_edits};
 
@@ -88,7 +88,14 @@ pub(crate) struct State {
     pub impeller_blades: String,
     pub impeller_beta: String,
     pub impeller_errors: Vec<String>,
-    pub meridian_open: bool,
+    pub sketch_open: bool,
+    pub sketch_zoom: f32,
+    pub sketch_origin: [f32; 2],
+    pub sketch_need_fit: bool,
+    pub sketch_selected: Option<ControlPoint>,
+    pub sketch_drag: Option<ControlPoint>,
+    pub sketch_grid: bool,
+    pub sketch_cursor: Option<[f64; 2]>,
     pub meridian_form: MeridianForm,
     pub meridian_errors: Vec<String>,
     pub meridian_preview: Option<MeridionalModel>,
@@ -144,7 +151,14 @@ impl Default for State {
             impeller_blades: String::new(),
             impeller_beta: String::new(),
             impeller_errors: Vec::new(),
-            meridian_open: false,
+            sketch_open: false,
+            sketch_zoom: 4.0,
+            sketch_origin: [0.0, 0.0],
+            sketch_need_fit: true,
+            sketch_selected: None,
+            sketch_drag: None,
+            sketch_grid: true,
+            sketch_cursor: None,
             meridian_form: MeridianForm::default(),
             meridian_errors: Vec::new(),
             meridian_preview: None,
@@ -216,7 +230,7 @@ impl State {
 
     fn dismiss_sheets(&mut self) {
         self.impeller_open = false;
-        self.meridian_open = false;
+        self.sketch_open = false;
         self.blade_open = false;
         self.results_open = false;
         self.curves_open = false;
@@ -253,7 +267,7 @@ impl State {
         self.start = false;
     }
 
-    pub(crate) fn open_meridian_editor(&mut self) {
+    pub(crate) fn open_meridian_sketch(&mut self) {
         let Some(project) = &self.project else {
             self.open_new_project();
             return;
@@ -262,9 +276,22 @@ impl State {
         self.meridian_errors.clear();
         self.meridian_preview = None;
         self.dismiss_sheets();
-        self.meridian_open = true;
+        self.form = None;
+        self.form_errors.clear();
+        self.point_modal = false;
+        self.form_for_new = false;
+        self.sketch_open = true;
+        self.sketch_need_fit = true;
+        self.sketch_selected = None;
+        self.sketch_drag = None;
         self.start = false;
         self.preview_meridian();
+    }
+
+    pub(crate) fn close_sketch(&mut self) {
+        self.sketch_open = false;
+        self.sketch_drag = None;
+        self.sketch_selected = None;
     }
 
     pub(crate) fn preview_meridian(&mut self) {
@@ -277,7 +304,8 @@ impl State {
                 self.meridian_errors.clear();
             }
             Err(errors) => {
-                self.meridian_preview = None;
+                // Se conserva la última vista válida para no borrar el croquis
+                // mientras se teclea un valor intermedio.
                 self.meridian_errors = errors;
             }
         }
@@ -290,7 +318,7 @@ impl State {
         match workspace.with_meridian(&self.meridian_form) {
             Ok(edited) => {
                 self.install_edit(edited, "Meridiano");
-                self.meridian_open = false;
+                self.close_sketch();
                 true
             }
             Err(errors) => {
@@ -1002,7 +1030,7 @@ impl State {
 
     fn close_sheets(&mut self) {
         self.impeller_open = false;
-        self.meridian_open = false;
+        self.sketch_open = false;
         self.blade_open = false;
         self.results_open = false;
         self.curves_open = false;
@@ -1158,14 +1186,14 @@ mod tests {
     fn the_meridian_editor_previews_and_applies() {
         let mut state = State::default();
         assert!(state.generate_sample(DesignPoint::default()));
-        state.open_meridian_editor();
-        assert!(state.meridian_open);
+        state.open_meridian_sketch();
+        assert!(state.sketch_open);
         assert!(state.meridian_preview.is_some());
         state.meridian_form.hub_diameter = "40".to_string();
         state.preview_meridian();
         assert!(state.meridian_errors.is_empty());
         assert!(state.apply_meridian());
-        assert!(!state.meridian_open);
+        assert!(!state.sketch_open);
         let edits = hm_engine::meridian_edits(&state.project.as_ref().unwrap().project);
         assert_eq!(edits.hub_diameter, Some(40.0));
         assert!(state.undo());

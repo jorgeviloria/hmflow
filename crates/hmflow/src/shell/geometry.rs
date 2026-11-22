@@ -9,7 +9,7 @@ use crate::state::GeometryTab;
 
 /// Un dibujo de ingeniería: dos hues (agua y cobre) y grises de referencia.
 /// Los álabes comparten color porque son copias del mismo perfil.
-fn style(name: &str, t: &tokens::Tokens) -> (Color32, f32) {
+pub(crate) fn style(name: &str, t: &tokens::Tokens) -> (Color32, f32) {
     match name {
         "Tapa delantera" => (t.accent, 1.8),
         "Tapa trasera" => (t.copper, 1.8),
@@ -206,7 +206,7 @@ pub(crate) fn show(app: &mut App, ctx: &egui::Context) {
     } else if chosen != tab {
         app.state.select_geometry(chosen);
     } else if edit {
-        app.state.open_meridian_editor();
+        app.state.open_meridian_sketch();
     } else if export {
         app.state.export_geometry(chosen);
     } else if export_both {

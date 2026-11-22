@@ -7,20 +7,21 @@ use crate::app::App;
 use crate::kit::{tokens, widgets};
 use crate::state::GeometryTab;
 
-const PALETTE: [Color32; 12] = [
-    Color32::from_rgb(55, 194, 177),
-    Color32::from_rgb(206, 132, 72),
-    Color32::from_rgb(92, 190, 126),
-    Color32::from_rgb(88, 150, 228),
-    Color32::from_rgb(230, 180, 84),
-    Color32::from_rgb(232, 102, 90),
-    Color32::from_rgb(150, 120, 220),
-    Color32::from_rgb(154, 166, 178),
-    Color32::from_rgb(90, 200, 220),
-    Color32::from_rgb(200, 120, 200),
-    Color32::from_rgb(170, 200, 90),
-    Color32::from_rgb(230, 140, 140),
-];
+/// Un dibujo de ingeniería: dos hues (agua y cobre) y grises de referencia.
+/// Los álabes comparten color porque son copias del mismo perfil.
+fn style(name: &str, t: &tokens::Tokens) -> (Color32, f32) {
+    match name {
+        "Tapa delantera" => (t.accent, 1.8),
+        "Tapa trasera" => (t.copper, 1.8),
+        "D1" => (t.text_weak.gamma_multiply(0.75), 1.0),
+        "D2" => (t.text_weak, 1.2),
+        "Lengua" => (t.text_weak.gamma_multiply(0.65), 1.0),
+        "Voluta" => (t.text_weak.gamma_multiply(0.65), 1.4),
+        "Borde de ataque" | "Borde de salida" => (t.text_weak, 1.2),
+        name if name.starts_with("Álabe") => (t.copper, 1.35),
+        _ => (t.text_weak, 1.2),
+    }
+}
 
 pub(crate) fn show(app: &mut App, ctx: &egui::Context) {
     if !app.state.geometry_open {
@@ -293,13 +294,13 @@ fn canvas(
         );
     }
 
-    for (index, curve) in curves.iter().enumerate() {
+    for curve in curves {
         if curve.points.len() < 2 {
             continue;
         }
-        let color = PALETTE[index % PALETTE.len()];
+        let (color, width) = style(&curve.name, t);
         let points: Vec<egui::Pos2> = curve.points.iter().map(|point| map(*point)).collect();
-        painter.add(egui::Shape::line(points, Stroke::new(1.5, color)));
+        painter.add(egui::Shape::line(points, Stroke::new(width, color)));
     }
 
     painter.text(
@@ -319,11 +320,39 @@ fn canvas(
 }
 
 fn legend(ui: &mut egui::Ui, curves: &[hm_design::plan::PlanCurve], t: &tokens::Tokens) {
+    let blades = curves
+        .iter()
+        .filter(|curve| curve.name.starts_with("Álabe"))
+        .count();
+    let mut entries: Vec<(String, Color32)> = Vec::new();
+    for curve in curves {
+        let (label, color) = if curve.name.starts_with("Álabe") {
+            (
+                if blades == 1 {
+                    "Álabe".to_string()
+                } else {
+                    format!("Álabes · {blades}")
+                },
+                style(&curve.name, t).0,
+            )
+        } else if matches!(curve.name.as_str(), "D1" | "D2") {
+            ("D1 · D2".to_string(), style("D2", t).0)
+        } else if matches!(curve.name.as_str(), "Borde de ataque" | "Borde de salida") {
+            (
+                "Bordes de ataque y salida".to_string(),
+                style("Borde de ataque", t).0,
+            )
+        } else {
+            (curve.name.clone(), style(&curve.name, t).0)
+        };
+        if !entries.iter().any(|(existing, _)| existing == &label) {
+            entries.push((label, color));
+        }
+    }
     ui.horizontal_wrapped(|ui| {
-        for (index, curve) in curves.iter().enumerate() {
-            let color = PALETTE[index % PALETTE.len()];
+        for (label, color) in entries {
             ui.label(RichText::new("■").size(8.0).color(color));
-            ui.label(RichText::new(&curve.name).size(8.5).color(t.text_weak));
+            ui.label(RichText::new(label).size(8.5).color(t.text_weak));
             ui.add_space(6.0);
         }
     });

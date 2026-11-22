@@ -641,7 +641,10 @@ mod tests {
                 .contains_key("psi")
         );
         assert!(session.basis.density.is_some());
-        assert_eq!(session.bar_label().as_deref(), Some("end_suction_v0.10.hmf"));
+        assert_eq!(
+            session.bar_label().as_deref(),
+            Some("end_suction_v0.10.hmf")
+        );
         session.inputs.q = "1 m3/h".into();
         session.edited();
         assert_eq!(

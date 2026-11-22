@@ -36,7 +36,7 @@ impl Default for DesignPoint {
     }
 }
 
-pub(crate) const SAMPLES: [(&str, &str, DesignPoint); 4] = [
+pub(crate) const SAMPLES: [(&str, &str, DesignPoint); 5] = [
     (
         "Bomba 120/45",
         "Agua · 120 m³/h · 45 m · 2900 rpm",
@@ -86,6 +86,20 @@ pub(crate) const SAMPLES: [(&str, &str, DesignPoint); 4] = [
             npsha_m: Some(5.0),
             temperature_c: 20.0,
             blade_count: None,
+            beta2_deg: None,
+        },
+    ),
+    (
+        // Curva pública 4HH-1800: BEP 1170 gpm, 210 ft, 6 álabes, 1780 rpm.
+        "4HH 1800",
+        "6 álabes · 265,7 m³/h · 64 m · 1780 rpm",
+        DesignPoint {
+            q_m3h: 265.7,
+            h_m: 64.0,
+            n_rpm: 1780.0,
+            npsha_m: None,
+            temperature_c: 20.0,
+            blade_count: Some(6),
             beta2_deg: None,
         },
     ),
@@ -312,9 +326,14 @@ pub(crate) fn generate(point: &DesignPoint) -> Result<DesignOutcome, Vec<String>
         );
     }
 
+    let name = SAMPLES
+        .iter()
+        .find(|(_, _, sample)| sample == point)
+        .map(|(title, _, _)| (*title).to_string())
+        .unwrap_or_else(|| format!("Bomba {:.0}/{:.0}", point.q_m3h, point.h_m));
     Ok(DesignOutcome {
         point: *point,
-        name: format!("Bomba {:.0}/{:.0}", point.q_m3h, point.h_m),
+        name,
         result,
         geometry,
         mesh,

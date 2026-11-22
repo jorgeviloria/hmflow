@@ -46,6 +46,14 @@ impl App {
                     app.load_sample(crate::design::SAMPLES[0].2);
                     app.state.open_point_modal();
                 }
+                Some("4hh") => {
+                    let point = crate::design::SAMPLES
+                        .iter()
+                        .find(|(name, _, _)| *name == "4HH 1800")
+                        .map(|(_, _, point)| *point)
+                        .expect("el ejemplo 4HH 1800 está en la lista");
+                    app.load_sample(point);
+                }
                 _ => {
                     app.load_sample(crate::design::SAMPLES[0].2);
                 }

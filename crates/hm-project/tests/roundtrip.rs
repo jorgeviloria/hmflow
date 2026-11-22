@@ -395,3 +395,20 @@ depth = "3 m"
     let error = Project::from_toml(text).unwrap_err().to_string();
     assert!(error.contains("depth"), "{error}");
 }
+
+#[test]
+fn the_beta_abscissa_roundtrips_and_rejects_other_tokens() {
+    let mut project = Project::new("demo", PumpType::EndSuction);
+    assert!(!project.to_toml().unwrap().contains("beta_abscissa"));
+
+    project.design.beta_abscissa = "conformal".to_string();
+    let text = project.to_toml().unwrap();
+    assert!(text.contains("beta_abscissa = \"conformal\""), "{text}");
+    let parsed = Project::from_toml(&text).unwrap();
+    assert_eq!(parsed.design.beta_abscissa, "conformal");
+
+    project.design.beta_abscissa = "spiral".to_string();
+    assert_eq!(codes(&project), ["HM-PROJ-033"]);
+    project.design.beta_abscissa.clear();
+    assert!(codes(&project).is_empty());
+}

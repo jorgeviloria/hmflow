@@ -2,7 +2,7 @@
 
 use eframe::egui;
 use egui_plot::{Plot, PlotPoint, Points};
-use hm_design::geometry::{BLADE_BETA_MIN_DEG, beta_profile};
+use hm_design::geometry::{BLADE_BETA_MIN_DEG, BladeAbscissa, beta_profile};
 use hm_design::{BETA_BOW_RANGE_DEG, INCIDENCE_RANGE_DEG};
 
 use crate::curves::line;
@@ -23,11 +23,21 @@ pub(super) struct BetaGraph {
     pub beta: (f64, f64),
     /// Desviación en las manijas de 1/3 y 2/3 de r, grados.
     pub bow: (f64, f64),
+    /// Abscisa sobre la que se reparten la desviación y el tramo plano.
+    pub abscissa: BladeAbscissa,
 }
 
 impl BetaGraph {
+    /// Radio en milímetros de la fracción `fraction` de la abscisa. Con la
+    /// conforme, r = r1·(r2/r1)^f; con las otras dos, la recta en r.
     fn r_mm(&self, fraction: f64) -> f64 {
-        (self.r.0 + (self.r.1 - self.r.0) * fraction) * 1000.0
+        let r = match self.abscissa {
+            BladeAbscissa::Radius | BladeAbscissa::Arc => {
+                self.r.0 + (self.r.1 - self.r.0) * fraction
+            }
+            BladeAbscissa::Conformal => self.r.0 * (self.r.1 / self.r.0).powf(fraction),
+        };
+        r * 1000.0
     }
 
     fn line_deg(&self, fraction: f64) -> f64 {
@@ -168,6 +178,7 @@ pub(super) struct BetaSnapshot {
     pub bow2: String,
     pub incidence: String,
     pub beta2: String,
+    pub abscissa: String,
 }
 
 impl BetaSnapshot {
@@ -177,6 +188,7 @@ impl BetaSnapshot {
             bow2: inputs.beta_bow2.clone(),
             incidence: inputs.incidence.clone(),
             beta2: inputs.beta2.clone(),
+            abscissa: inputs.beta_abscissa.clone(),
         }
     }
 
@@ -185,6 +197,7 @@ impl BetaSnapshot {
         inputs.beta_bow2.clone_from(&self.bow2);
         inputs.incidence.clone_from(&self.incidence);
         inputs.beta2.clone_from(&self.beta2);
+        inputs.beta_abscissa.clone_from(&self.abscissa);
     }
 }
 
@@ -290,7 +303,24 @@ fn graph_of(outcome: &Outcome) -> BetaGraph {
         r: (result.d1.si / 2.0, result.d2.si / 2.0),
         beta: (result.beta1b, result.selection.beta2_deg.to_radians()),
         bow: result.selection.blade_bow_deg,
+        abscissa: result.selection.beta_abscissa,
     }
+}
+
+/// Opciones de la abscisa de β: valor en el `.hmf` y etiqueta.
+const ABSCISSA_CHOICES: [(&str, &str); 4] = [
+    ("", "la del motor"),
+    ("radius", "r"),
+    ("arc", "arco"),
+    ("conformal", "m conforme"),
+];
+
+/// La etiqueta de la abscisa guardada en la caja.
+fn abscissa_label(token: &str) -> &'static str {
+    ABSCISSA_CHOICES
+        .iter()
+        .find(|(value, _)| *value == token.trim())
+        .map_or("la del motor", |(_, label)| label)
 }
 
 fn bow_text(value: f64) -> String {
@@ -318,6 +348,26 @@ pub(super) fn blade_beta_view(
             history.record(&BetaSnapshot::of(inputs), ui.input(|input| input.time));
             edited = true;
         }
+        ui.separator();
+        ui.label("Abscisa de β:");
+        egui::ComboBox::from_id_salt("blade_abscissa")
+            .selected_text(abscissa_label(&inputs.beta_abscissa))
+            .show_ui(ui, |ui| {
+                for (value, label) in ABSCISSA_CHOICES {
+                    if ui
+                        .selectable_label(inputs.beta_abscissa.trim() == value, label)
+                        .on_hover_text(
+                            "Reparte la desviación y el tramo plano. Los extremos y θ no \
+                             cambian; con m, β deja de ser recta en r.",
+                        )
+                        .clicked()
+                    {
+                        inputs.beta_abscissa = value.to_string();
+                        history.record(&BetaSnapshot::of(inputs), ui.input(|input| input.time));
+                        edited = true;
+                    }
+                }
+            });
     });
     ui.label(
         egui::RichText::new(
@@ -551,6 +601,7 @@ mod tests {
             r: (0.04, 0.105),
             beta: (20.3_f64.to_radians(), 18.8_f64.to_radians()),
             bow,
+            abscissa: BladeAbscissa::Radius,
         }
     }
 
@@ -571,6 +622,33 @@ mod tests {
         let h = g.handles();
         assert!((h[0][0] - (40.0 + 65.0 / 3.0)).abs() < 1e-9);
         assert!((h[1][0] - (40.0 + 130.0 / 3.0)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_conformal_abscissa_moves_the_handles_in_r() {
+        let g = BetaGraph {
+            abscissa: BladeAbscissa::Conformal,
+            ..graph((3.0, -2.0))
+        };
+        let expected = |fraction: f64| 40.0 * (105.0_f64 / 40.0).powf(fraction);
+        let h = g.handles();
+        assert!((h[0][0] - expected(1.0 / 3.0)).abs() < 1e-9);
+        assert!((h[1][0] - expected(2.0 / 3.0)).abs() < 1e-9);
+        // Los extremos no se mueven: el borde de ataque y el de salida.
+        let curve = g.curve(6);
+        assert!((curve[0][0] - 40.0).abs() < 1e-9);
+        assert!((curve[6][0] - 105.0).abs() < 1e-9);
+        assert!((curve[0][1] - 20.3).abs() < 1e-9);
+        assert!((curve[6][1] - 18.8).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_abscissa_labels_cover_the_file_tokens() {
+        assert_eq!(abscissa_label(""), "la del motor");
+        assert_eq!(abscissa_label(" radius "), "r");
+        assert_eq!(abscissa_label("arc"), "arco");
+        assert_eq!(abscissa_label("conformal"), "m conforme");
+        assert_eq!(abscissa_label("otra"), "la del motor");
     }
 
     #[test]

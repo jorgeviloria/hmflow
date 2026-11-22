@@ -625,6 +625,17 @@ fn set_input(inputs: &mut Inputs, field: &str, value: &str) -> Result<(), String
         "incidence" => &mut inputs.incidence,
         "beta_bow1" => &mut inputs.beta_bow1,
         "beta_bow2" => &mut inputs.beta_bow2,
+        "beta_bow1_hub" => &mut inputs.beta_bow1_hub,
+        "beta_bow2_hub" => &mut inputs.beta_bow2_hub,
+        "beta_bow1_shroud" => &mut inputs.beta_bow1_shroud,
+        "beta_bow2_shroud" => &mut inputs.beta_bow2_shroud,
+        "beta_hold1" => &mut inputs.beta_hold1,
+        "beta_hold2" => &mut inputs.beta_hold2,
+        "thickness_hub" => &mut inputs.thickness_hub,
+        "thickness_shroud" => &mut inputs.thickness_shroud,
+        "draft_angle" => &mut inputs.draft_angle,
+        "outlet_hub_radius" => &mut inputs.outlet_hub_radius,
+        "beta_abscissa" => &mut inputs.beta_abscissa,
         other => return Err(format!("campo desconocido: {other}")),
     };
     *target = value.to_string();
@@ -659,6 +670,9 @@ fn cmd_input_set_blade(app: &mut App, params: &Value) -> Result<Value, String> {
     app.session.inputs.beta_bow2 = bow2;
     app.session.inputs.incidence = incidence;
     app.session.inputs.beta2 = beta2;
+    if let Some(abscissa) = params.get("abscissa").and_then(Value::as_str) {
+        app.session.inputs.beta_abscissa = abscissa.to_string();
+    }
     app.session.edited();
     app.recompute();
     Ok(json!({ "status": "álabe" }))
@@ -913,6 +927,25 @@ mod tests {
         assert_eq!(items[0].count, 3);
         execute(&mut app, "edit.undo", json!({})).unwrap();
         assert_eq!(app.session.inputs.beta_bow1, before);
+    }
+
+    #[test]
+    fn the_abscissa_and_the_blade_handles_are_settable_by_command() {
+        let mut app = app();
+        execute(
+            &mut app,
+            "input.set",
+            json!({ "field": "beta_abscissa", "value": "conformal" }),
+        )
+        .unwrap();
+        assert_eq!(app.session.inputs.beta_abscissa, "conformal");
+        execute(
+            &mut app,
+            "input.set",
+            json!({ "field": "beta_hold1", "value": "0.08" }),
+        )
+        .unwrap();
+        assert_eq!(app.session.inputs.beta_hold1, "0.08");
     }
 
     #[test]

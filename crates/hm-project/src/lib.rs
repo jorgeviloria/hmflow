@@ -634,6 +634,10 @@ pub struct Design {
     pub standard: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub method: String,
+    /// Abscisa de β: vacío (la del motor: radio en el álabe cilíndrico y arco
+    /// en las fibras), `radius`, `arc` o `conformal`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub beta_abscissa: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -747,6 +751,7 @@ impl Project {
                 stages: 1,
                 standard: pump_type.default_standard().to_string(),
                 method: String::new(),
+                beta_abscissa: String::new(),
             },
             operating: Operating {
                 q: "120 m3/h".to_string(),
@@ -843,6 +848,21 @@ impl Project {
             diagnostics.push(
                 Diagnostic::error("HM-PROJ-022", "ISO 2858 es una norma de bombas end-suction")
                     .with_hint("Declara la norma correcta para este tipo o déjala vacía."),
+            );
+        }
+
+        let abscissa = self.design.beta_abscissa.trim();
+        if !matches!(abscissa, "" | "radius" | "arc" | "conformal") {
+            diagnostics.push(
+                Diagnostic::error(
+                    "HM-PROJ-033",
+                    format!(
+                        "[design] `beta_abscissa` debe ser radius, arc o conformal: {abscissa}"
+                    ),
+                )
+                .with_hint(
+                    "Vacío: la del motor, radio en el álabe cilíndrico y arco en las fibras.",
+                ),
             );
         }
 

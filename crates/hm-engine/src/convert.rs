@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use hm_design::geometry::DEFAULT_INCIDENCE_DEG;
+use hm_design::geometry::{BladeAbscissa, DEFAULT_INCIDENCE_DEG};
 use hm_design::{
     CasingFit, CasingLeakage, DEFAULT_K_EFF, DEFAULT_VOLUTE_C, DEFAULT_VOLUTE_RATIO, DesignError,
     DesignOptions, DesignResult, MODEL_VOLUTE_PARAMS, OPTIONAL_PARAMS, PARAM_SPECS, ParamSpec,
@@ -661,8 +661,28 @@ pub(crate) fn design_options(project: &Project) -> Result<DesignOptions, EngineE
     if let Some(casing) = &project.casing {
         options.casing = Some(casing_fit(casing)?);
     }
+    options.beta_abscissa = beta_abscissa(&project.design.beta_abscissa)?;
 
     Ok(options)
+}
+
+/// La abscisa de β de `[design]`. Vacío: la del motor.
+fn beta_abscissa(text: &str) -> Result<Option<BladeAbscissa>, EngineError> {
+    let text = text.trim();
+    let value = match text {
+        "" => return Ok(None),
+        "radius" => BladeAbscissa::Radius,
+        "arc" => BladeAbscissa::Arc,
+        "conformal" => BladeAbscissa::Conformal,
+        other => {
+            return Err(input_error(
+                CaseField::Param("beta_abscissa"),
+                "HM-PROJ-033",
+                format!("`beta_abscissa` debe ser radius, arc o conformal: {other}"),
+            ));
+        }
+    };
+    Ok(Some(value))
 }
 
 /// `[casing]` en SI. `validate` ya habla de cada cota, pero este camino

@@ -82,6 +82,8 @@ pub struct Inputs {
     pub draft_angle: String,
     /// Radio de salida del cubo (nq > 40).
     pub outlet_hub_radius: String,
+    /// Abscisa de β: vacío (la del motor), `radius`, `arc` o `conformal`.
+    pub beta_abscissa: String,
     /// Lo editado del meridiano (`[meridian]`); vacío es lo del motor.
     pub meridian: Meridian,
 }
@@ -325,6 +327,7 @@ impl Default for Inputs {
             thickness_shroud: String::new(),
             draft_angle: String::new(),
             outlet_hub_radius: String::new(),
+            beta_abscissa: String::new(),
             meridian: Meridian::default(),
         }
     }
@@ -453,6 +456,7 @@ fn edits_from(inputs: &Inputs) -> Result<DesignEdits, (Field, String)> {
         thickness_shroud: inputs.thickness_shroud.clone(),
         draft_angle: inputs.draft_angle.clone(),
         outlet_hub_radius: inputs.outlet_hub_radius.clone(),
+        beta_abscissa: inputs.beta_abscissa.clone(),
     })
 }
 
@@ -944,6 +948,7 @@ pub fn open_loaded(project: Project) -> Result<OpenedFile, String> {
     inputs
         .outlet_hub_radius
         .clone_from(&opened.edits.outlet_hub_radius);
+    inputs.beta_abscissa.clone_from(&opened.edits.beta_abscissa);
     inputs.meridian = project.meridian.clone().unwrap_or_default();
     let basis = Basis::from_opened(&project, &opened, &inputs);
     Ok(OpenedFile {
@@ -1515,6 +1520,7 @@ mod tests {
             inputs.thickness_hub = "8 mm".to_string();
             inputs.thickness_shroud = "6 mm".to_string();
             inputs.outlet_hub_radius = "95 mm".to_string();
+            inputs.beta_abscissa = "conformal".to_string();
         });
         let case = super::case_from_inputs(&inputs, &Basis::default()).unwrap();
         assert_eq!(case.design.beta_bow1_hub_deg, Some(5.0));
@@ -1526,6 +1532,10 @@ mod tests {
         assert_eq!(case.design.blade_thickness_hub, Some(0.008));
         assert_eq!(case.design.blade_thickness_shroud, Some(0.006));
         assert_eq!(case.design.outlet_hub_radius, Some(0.095));
+        assert_eq!(
+            case.design.beta_abscissa,
+            Some(hm_design::geometry::BladeAbscissa::Conformal)
+        );
     }
 
     #[test]

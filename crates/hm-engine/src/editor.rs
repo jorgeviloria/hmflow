@@ -188,6 +188,8 @@ pub struct DesignEdits {
     pub draft_angle: String,
     /// Radio de salida del cubo (nq > 40). Vacío: D2/2 en las dos fibras.
     pub outlet_hub_radius: String,
+    /// Abscisa de β: vacío (la del motor), `radius`, `arc` o `conformal`.
+    pub beta_abscissa: String,
 }
 
 /// Lo que hay que mostrar en las cajas: solo las decisiones y las medidas. Un φ
@@ -239,6 +241,7 @@ pub fn design_edits(project: &Project) -> DesignEdits {
         thickness_shroud: measure("blade_thickness_shroud", 0.0),
         draft_angle: written("draft_angle_deg"),
         outlet_hub_radius: measure("outlet_hub_radius", 0.0),
+        beta_abscissa: project.design.beta_abscissa.trim().to_string(),
     }
 }
 
@@ -274,6 +277,7 @@ fn apply_edits(project: &mut Project, edits: &DesignEdits) -> Result<(), EngineE
     write_measure(project, "blade_thickness_shroud", &edits.thickness_shroud);
     write_measure(project, "draft_angle_deg", &edits.draft_angle);
     write_measure(project, "outlet_hub_radius", &edits.outlet_hub_radius);
+    project.design.beta_abscissa = edits.beta_abscissa.trim().to_string();
     Ok(())
 }
 

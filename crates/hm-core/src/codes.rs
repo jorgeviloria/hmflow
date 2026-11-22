@@ -179,6 +179,11 @@ pub const CODES: &[CodeInfo] = &[
         Error,
         "Una cota que manda de [meridian.segments] no se entiende, no tiene sus nodos, choca con otra o forma un ciclo.",
     ),
+    active(
+        "HM-PROJ-033",
+        Error,
+        "La abscisa de β de [design] no es radius, arc ni conformal.",
+    ),
     // Diseño
     active(
         "HM-DES-001",

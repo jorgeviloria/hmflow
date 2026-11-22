@@ -1,3 +1,4 @@
+use hm_design::geometry::BladeAbscissa;
 use hm_engine::{
     CaseField, DensitySource, Entered, FluidKind, Intake, MANUAL_PARAMS, PARAM_SPECS,
     case_from_project,
@@ -98,6 +99,31 @@ fn case_from_project_reads_every_manual_option() {
             "{name}: {actual} frente a {expected}"
         );
     }
+}
+
+#[test]
+fn the_beta_abscissa_is_read_from_design_and_rejects_unknown_tokens() {
+    let mut project = project();
+    assert_eq!(
+        case_from_project(&project).unwrap().design.beta_abscissa,
+        None
+    );
+    for (token, expected) in [
+        ("radius", BladeAbscissa::Radius),
+        ("arc", BladeAbscissa::Arc),
+        ("conformal", BladeAbscissa::Conformal),
+    ] {
+        project.design.beta_abscissa = token.to_string();
+        assert_eq!(
+            case_from_project(&project).unwrap().design.beta_abscissa,
+            Some(expected),
+            "{token}"
+        );
+    }
+    project.design.beta_abscissa = "spiral".to_string();
+    let error = case_from_project(&project).unwrap_err();
+    assert_eq!(error.field(), Some(CaseField::Param("beta_abscissa")));
+    assert_eq!(error.code(), Some("HM-PROJ-033"));
 }
 
 #[test]
@@ -631,6 +657,21 @@ fn the_blade_handles_are_shown_written_and_read_back() {
     assert_eq!(options.blade_thickness_shroud, Some(0.006));
     assert_eq!(options.draft_angle_deg, Some(1.0));
     assert_eq!(options.outlet_hub_radius, Some(0.095));
+}
+
+#[test]
+fn the_beta_abscissa_is_shown_and_written_from_the_window() {
+    let mut project = project();
+    assert_eq!(hm_engine::design_edits(&project).beta_abscissa, "");
+    project.design.beta_abscissa = "conformal".to_string();
+    let mut edits = hm_engine::design_edits(&project);
+    assert_eq!(edits.beta_abscissa, "conformal");
+    let options = hm_engine::edited_options(Some(&project), &edits).unwrap();
+    assert_eq!(options.beta_abscissa, Some(BladeAbscissa::Conformal));
+
+    edits.beta_abscissa.clear();
+    let options = hm_engine::edited_options(Some(&project), &edits).unwrap();
+    assert_eq!(options.beta_abscissa, None);
 }
 
 #[test]

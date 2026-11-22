@@ -412,6 +412,7 @@ fn stale_selections(
         blade_thickness_shroud: case.design.blade_thickness_shroud,
         draft_angle_deg: case.design.draft_angle_deg,
         outlet_hub_radius: case.design.outlet_hub_radius,
+        beta_abscissa: case.design.beta_abscissa,
         radial_inlet: case.design.radial_inlet,
         suction_specific_speed: case.design.suction_specific_speed,
         meridional_ratio: case.design.meridional_ratio,

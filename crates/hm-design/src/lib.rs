@@ -4360,7 +4360,8 @@ fn design_once(
     )?;
     // Cada fibra puede llevar su propia desviación de β. La del cubo y la de la
     // tapa se comprueban con los ángulos de su triángulo, que no son los del
-    // álabe 2D. Por debajo de nq 40 no hay fibras y la desviación propia no se usa.
+    // álabe 2D. `geometry()` vuelve sobre la curva real con el β de nacimiento.
+    // Por debajo de nq 40 no hay fibras y la desviación propia no se usa.
     if nq > CYLINDRICAL_BLADE_MAX_NQ {
         for (fiber, bow, beta1, beta2, first, second) in [
             (

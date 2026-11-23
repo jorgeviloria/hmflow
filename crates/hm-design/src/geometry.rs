@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use hm_formula::Registry;
 use hm_units::{Quantity, Unit, parse_unit};
 
-use crate::{DesignError, DesignInput, DesignResult};
+use crate::{DesignError, DesignInput, DesignResult, InletSpan};
 
 /// Incidencia del álabe a la entrada, en grados: centro del intervalo
 /// 0..4° de Gülich 2020, p. 411, para rodetes sin exigencia especial de
@@ -427,6 +427,25 @@ pub fn beta_hold_fraction(fraction: f64, hold: (f64, f64)) -> f64 {
     }
 }
 
+/// Ángulo del metal donde nace la fibra, en rad.
+///
+/// El triángulo de entrada se evalúa en el plano del ojo; el LE inclinado por
+/// momento estático S atrasa el nacimiento del cubo y, en menor medida, el de
+/// la media. Si el metal arranca en `r_le`, `u = ω·r_le` y con el mismo
+/// `τ·cm` del triángulo la tangente del flujo escala con 1/r:
+/// `tan β_f(r_le) = tan β_f · r_ojo / r_le`. La tapa nace en `d1/2`: coincide
+/// con su triángulo y el ángulo no se mueve. Simplificación de primer corte:
+/// τ no se re-itera con el β nuevo, como tampoco se redistribuye cm por el
+/// anular; los dos son de segunda corrección.
+#[must_use]
+pub fn beta_at_leading_edge(inlet: &InletSpan, omega: f64, r_le: f64) -> f64 {
+    if inlet.radius <= 0.0 || omega * r_le <= 0.0 || !inlet.beta_f.is_finite() {
+        return inlet.beta_b;
+    }
+    let flow = (inlet.beta_f.tan() * (inlet.radius / r_le)).atan();
+    flow + inlet.incidence
+}
+
 /// Línea media de un álabe cilíndrico de r1 a r2 con β lineal en r y la
 /// anchura meridional b = Qth/(2π r cm) con cm lineal de cm1 a cm2.
 ///
@@ -511,7 +530,8 @@ pub fn camber_line_shaped(
 /// Fibras de cubo, media y tapa. El cubo se omite si llega al eje: ahí el
 /// plano conforme no está definido. La media es la del canal, el punto medio
 /// entre las dos tapas, no la fibra que parte el área del ojo. Cada fibra
-/// lleva su desviación de β: la suya o, sin ella, la de la media.
+/// lleva su desviación de β: la suya o, sin ella, la de la media. El β1 se
+/// evalúa con u en el radio donde nace el metal ([`beta_at_leading_edge`]).
 fn fiber_cambers(result: &DesignResult) -> Result<Vec<FiberCamber>, DesignError> {
     let channel = crate::meridian::meridional_model(result)?.channel();
     if channel.len() < 2 {
@@ -520,31 +540,38 @@ fn fiber_cambers(result: &DesignResult) -> Result<Vec<FiberCamber>, DesignError>
         ));
     }
     let blades = f64::from(result.selection.blade_count);
+    let omega = 2.0 * result.u2.si / result.d2.si;
     let spans = [
         (
             Fiber::Hub,
-            result.inlet_hub.beta_b,
+            &result.inlet_hub,
             result.outlet_hub.beta_b,
             result.inlet_hub.thickness,
             result.outlet_hub.thickness,
+            "beta_bow1_hub_deg",
+            "beta_bow2_hub_deg",
         ),
         (
             Fiber::Mean,
-            result.inlet_mean.beta_b,
+            &result.inlet_mean,
             result.outlet_mean.beta_b,
             result.inlet_mean.thickness,
             result.outlet_mean.thickness,
+            "beta_bow1_deg",
+            "beta_bow2_deg",
         ),
         (
             Fiber::Shroud,
-            result.inlet_shroud.beta_b,
+            &result.inlet_shroud,
             result.outlet_shroud.beta_b,
             result.inlet_shroud.thickness,
             result.outlet_shroud.thickness,
+            "beta_bow1_shroud_deg",
+            "beta_bow2_shroud_deg",
         ),
     ];
     let mut fibers = Vec::with_capacity(spans.len());
-    for (fiber, beta1, beta2, leading, trailing) in spans {
+    for (fiber, inlet, beta2, leading, trailing, first, second) in spans {
         let meridional: Vec<(f64, f64)> = channel
             .iter()
             .map(|station| {
@@ -565,6 +592,9 @@ fn fiber_cambers(result: &DesignResult) -> Result<Vec<FiberCamber>, DesignError>
                 fiber.name()
             )));
         }
+        // El metal del LE inclinado nace más tarde que el plano del ojo: β1
+        // se evalúa con u en el radio real de nacimiento, no en el del triángulo.
+        let beta1 = beta_at_leading_edge(inlet, omega, meridional.first().unwrap_or(&(0.0, 0.0)).0);
         let ordinates = meridional_ordinates(&meridional);
         let total = ordinates.last().map_or(0.0, |(arc, _)| *arc);
         if total <= 0.0 {
@@ -585,6 +615,30 @@ fn fiber_cambers(result: &DesignResult) -> Result<Vec<FiberCamber>, DesignError>
             .iter()
             .map(|fraction| beta_profile(beta1, beta2, bow, beta_hold_fraction(*fraction, hold)))
             .collect();
+        // El tope de (5°, 90°) se comprueba sobre la curva real de la fibra,
+        // con el β1 de nacimiento: la puerta de `design()` usa el triángulo
+        // del ojo y aún no conoce dónde arranca el metal.
+        let (min, max) = betas.iter().fold((f64::MAX, f64::MIN), |acc, beta| {
+            (acc.0.min(*beta), acc.1.max(*beta))
+        });
+        if min < BLADE_BETA_MIN_DEG.to_radians() || max >= std::f64::consts::FRAC_PI_2 {
+            let range = format!("va de {:.1}° a {:.1}°", min.to_degrees(), max.to_degrees());
+            return Err(DesignError::Input(if bow == (0.0, 0.0) {
+                format!(
+                    "el β de la fibra {} sale de ({BLADE_BETA_MIN_DEG}°, 90°) sin desviación: \
+                     {range}; revise el ojo o el meridiano",
+                    fiber.name()
+                )
+            } else {
+                format!(
+                    "`{first}` = {} y `{second}` = {} sacan β de la {} de \
+                     ({BLADE_BETA_MIN_DEG}°, 90°): {range}",
+                    bow.0,
+                    bow.1,
+                    fiber.name()
+                )
+            }));
+        }
         let Some(mut points) = conformal_camber(&meridional, &betas) else {
             return Err(DesignError::Input(format!(
                 "la fibra {} no admite el plano conforme: hace falta r > 0 y β entre 0° y 90°",

@@ -269,6 +269,33 @@ fn conformal_camber_rejects_the_axis_and_a_right_angle() {
 }
 
 #[test]
+fn the_hub_fiber_is_born_at_its_own_leading_edge() {
+    // 600 · 45 · 1750: nq 41,1. El criterio S atrasa el nacimiento del cubo
+    // unos 72 mm: el triángulo del ojo lee β1 = 53,4° con u en r = 30,6 mm,
+    // pero el metal arranca en r = 77,1 mm. Con el ángulo del triángulo tal
+    // cual, la tapa envolvía 47,7° más que el cubo y el álabe salía una vela.
+    let input = input("600 m3/h", "45 m", "1750 rpm");
+    let result = design(&input).unwrap();
+    assert!(result.nq > hm_design::CYLINDRICAL_BLADE_MAX_NQ);
+    let geometry = geometry(&input, &result).unwrap();
+    let hub = fiber(&geometry, Fiber::Hub);
+    let shroud = fiber(&geometry, Fiber::Shroud);
+    assert!(
+        hub.points[0].r > result.inlet_hub.radius,
+        "el LE del cubo nace más tarde que el plano del ojo"
+    );
+    assert!(
+        hub.points[0].beta < result.inlet_hub.beta_b - 0.2,
+        "el metal nace con el ángulo de su radio, no con el del ojo"
+    );
+    let twist = (shroud.wrap_angle - hub.wrap_angle).abs().to_degrees();
+    assert!(
+        twist < 25.0,
+        "el borde de salida sale inclinado {twist:.1}°; la vela volvía con 47,7°"
+    );
+}
+
+#[test]
 fn above_nq_40_each_fiber_follows_its_meridian() {
     let input = input("1500 m3/h", "15 m", "1450 rpm");
     let result = design(&input).unwrap();
@@ -304,7 +331,15 @@ fn above_nq_40_each_fiber_follows_its_meridian() {
         f64::from(result.selection.blade_count) * shroud.wrap_angle / (2.0 * std::f64::consts::PI),
         1e-12,
     );
-    close(mean.points[0].beta, result.inlet_mean.beta_b, 1e-12);
+    close(
+        mean.points[0].beta,
+        hm_design::geometry::beta_at_leading_edge(
+            &result.inlet_mean,
+            2.0 * result.u2.si / result.d2.si,
+            mean.points[0].r,
+        ),
+        1e-12,
+    );
     close(
         mean.points.last().unwrap().beta,
         result.outlet_mean.beta_b,

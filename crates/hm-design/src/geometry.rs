@@ -570,7 +570,25 @@ fn fiber_cambers(result: &DesignResult) -> Result<Vec<FiberCamber>, DesignError>
             "beta_bow2_shroud_deg",
         ),
     ];
-    let mut fibers = Vec::with_capacity(spans.len());
+    // Dos pasadas: primero la curva base y su envoltura natural de cada
+    // fibra; después el envoltorio común. Gülich 2020, §7.2.2.2 paso 7, como
+    // lo aplicaba el proyecto anterior (`turbopump`, `WrapMode::Common`): las
+    // tres fibras comparten la envoltura media natural y la curva interior de
+    // cada una se mueve con un bulto 16·f²(1−f)² que vale 0 en los bordes.
+    // β1 y β2 no se tocan; el LE y el TE dejan de ir tangencialmente torcidos.
+    struct FiberPlan {
+        fiber: Fiber,
+        meridional: Vec<(f64, f64)>,
+        ordinates: Vec<(f64, f64)>,
+        factors: Vec<f64>,
+        base: Vec<f64>,
+        leading: f64,
+        trailing: f64,
+        bow: (f64, f64),
+        first: &'static str,
+        second: &'static str,
+    }
+    let mut plans: Vec<FiberPlan> = Vec::with_capacity(spans.len());
     for (fiber, inlet, beta2, leading, trailing, first, second) in spans {
         let meridional: Vec<(f64, f64)> = channel
             .iter()
@@ -611,13 +629,84 @@ fn fiber_cambers(result: &DesignResult) -> Result<Vec<FiberCamber>, DesignError>
         // El mismo tramo plano y la misma abscisa en las tres fibras.
         let hold = result.selection.blade_hold;
         let fractions = abscissa_fractions(&meridional, &ordinates, result.selection.beta_abscissa);
-        let betas: Vec<f64> = fractions
+        let base: Vec<f64> = fractions
             .iter()
             .map(|fraction| beta_profile(beta1, beta2, bow, beta_hold_fraction(*fraction, hold)))
             .collect();
-        // El tope de (5°, 90°) se comprueba sobre la curva real de la fibra,
-        // con el β1 de nacimiento: la puerta de `design()` usa el triángulo
-        // del ojo y aún no conoce dónde arranca el metal.
+        // El bulto del envoltorio común vale 0 donde la curva está plana por
+        // el tramo de borde: el hold no se rompe.
+        let factors: Vec<f64> = fractions
+            .iter()
+            .map(|fraction| {
+                let mapped = beta_hold_fraction(*fraction, hold);
+                if mapped == 0.0 || mapped == 1.0 {
+                    0.0
+                } else {
+                    wrap_bump_shape(*fraction)
+                }
+            })
+            .collect();
+        plans.push(FiberPlan {
+            fiber,
+            meridional,
+            ordinates,
+            factors,
+            base,
+            leading,
+            trailing,
+            bow,
+            first,
+            second,
+        });
+    }
+    // Envoltorio común con la media como línea de diseño: cubo y tapa se
+    // ajustan a su envoltura natural; la media queda intacta. Sin fibra
+    // media (no ocurre hoy) no hay a quién alinearse y cada fibra envuelve
+    // lo suyo.
+    let target = (plans.len() > 1)
+        .then(|| {
+            plans
+                .iter()
+                .find(|plan| plan.fiber == Fiber::Mean)
+                .map(|plan| fiber_wrap(&plan.meridional, &plan.ordinates, &plan.base))
+        })
+        .flatten();
+    let mut fibers = Vec::with_capacity(plans.len());
+    for plan in plans {
+        let FiberPlan {
+            fiber,
+            meridional,
+            ordinates,
+            factors,
+            base,
+            leading,
+            trailing,
+            bow,
+            first,
+            second,
+        } = plan;
+        let bump = match target {
+            // La media es la línea de diseño: su envoltura natural ES el
+            // objetivo, no se resuelve.
+            Some(t) if fiber != Fiber::Mean => {
+                wrap_bump(&meridional, &ordinates, &base, &factors, t).ok_or_else(|| {
+                    DesignError::Input(format!(
+                        "la fibra {} no alcanza la envoltura común de {:.1}°: β tendría que \
+                         salir de ({BLADE_BETA_MIN_DEG}°, 90°)",
+                        fiber.name(),
+                        t.to_degrees()
+                    ))
+                })?
+            }
+            _ => 0.0,
+        };
+        let betas: Vec<f64> = base
+            .iter()
+            .zip(&factors)
+            .map(|(beta, factor)| beta + bump * factor)
+            .collect();
+        // El tope de (5°, 90°) se comprueba sobre la curva final de la fibra,
+        // con el β1 de nacimiento y el bunto común ya puestos.
         let (min, max) = betas.iter().fold((f64::MAX, f64::MIN), |acc, beta| {
             (acc.0.min(*beta), acc.1.max(*beta))
         });
@@ -625,8 +714,8 @@ fn fiber_cambers(result: &DesignResult) -> Result<Vec<FiberCamber>, DesignError>
             let range = format!("va de {:.1}° a {:.1}°", min.to_degrees(), max.to_degrees());
             return Err(DesignError::Input(if bow == (0.0, 0.0) {
                 format!(
-                    "el β de la fibra {} sale de ({BLADE_BETA_MIN_DEG}°, 90°) sin desviación: \
-                     {range}; revise el ojo o el meridiano",
+                    "el β de la fibra {} sale de ({BLADE_BETA_MIN_DEG}°, 90°) con el β de \
+                     nacimiento y el envoltorio común: {range}; revise el ojo o el meridiano",
                     fiber.name()
                 )
             } else {
@@ -659,6 +748,71 @@ fn fiber_cambers(result: &DesignResult) -> Result<Vec<FiberCamber>, DesignError>
         });
     }
     Ok(fibers)
+}
+
+/// Shape of the wrap bump, on the abscissa fraction 0..1: zero at both
+/// edges and one at mid-chord — the interior of β moves, the edge angles
+/// stay. It is the tool Gülich's step 7 implies when commercial programs
+/// "set an average wrap angle by moving the inner points of the mean lines".
+#[must_use]
+pub fn wrap_bump_shape(fraction: f64) -> f64 {
+    let q = 4.0 * fraction * (1.0 - fraction);
+    q * q
+}
+
+/// Envoltura de la línea media de una fibra, rad: el mismo trapecio de
+/// [`conformal_camber`] sin montar los puntos.
+fn fiber_wrap(meridional: &[(f64, f64)], ordinates: &[(f64, f64)], betas: &[f64]) -> f64 {
+    (1..meridional.len()).fold(0.0, |sum, index| {
+        let arc_step = ordinates[index].0 - ordinates[index - 1].0;
+        let previous = 1.0 / (meridional[index - 1].0 * betas[index - 1].tan());
+        let next = 1.0 / (meridional[index].0 * betas[index].tan());
+        sum + 0.5 * arc_step * (previous + next)
+    })
+}
+
+/// The bump `a` that gives the fiber the common wrap `target`, rad, keeping
+/// β within (5°, 90°) at every station: the wrap decreases with `a`, so the
+/// bracket is the intersection of the per-station limits and `a` comes out
+/// of a bisection. `None` if the target does not fit the bracket.
+fn wrap_bump(
+    meridional: &[(f64, f64)],
+    ordinates: &[(f64, f64)],
+    base: &[f64],
+    factors: &[f64],
+    target: f64,
+) -> Option<f64> {
+    let betas_at = |a: f64| -> Vec<f64> {
+        base.iter()
+            .zip(factors)
+            .map(|(beta, factor)| beta + a * factor)
+            .collect()
+    };
+    let beta_min = BLADE_BETA_MIN_DEG.to_radians();
+    let beta_max = std::f64::consts::FRAC_PI_2 - 1e-9;
+    let (mut lo, mut hi) = (f64::NEG_INFINITY, f64::INFINITY);
+    for (beta, factor) in base.iter().zip(factors) {
+        if *factor < 1e-9 {
+            continue;
+        }
+        lo = lo.max((beta_min - beta) / factor);
+        hi = hi.min((beta_max - beta) / factor);
+    }
+    if !lo.is_finite() || !hi.is_finite() || lo >= hi {
+        return None;
+    }
+    // β1 y β2 están en las puntas (bulto 0): el bracket los deja fuera.
+    let excess = |a: f64| fiber_wrap(meridional, ordinates, &betas_at(a)) - target;
+    if excess(lo) < 0.0 || excess(hi) > 0.0 {
+        return None;
+    }
+    if excess(lo) == 0.0 {
+        return Some(lo);
+    }
+    if excess(hi) == 0.0 {
+        return Some(hi);
+    }
+    hm_math::bisect(excess, lo, hi, 1e-12, 300).ok()
 }
 
 /// Geometría del rodete y de la salida de la voluta de un diseño.

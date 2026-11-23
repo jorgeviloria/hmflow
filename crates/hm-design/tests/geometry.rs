@@ -381,10 +381,14 @@ fn a_fiber_bow_changes_only_that_fiber() {
     let hub_plain = fiber(&plain, Fiber::Hub);
     let hub_bowed = fiber(&bowed, Fiber::Hub);
     let mid = hub_plain.points.len() / 2;
-    // Más β en el centro del cubo, menos envolvimiento: la manija del cubo
-    // solo manda ahí.
-    assert!(hub_bowed.points[mid].beta > hub_plain.points[mid].beta);
-    assert!(hub_bowed.wrap_angle < hub_plain.wrap_angle);
+    // Con el envoltorio común la manija del cubo no mueve su envolvimiento
+    // —todas las fibras comparten el de la media—: mueve la forma de la
+    // curva. Alguien se lo agradecerá cuando el envoltorio sea editable.
+    close(hub_bowed.wrap_angle, hub_plain.wrap_angle, 1e-9);
+    assert!(
+        hub_bowed.points[mid].beta != hub_plain.points[mid].beta,
+        "la manija del cubo no movió su curva"
+    );
     for name in [Fiber::Mean, Fiber::Shroud] {
         assert_eq!(fiber(&plain, name).points, fiber(&bowed, name).points);
     }
@@ -555,16 +559,34 @@ fn a_conformal_abscissa_repartes_beta_por_m_en_cada_fibra() {
             1e-12,
         );
         let total = after.points.last().unwrap().m;
+        let mut fitted = None::<f64>;
         for (old, new) in before.points.iter().zip(&after.points) {
-            // β sigue el mismo perfil; lo que cambia es la fracción, que en
-            // esta abscisa es m/m_total.
-            let expected = beta_profile(
-                before.points[0].beta,
-                before.points.last().unwrap().beta,
+            let fraction = new.m / total;
+            let base = beta_profile(
+                after.points[0].beta,
+                after.points.last().unwrap().beta,
                 (0.0, 0.0),
-                new.m / total,
+                fraction,
             );
-            close(new.beta, expected, 1e-12);
+            let shape = hm_design::geometry::wrap_bump_shape(fraction);
+            if name == Fiber::Mean {
+                // La línea de diseño no lleva bulto: perfil exacto.
+                close(new.beta, base, 1e-12);
+            } else if shape > 1e-3 {
+                if let Some(a) = fitted {
+                    close(new.beta, base + a * shape, 1e-9);
+                } else {
+                    fitted = Some((new.beta - base) / shape);
+                }
+            } else if let Some(a) = fitted {
+                close(new.beta, base + a * shape, 1e-9);
+            } else {
+                assert!(
+                    (new.beta - base).abs() <= 1e-3,
+                    "{}: desviación sin bulto común",
+                    name.name()
+                );
+            }
             if (new.beta - old.beta).abs() > 1e-8 {
                 moved = true;
             }

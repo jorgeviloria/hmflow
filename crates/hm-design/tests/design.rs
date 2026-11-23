@@ -1801,9 +1801,7 @@ fn outlet_hub_radius_tilts_the_trailing_edge_above_nq_40() {
     )
     .unwrap();
     close(tilted.d2.si, base.d2.si, 1e-9);
-    // El radio escrito implica semiaxial: el f1 cambia el β2 de las fibras y
-    // la iteración de η deja una diferencia de redondeo.
-    close(tilted.cu2.si, base.cu2.si, 1e-8);
+    close(tilted.cu2.si, base.cu2.si, 1e-9);
     close(tilted.outlet_hub.radius, radius, 1e-12);
     close(tilted.outlet_shroud.radius, tilted.d2.si / 2.0, 1e-12);
     close(
@@ -2753,7 +2751,16 @@ fn a_semi_axial_outlet_closes_the_hub_from_gulich() {
     );
     assert!((40.0..200.0).contains(&semi.nq), "nq {}", semi.nq);
 
-    // El meridiano recoge el cubo oblicuo.
+    // El área de salida es π·d2b·b2 (tabla 7.1), con d2b = (d2a + d2i)/2:
+    // el mismo b2* pide φ = φ_radial / (d2b/d2a) y deja b2 igual.
+    let d2b = 0.5 * (1.0 + ratio);
+    close(semi.selection.phi, radial.selection.phi / d2b, 1e-9);
+    close(semi.b2.si, radial.b2.si, 1e-12);
+    let mean_radius = 0.5 * (semi.outlet_hub.radius + semi.outlet_shroud.radius);
+    let area = std::f64::consts::PI * 2.0 * mean_radius * semi.b2.si;
+    close(area * semi.cm2.si, semi.qth.si, 1e-9 * semi.qth.si);
+
+    // El meridiano recoge el cubo oblicuo y el ancho b2 sobre el borde.
     let meridian = hm_design::meridian::meridional_model_with(
         &semi,
         &hm_design::meridian::MeridianEdits::default(),
@@ -2761,6 +2768,13 @@ fn a_semi_axial_outlet_closes_the_hub_from_gulich() {
     .unwrap();
     let hub_end = meridian.params.hub.points[4];
     close(hub_end[1], semi.outlet_hub.radius * 1000.0, 1e-9);
+    let delta_r = (semi.outlet_shroud.radius - semi.outlet_hub.radius) * 1000.0;
+    let expected_dz = ((semi.b2.si * 1000.0).powi(2) - delta_r * delta_r).sqrt();
+    close(
+        hub_end[0] - meridian.params.shroud.points[4][0],
+        expected_dz,
+        1e-7,
+    );
     // El brazo de salida sigue la ec. (7.12): 90° − εs.
     let expected = 90.0 - hm_design::semi_axial_outlet_angle_deg(semi.nq);
     close(meridian.params.shroud.end_angle, expected, 1e-9);
@@ -2804,18 +2818,27 @@ fn the_nq_warning_follows_the_impeller_kind() {
 }
 
 #[test]
-fn a_written_outlet_hub_radius_implies_semi_axial() {
+fn a_written_outlet_hub_radius_does_not_change_the_triangle() {
+    // nq ≈ 120: el radio escrito solo inclina el borde; φ y b2 siguen los del
+    // radial. El modo semiaxial se pide aparte.
+    let point = input("0.1 m3/s", "15 m", "2900 rpm");
+    let base = design(&point).unwrap();
     let options = DesignOptions {
-        outlet_hub_radius: Some(0.05),
+        outlet_hub_radius: Some(base.outlet_hub.radius * 0.92),
         ..DesignOptions::default()
     };
-    assert_eq!(options.impeller_kind(), ImpellerKind::SemiAxial);
-    assert!(options.validate().is_ok());
+    assert_eq!(options.impeller_kind(), ImpellerKind::Radial);
+    let tilted = design_with_options(&point, &options).unwrap();
+    close(tilted.selection.phi, base.selection.phi, 1e-12);
+    close(tilted.b2.si, base.b2.si, 1e-12);
 
-    let contradiction = DesignOptions {
-        impeller: Some(ImpellerKind::Radial),
-        outlet_hub_radius: Some(0.05),
+    // Un borde más ancho que el salto radial no cabe en b2.
+    let narrow = DesignOptions {
+        outlet_hub_radius: Some(base.d2.si * 0.2),
         ..DesignOptions::default()
     };
-    assert_eq!(contradiction.validate().unwrap_err().name, "impeller");
+    let error = design_with_options(&point, &narrow)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("no llega al borde"), "{error}");
 }

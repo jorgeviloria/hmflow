@@ -1047,9 +1047,18 @@ pub fn meridional_model_with(
     let r_ds = RDS_RATIO * inlet_width;
 
     let shroud_ends = ([0.0, r1], [z_e, r_shroud]);
-    let hub_ends = ([0.0, d1i / 2.0], [z_e + b2, r_hub]);
+    let delta_r = r_shroud - r_hub;
+    if delta_r > b2 {
+        return Err(DesignError::Input(format!(
+            "meridiano: b2 = {b2:.1} mm no llega al borde oblicuo, que salta {delta_r:.1} mm en r"
+        )));
+    }
+    // b2 es el ancho sobre el borde: la proyección axial que queda tras el
+    // salto radial. En el radial coincide con b2.
+    let dz = (b2 * b2 - delta_r * delta_r).sqrt();
+    let hub_ends = ([0.0, d1i / 2.0], [z_e + dz, r_hub]);
     let shroud_corner = [z_e, r1];
-    let hub_corner = [z_e + b2, d1i / 2.0];
+    let hub_corner = [z_e + dz, d1i / 2.0];
     // Con el borde de salida oblicuo, la línea de corriente llega inclinada:
     // 90° es radial y 90° − εs la inclinación semiaxial de Gülich ec. (7.12).
     let auto_end = if tilted {

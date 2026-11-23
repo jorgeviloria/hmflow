@@ -1121,8 +1121,16 @@ pub fn semi_axial_outlet_angle_deg(nq: f64) -> f64 {
     (90.0 * (nq / SEMI_AXIAL_NQ_REF).powf(0.74)).clamp(0.0, 90.0)
 }
 
+/// d2b/d2a de un rodete semiaxial: el diámetro medio del área de salida,
+/// `d2b = (d2a + d2i)/2` (Gülich 2020, p. 185 y tabla 7.1, A2 = π·d2b·b2).
+/// No es el d2m de la ec. (7.13), que es una media cuadrática de la
+/// correlación del cubo.
+fn semi_axial_d2b_ratio(nq: f64) -> f64 {
+    0.5 * (1.0 + semi_axial_hub_ratio(nq))
+}
+
 /// d2i/d2a de un rodete semiaxial (Gülich 2020, ecs. 7.13 y 7.14): el
-/// diámetro medio d2m = (d2a + d2i)/2 sale de la primera y el del cubo de la
+/// diámetro de correlación d2m sale de la primera y el del cubo de la
 /// segunda. Con nq = 30 da 1 (radial); con 200, 0,52.
 fn semi_axial_hub_ratio(nq: f64) -> f64 {
     let mean = (-0.04 * (nq / SEMI_AXIAL_D2M_NQ_REF - 1.0)).exp();
@@ -1233,11 +1241,11 @@ pub struct DesignOptions {
     /// Radio de salida del cubo, m. Sin dato, D2/2, el de la tapa, salvo en un
     /// rodete semiaxial, que lo deduce de Gülich §7.5. Con dato, solo por
     /// encima de nq 40: la tapa sigue en D2/2 y el borde de salida es la recta
-    /// entre los dos. Escribirlo implica rodete semiaxial. Tiene que ser mayor
-    /// que el radio del cubo a la entrada y menor que D2/2. El triángulo que
-    /// dimensiona no se mueve: cm2 sigue siendo el del diseño, y cada fibra
-    /// busca el β2B que conserva cu·r. Por debajo de nq 40 el álabe es un solo
-    /// cilindro.
+    /// entre los dos. El radio escrito inclina el borde, pero no cambia el
+    /// triángulo que dimensiona ni el tipo de rodete. Tiene que ser mayor que
+    /// el radio del cubo a la entrada y menor que D2/2. cm2 sigue siendo el del
+    /// diseño y cada fibra busca el β2B que conserva cu·r. Por debajo de nq 40
+    /// el álabe es un solo cilindro.
     pub outlet_hub_radius: Option<f64>,
     /// Número de lenguas de la voluta zLe: 1 en una voluta simple (por
     /// defecto), 2 en una doble. Con un zLe par se evita un Z par (Gülich
@@ -1290,14 +1298,15 @@ pub struct DesignOptions {
 }
 
 impl DesignOptions {
-    /// El tipo de rodete aplicado. [`Self::mixed_flow`] y un
-    /// [`Self::outlet_hub_radius`] escrito valen como semiaxial para los
-    /// diseños que ya los usaban.
+    /// El tipo de rodete aplicado. [`Self::mixed_flow`] sigue valiendo como
+    /// sinónimo de semiaxial para los diseños que ya lo usaban; un
+    /// [`Self::outlet_hub_radius`] escrito solo inclina el borde y no cambia
+    /// el triángulo que dimensiona.
     #[must_use]
     pub fn impeller_kind(&self) -> ImpellerKind {
         match self.impeller {
             Some(kind) => kind,
-            None if self.mixed_flow || self.outlet_hub_radius.is_some() => ImpellerKind::SemiAxial,
+            None if self.mixed_flow => ImpellerKind::SemiAxial,
             None => ImpellerKind::Radial,
         }
     }
@@ -1442,14 +1451,6 @@ impl DesignOptions {
                 message: format!(
                     "`outlet_hub_radius` = {value} no es válido; debe ser mayor que 0"
                 ),
-            });
-        }
-        if self.impeller == Some(ImpellerKind::Radial) && self.outlet_hub_radius.is_some() {
-            return Err(FieldError {
-                name: "impeller",
-                message: "`impeller` = radial no lleva `outlet_hub_radius`: el borde de salida \
-                          oblicuo es semiaxial"
-                    .to_string(),
             });
         }
 
@@ -1749,6 +1750,7 @@ fn base_selection(
     nq: f64,
     eta_v: f64,
     fixed_psi: Option<f64>,
+    mean_ratio: f64,
 ) -> Result<DesignSelection, DesignError> {
     let one = Unit::dimensionless();
     let psi = match fixed_psi {
@@ -1776,7 +1778,11 @@ fn base_selection(
             ("b2_star", quantity(b2_star, one)),
         ],
     )?
-    .value();
+    .value()
+        // El área de salida es A2 = π·d2b·b2 (Gülich 2020, tabla 7.1,
+        // ec. 7.1.9), con d2b = d2a en el radial y d2b = d2m en el semiaxial.
+        // La fórmula del pack usa d2a; con d2m el mismo b2* pide φ mayor.
+        / mean_ratio;
     Ok(DesignSelection {
         psi,
         phi,
@@ -1810,7 +1816,7 @@ fn base_selection(
 pub fn table_selection(nq: f64, eta_h: f64) -> Result<DesignSelection, DesignError> {
     let registry = Registry::all();
     let eta_v = gulich_volumetric_efficiency(nq, false)?;
-    let mut selection = base_selection(&registry, nq, eta_v, None)?;
+    let mut selection = base_selection(&registry, nq, eta_v, None, 1.0)?;
     selection.beta2_deg = euler_blade_angle(
         &registry,
         &EulerTarget {
@@ -2774,7 +2780,18 @@ fn outlet_edge(
         None => r_shroud,
     };
     let r_mean = 0.5 * (r_hub + r_shroud);
-    Ok((r_hub, r_mean, r_shroud, b2.hypot(r_shroud - r_hub)))
+    let delta_r = r_shroud - r_hub;
+    if delta_r > b2 {
+        return Err(DesignError::Input(format!(
+            "el ancho de salida b2 = {:.1} mm no llega al borde oblicuo: la diferencia de radios \
+             es {:.1} mm",
+            b2 * 1000.0,
+            delta_r * 1000.0
+        )));
+    }
+    // b2 es el ancho sobre el borde (Gülich 2020, tabla 7.1, A2 = π·d2b·b2),
+    // no la proyección axial; con el borde inclinado el cubo queda más cerca.
+    Ok((r_hub, r_mean, r_shroud, b2))
 }
 
 fn outlet_spans(
@@ -3396,7 +3413,11 @@ fn design_once(
         None => gulich_volumetric_efficiency(nq, options.balance_holes)?,
     };
     let casing_psi = casing_psi(&registry, input, options)?;
-    let table = base_selection(&registry, nq, eta_v, casing_psi)?;
+    let mean_ratio = match options.impeller_kind() {
+        ImpellerKind::SemiAxial => semi_axial_d2b_ratio(nq),
+        ImpellerKind::Radial => 1.0,
+    };
+    let table = base_selection(&registry, nq, eta_v, casing_psi, mean_ratio)?;
     let manual_beta2 = options.beta2_rad.map(f64::to_degrees);
     let blade_bow = (
         options.beta_bow1_deg.unwrap_or(0.0),
@@ -3545,12 +3566,15 @@ fn design_once(
         ],
     )?;
 
+    // El área de salida es π·d2b·b2; en el semiaxial d2b = d2m (Gülich 2020,
+    // tabla 7.1). El radial deja d2b = D2.
+    let d2b = quantity(d2.si * mean_ratio, m.clone());
     let mut b2 = evaluate(
         &registry,
         "design.b2",
         &[
             ("Qth", qth.clone()),
-            ("D2", d2.clone()),
+            ("D2", d2b.clone()),
             ("cm2", cm2.clone()),
         ],
     )?;
@@ -3790,7 +3814,7 @@ fn design_once(
             "design.b2",
             &[
                 ("Qth", qth.clone()),
-                ("D2", d2.clone()),
+                ("D2", d2b.clone()),
                 ("cm2", cm2.clone()),
             ],
         )?;

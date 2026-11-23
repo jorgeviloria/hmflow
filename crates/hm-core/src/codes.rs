@@ -184,11 +184,16 @@ pub const CODES: &[CodeInfo] = &[
         Error,
         "La abscisa de β de [design] no es radius, arc ni conformal.",
     ),
+    active(
+        "HM-PROJ-034",
+        Error,
+        "El tipo de rodete de [design] no es radial ni semi_axial.",
+    ),
     // Diseño
     active(
         "HM-DES-001",
         Warning,
-        "nq fuera del rango calibrado 10..100.",
+        "nq fuera del rango de diseño del tipo de rodete.",
     ),
     active(
         "HM-DES-002",

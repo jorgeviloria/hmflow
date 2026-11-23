@@ -1050,9 +1050,22 @@ pub fn meridional_model_with(
     let hub_ends = ([0.0, d1i / 2.0], [z_e + b2, r_hub]);
     let shroud_corner = [z_e, r1];
     let hub_corner = [z_e + b2, d1i / 2.0];
+    // Con el borde de salida oblicuo, la línea de corriente llega inclinada:
+    // 90° es radial y 90° − εs la inclinación semiaxial de Gülich ec. (7.12).
+    let auto_end = if tilted {
+        90.0 - crate::semi_axial_outlet_angle_deg(result.nq)
+    } else {
+        AUTO_END_ANGLE
+    };
 
-    let shroud = wall_shape(Wall::Shroud, shroud_ends, shroud_corner, &edits.shroud)?;
-    let hub = wall_shape(Wall::Hub, hub_ends, hub_corner, &edits.hub)?;
+    let shroud = wall_shape(
+        Wall::Shroud,
+        shroud_ends,
+        shroud_corner,
+        auto_end,
+        &edits.shroud,
+    )?;
+    let hub = wall_shape(Wall::Hub, hub_ends, hub_corner, auto_end, &edits.hub)?;
 
     let front = sample(&shroud.points)?;
     let rear = sample(&hub.points)?;
@@ -1848,6 +1861,7 @@ fn wall_shape(
     wall: Wall,
     ends: ([f64; 2], [f64; 2]),
     corner: [f64; 2],
+    auto_end_angle: f64,
     edit: &WallEdit,
 ) -> Result<WallShape, DesignError> {
     let name = wall.name().to_lowercase();
@@ -1896,7 +1910,7 @@ fn wall_shape(
         }
     };
     let start_angle = angle(edit.start_angle, AUTO_START_ANGLE, "ángulo de inicio")?;
-    let end_angle = angle(edit.end_angle, AUTO_END_ANGLE, "ángulo final")?;
+    let end_angle = angle(edit.end_angle, auto_end_angle, "ángulo final")?;
     let start_length = length(edit.start_length, auto_start_length, "longitud de inicio")?;
     let end_length = length(edit.end_length, auto_end_length, "longitud final")?;
 

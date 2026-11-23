@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 
 use hm_design::mechanics::{DEFAULT_SHAFT_SHEAR_STRESS, blade_thicknesses, shaft_and_hub};
 use hm_design::{
-    CYLINDRICAL_BLADE_MAX_NQ, DesignInput, DesignOptions, PFLEIDERER_VOLUTE_A, SlipModel,
-    blade_blockage, design_with_options,
+    CYLINDRICAL_BLADE_MAX_NQ, DesignInput, DesignOptions, ImpellerKind, PFLEIDERER_VOLUTE_A,
+    SlipModel, blade_blockage, design_with_options,
 };
 use hm_formula::Registry;
 use hm_units::parse_quantity;
@@ -189,6 +189,29 @@ fn mixed_flow_scales_the_radial_f1() {
     )
     .unwrap();
     assert!((aungier.slip - ignored.slip).abs() < 1e-12);
+}
+
+#[test]
+fn the_semi_axial_kind_uses_the_same_f1_as_mixed_flow() {
+    let mixed = design_with_options(
+        &input(),
+        &DesignOptions {
+            mixed_flow: true,
+            ..locked(SlipModel::GulichWiesner)
+        },
+    )
+    .unwrap();
+    let semi = design_with_options(
+        &input(),
+        &DesignOptions {
+            impeller: Some(ImpellerKind::SemiAxial),
+            ..locked(SlipModel::GulichWiesner)
+        },
+    )
+    .unwrap();
+    assert_eq!(mixed.selection.impeller, ImpellerKind::SemiAxial);
+    assert_eq!(semi.selection.impeller, ImpellerKind::SemiAxial);
+    assert!((mixed.slip - semi.slip).abs() < 1e-12);
 }
 
 fn high_nq() -> DesignInput {

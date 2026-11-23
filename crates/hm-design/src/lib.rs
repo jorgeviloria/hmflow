@@ -107,6 +107,8 @@ pub struct DesignSelection {
     /// conforme ([`geometry::BladeAbscissa`]). Sin dato, el radio en el
     /// álabe cilíndrico (nq ≤ 40) y el arco en las fibras (nq > 40).
     pub beta_abscissa: geometry::BladeAbscissa,
+    /// Tipo de rodete aplicado: radial o semiaxial.
+    pub impeller: ImpellerKind,
 }
 
 /// Pérdidas del rodete de Gülich 2020, tabla 3.8 (1), referidas a u2²/2g.
@@ -1073,6 +1075,60 @@ pub enum SlipModel {
     Inducer,
 }
 
+/// Tipo de rodete radial o semiaxial que se diseña.
+///
+/// La diferencia de fondo está en el borde de salida: el radial cierra en un
+/// cilindro de radio d2a/2 y el semiaxial en un borde oblicuo, con el cubo en
+/// d2i < d2a. Gülich 2020, §7.5, p. 445: el semiaxial se diseña entre nq 30 y
+/// 200, con el óptimo entre 40 y 160; por debajo de 50 se parece al radial y
+/// por encima de 150 el deslizamiento es incierto.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImpellerKind {
+    /// Borde de salida cilíndrico, d2i = d2a.
+    Radial,
+    /// Borde de salida oblicuo, d2i/d2a de las ecs. (7.13) y (7.14).
+    SemiAxial,
+}
+
+impl ImpellerKind {
+    /// El nombre que se escribe en el `.hmf`.
+    #[must_use]
+    pub fn token(self) -> &'static str {
+        match self {
+            Self::Radial => "radial",
+            Self::SemiAxial => "semi_axial",
+        }
+    }
+}
+
+/// Rango de nq de un rodete radial de voluta de una etapa (Gülich 2020,
+/// §2.3.3, p. 59). Fuera de él se avisa, pero se calcula.
+pub const RADIAL_NQ_RANGE: (f64, f64) = (7.0, 100.0);
+
+/// Rango de diseño de un rodete semiaxial (Gülich 2020, §7.5, p. 445). El
+/// óptimo hidráulico es 40..160.
+pub const SEMI_AXIAL_NQ_RANGE: (f64, f64) = (30.0, 200.0);
+
+/// nq de referencia de la forma meridiana semiaxial (Gülich 2020, ec. 7.12).
+const SEMI_AXIAL_NQ_REF: f64 = 200.0;
+/// nq de referencia del diámetro medio de salida (Gülich 2020, ec. 7.13).
+const SEMI_AXIAL_D2M_NQ_REF: f64 = 30.0;
+
+/// Ángulo de la línea de corriente exterior con la normal al eje, grados
+/// (Gülich 2020, ec. 7.12). 0 es radial; 90, axial.
+#[must_use]
+pub fn semi_axial_outlet_angle_deg(nq: f64) -> f64 {
+    (90.0 * (nq / SEMI_AXIAL_NQ_REF).powf(0.74)).clamp(0.0, 90.0)
+}
+
+/// d2i/d2a de un rodete semiaxial (Gülich 2020, ecs. 7.13 y 7.14): el
+/// diámetro medio d2m = (d2a + d2i)/2 sale de la primera y el del cubo de la
+/// segunda. Con nq = 30 da 1 (radial); con 200, 0,52.
+fn semi_axial_hub_ratio(nq: f64) -> f64 {
+    let mean = (-0.04 * (nq / SEMI_AXIAL_D2M_NQ_REF - 1.0)).exp();
+    (2.0 * mean * mean - 1.0).sqrt()
+}
+
 /// Extremo inferior del intervalo de voluta de Pfleiderer, 0,65…0,85.
 /// Gülich cita el intervalo y no elige un valor. El motor usa este cuando
 /// no se escribe `pfleiderer_a`.
@@ -1174,12 +1230,14 @@ pub struct DesignOptions {
     /// Entre 0 y [`DRAFT_ANGLE_MAX_DEG`]. El 0 deja las dos fibras iguales.
     /// No es una página de Gülich. No mueve D2 ni un β2 escrito.
     pub draft_angle_deg: Option<f64>,
-    /// Radio de salida del cubo, m. Sin dato, D2/2, el de la tapa. Con dato,
-    /// solo por encima de nq 40: la tapa sigue en D2/2 y el borde de salida
-    /// es la recta entre los dos. Tiene que ser mayor que el radio del cubo
-    /// a la entrada y menor que D2/2. El triángulo que dimensiona no se
-    /// mueve: cm2 sigue siendo el del diseño, y cada fibra busca el β2B que
-    /// conserva cu·r. Por debajo de nq 40 el álabe es un solo cilindro.
+    /// Radio de salida del cubo, m. Sin dato, D2/2, el de la tapa, salvo en un
+    /// rodete semiaxial, que lo deduce de Gülich §7.5. Con dato, solo por
+    /// encima de nq 40: la tapa sigue en D2/2 y el borde de salida es la recta
+    /// entre los dos. Escribirlo implica rodete semiaxial. Tiene que ser mayor
+    /// que el radio del cubo a la entrada y menor que D2/2. El triángulo que
+    /// dimensiona no se mueve: cm2 sigue siendo el del diseño, y cada fibra
+    /// busca el β2B que conserva cu·r. Por debajo de nq 40 el álabe es un solo
+    /// cilindro.
     pub outlet_hub_radius: Option<f64>,
     /// Número de lenguas de la voluta zLe: 1 en una voluta simple (por
     /// defecto), 2 en una doble. Con un zLe par se evita un Z par (Gülich
@@ -1198,9 +1256,13 @@ pub struct DesignOptions {
     pub slip_user: Option<f64>,
     /// Número de experiencia de Pfleiderer. Sin dato, [`PFLEIDERER_VOLUTE_A`].
     pub pfleiderer_a: Option<f64>,
+    /// Tipo de rodete. Sin dato se deduce de [`Self::mixed_flow`] para no
+    /// mover los diseños anteriores: `false` es radial y `true` semiaxial.
+    pub impeller: Option<ImpellerKind>,
     /// Rodete de flujo mixto: Gülich sustituye el f1 = 0,98 por
     /// `design.slip_f1`. Solo cambia [`SlipModel::GulichWiesner`]. En los
-    /// demás modelos se ignora.
+    /// demás modelos se ignora. Se conserva por compatibilidad; lo nuevo es
+    /// [`Self::impeller`].
     pub mixed_flow: bool,
     /// Álabe partido, solo con [`SlipModel::AungierWiesner`]. Hace falta
     /// también [`Self::splitter_length_ratio`]. El bloqueo sigue contando
@@ -1228,6 +1290,18 @@ pub struct DesignOptions {
 }
 
 impl DesignOptions {
+    /// El tipo de rodete aplicado. [`Self::mixed_flow`] y un
+    /// [`Self::outlet_hub_radius`] escrito valen como semiaxial para los
+    /// diseños que ya los usaban.
+    #[must_use]
+    pub fn impeller_kind(&self) -> ImpellerKind {
+        match self.impeller {
+            Some(kind) => kind,
+            None if self.mixed_flow || self.outlet_hub_radius.is_some() => ImpellerKind::SemiAxial,
+            None => ImpellerKind::Radial,
+        }
+    }
+
     /// Anillos y agujeros reales, si la carcasa los declara.
     fn leakage_data(&self) -> Option<&CasingLeakage> {
         self.casing.as_ref()?.leakage.as_ref()
@@ -1368,6 +1442,14 @@ impl DesignOptions {
                 message: format!(
                     "`outlet_hub_radius` = {value} no es válido; debe ser mayor que 0"
                 ),
+            });
+        }
+        if self.impeller == Some(ImpellerKind::Radial) && self.outlet_hub_radius.is_some() {
+            return Err(FieldError {
+                name: "impeller",
+                message: "`impeller` = radial no lleva `outlet_hub_radius`: el borde de salida \
+                          oblicuo es semiaxial"
+                    .to_string(),
             });
         }
 
@@ -1550,7 +1632,7 @@ impl DesignOptions {
             user: self.slip_user,
             pfleiderer_a: self.pfleiderer_a.unwrap_or(PFLEIDERER_VOLUTE_A),
             nq,
-            mixed_flow: self.mixed_flow && gulich,
+            mixed_flow: self.impeller_kind() == ImpellerKind::SemiAxial && gulich,
             eps_hub: if gulich { eps_hub } else { None },
             splitter_extra,
             beta1_rad: None,
@@ -1716,6 +1798,8 @@ fn base_selection(
         } else {
             geometry::BladeAbscissa::Radius
         },
+        // Provisional: el tipo de rodete se aplica al construir el resultado.
+        impeller: ImpellerKind::Radial,
     })
 }
 
@@ -2627,8 +2711,10 @@ fn outlet_span(
 }
 
 /// Radios de salida del cubo, de la media y de la tapa, y la longitud del
-/// borde, en metros. Sin radio escrito los tres radios son D2/2 y el borde
-/// mide b2. El radio escrito solo vale por encima de nq 40.
+/// borde, en metros. Sin radio escrito y con rodete radial los tres radios son
+/// D2/2 y el borde mide b2. Con semiaxial, el cubo sale de las ecs. (7.13) y
+/// (7.14) de Gülich; el radio escrito manda, pero solo vale por encima de
+/// nq 40.
 fn outlet_edge(
     nq: f64,
     d1: f64,
@@ -2636,10 +2722,24 @@ fn outlet_edge(
     d2: f64,
     b2: f64,
     written: Option<f64>,
+    kind: ImpellerKind,
 ) -> Result<(f64, f64, f64, f64), DesignError> {
     let r_shroud = d2 / 2.0;
+    let past_inlet = |radius: f64| -> Result<f64, DesignError> {
+        let inlet = d1 * d1 - 4.0 * d1 * b1;
+        if inlet > 0.0 {
+            let inlet_radius = 0.5 * inlet.sqrt();
+            if radius <= inlet_radius {
+                return Err(DesignError::Input(format!(
+                    "el radio de salida del cubo {:.1} mm no pasa del cubo a la entrada ({:.1} mm)",
+                    radius * 1000.0,
+                    inlet_radius * 1000.0
+                )));
+            }
+        }
+        Ok(radius)
+    };
     let r_hub = match written {
-        None => r_shroud,
         Some(radius) => {
             if nq <= CYLINDRICAL_BLADE_MAX_NQ {
                 return Err(DesignError::Input(format!(
@@ -2654,19 +2754,24 @@ fn outlet_edge(
                     r_shroud * 1000.0
                 )));
             }
-            let inlet = d1 * d1 - 4.0 * d1 * b1;
-            if inlet > 0.0 {
-                let inlet_radius = 0.5 * inlet.sqrt();
-                if radius <= inlet_radius {
-                    return Err(DesignError::Input(format!(
-                        "`outlet_hub_radius` = {:.1} mm no pasa del cubo a la entrada ({:.1} mm)",
-                        radius * 1000.0,
-                        inlet_radius * 1000.0
-                    )));
-                }
-            }
-            radius
+            past_inlet(radius)?
         }
+        // Por debajo de nq 40 el álabe es cilíndrico y el borde no puede
+        // inclinarse: el semiaxial se queda con la forma radial y solo cambia
+        // el deslizamiento. Gülich §7.5 dice que por debajo de 50 se parece al
+        // radial.
+        None if kind == ImpellerKind::SemiAxial && nq > CYLINDRICAL_BLADE_MAX_NQ => {
+            let ratio = semi_axial_hub_ratio(nq);
+            if !(ratio.is_finite() && ratio > 0.0 && ratio < 1.0) {
+                return Err(DesignError::Input(format!(
+                    "el rodete semiaxial no tiene forma para nq = {nq:.1}: Gülich §7.5 lo diseña \
+                     entre {} y {}",
+                    SEMI_AXIAL_NQ_RANGE.0, SEMI_AXIAL_NQ_RANGE.1
+                )));
+            }
+            past_inlet(r_shroud * ratio)?
+        }
+        None => r_shroud,
     };
     let r_mean = 0.5 * (r_hub + r_shroud);
     Ok((r_hub, r_mean, r_shroud, b2.hypot(r_shroud - r_hub)))
@@ -3328,6 +3433,7 @@ fn design_once(
         blade_bow_shroud_deg: blade_bow_shroud,
         blade_hold,
         beta_abscissa: options.beta_abscissa.unwrap_or(table.beta_abscissa),
+        impeller: options.impeller_kind(),
     };
     // R3 = k3·D2/2 (Srinivasan 2017, ec. 5.7) con k3 por defecto el dz/d2
     // mínimo de Gülich 2020, tabla 10.2, para pulsaciones de presión bajas.
@@ -3695,8 +3801,15 @@ fn design_once(
         "impeller.peripheral_speed",
         &[("d2", d1.clone()), ("n", input.n.clone())],
     )?;
-    let (r_hub, r_mean, r_shroud, edge_span) =
-        outlet_edge(nq, d1.si, b1.si, d2.si, b2.si, options.outlet_hub_radius)?;
+    let (r_hub, r_mean, r_shroud, edge_span) = outlet_edge(
+        nq,
+        d1.si,
+        b1.si,
+        d2.si,
+        b2.si,
+        options.outlet_hub_radius,
+        options.impeller_kind(),
+    )?;
     let draft_drop = options
         .draft_angle_deg
         .map(|angle| edge_span * angle.to_radians().tan());
@@ -5167,13 +5280,31 @@ fn diagnostics_for(
         );
     }
 
-    if !(10.0..=100.0).contains(&result.nq) {
+    let (low, high, kind) = match options.impeller_kind() {
+        ImpellerKind::Radial => (
+            RADIAL_NQ_RANGE.0,
+            RADIAL_NQ_RANGE.1,
+            "radial (Gülich 2020, p. 59)",
+        ),
+        ImpellerKind::SemiAxial => (
+            SEMI_AXIAL_NQ_RANGE.0,
+            SEMI_AXIAL_NQ_RANGE.1,
+            "semiaxial (Gülich 2020, §7.5, p. 445)",
+        ),
+    };
+    if !(low..=high).contains(&result.nq) {
         diagnostics.push(
             Diagnostic::warning(
                 "HM-DES-001",
-                format!("nq = {:.1} fuera del rango preliminar 10..100", result.nq),
+                format!(
+                    "nq = {:.1} fuera del rango {low}..{high} del rodete {kind}",
+                    result.nq
+                ),
             )
-            .with_hint("El diseño preliminar se calibró para bombas centrífugas end-suction."),
+            .with_hint(
+                "El semiaxial se diseña entre 30 y 200, con el óptimo entre 40 y 160; por \
+                 encima de 150 el deslizamiento es incierto. El radial de voluta, entre 7 y 100.",
+            ),
         );
     }
 

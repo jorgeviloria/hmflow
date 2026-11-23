@@ -1,3 +1,4 @@
+use hm_design::ImpellerKind;
 use hm_design::geometry::BladeAbscissa;
 use hm_engine::{
     CaseField, DensitySource, Entered, FluidKind, Intake, MANUAL_PARAMS, PARAM_SPECS,
@@ -124,6 +125,24 @@ fn the_beta_abscissa_is_read_from_design_and_rejects_unknown_tokens() {
     let error = case_from_project(&project).unwrap_err();
     assert_eq!(error.field(), Some(CaseField::Param("beta_abscissa")));
     assert_eq!(error.code(), Some("HM-PROJ-033"));
+}
+
+#[test]
+fn the_impeller_kind_is_read_from_design() {
+    let mut project = project();
+    assert_eq!(
+        case_from_project(&project).unwrap().design.impeller_kind(),
+        ImpellerKind::Radial
+    );
+    project.design.impeller = "semi_axial".to_string();
+    assert_eq!(
+        case_from_project(&project).unwrap().design.impeller_kind(),
+        ImpellerKind::SemiAxial
+    );
+    project.design.impeller = "axial".to_string();
+    let error = case_from_project(&project).unwrap_err();
+    assert_eq!(error.field(), Some(CaseField::Param("impeller")));
+    assert_eq!(error.code(), Some("HM-PROJ-034"));
 }
 
 #[test]
@@ -672,6 +691,21 @@ fn the_beta_abscissa_is_shown_and_written_from_the_window() {
     edits.beta_abscissa.clear();
     let options = hm_engine::edited_options(Some(&project), &edits).unwrap();
     assert_eq!(options.beta_abscissa, None);
+}
+
+#[test]
+fn the_impeller_kind_is_shown_and_written_from_the_window() {
+    let mut project = project();
+    assert_eq!(hm_engine::design_edits(&project).impeller, "");
+    project.design.impeller = "semi_axial".to_string();
+    let mut edits = hm_engine::design_edits(&project);
+    assert_eq!(edits.impeller, "semi_axial");
+    let options = hm_engine::edited_options(Some(&project), &edits).unwrap();
+    assert_eq!(options.impeller_kind(), ImpellerKind::SemiAxial);
+
+    edits.impeller = "radial".to_string();
+    let options = hm_engine::edited_options(Some(&project), &edits).unwrap();
+    assert_eq!(options.impeller_kind(), ImpellerKind::Radial);
 }
 
 #[test]

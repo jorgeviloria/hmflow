@@ -636,6 +636,7 @@ fn set_input(inputs: &mut Inputs, field: &str, value: &str) -> Result<(), String
         "draft_angle" => &mut inputs.draft_angle,
         "outlet_hub_radius" => &mut inputs.outlet_hub_radius,
         "beta_abscissa" => &mut inputs.beta_abscissa,
+        "impeller" => &mut inputs.impeller,
         other => return Err(format!("campo desconocido: {other}")),
     };
     *target = value.to_string();
@@ -939,6 +940,13 @@ mod tests {
         )
         .unwrap();
         assert_eq!(app.session.inputs.beta_abscissa, "conformal");
+        execute(
+            &mut app,
+            "input.set",
+            json!({ "field": "impeller", "value": "semi_axial" }),
+        )
+        .unwrap();
+        assert_eq!(app.session.inputs.impeller, "semi_axial");
         execute(
             &mut app,
             "input.set",

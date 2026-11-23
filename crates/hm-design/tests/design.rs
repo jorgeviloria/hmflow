@@ -1,10 +1,10 @@
 use hm_design::geometry::{BLADE_STEPS, DEFAULT_INCIDENCE_DEG, blade_length, camber_line};
 use hm_design::{
     CYLINDRICAL_BLADE_MAX_NQ, DesignInput, DesignOptions, DesignReport, IMPELLER_DIAMETER_MAX,
-    PARAM_SPECS, REFERENCE_WATER_NU, blade_loading_allowable, default_mechanical_efficiency,
-    design, design_with_options, designed_si, gulich_b2_star, inlet_throat_area,
-    inlet_throat_ratio, npshr_ratio, param_spec, performance_curve, required_npsha,
-    seal_rotation_is_laminar, stored_si_matches, validate_duty, water_density,
+    ImpellerKind, PARAM_SPECS, REFERENCE_WATER_NU, blade_loading_allowable,
+    default_mechanical_efficiency, design, design_with_options, designed_si, gulich_b2_star,
+    inlet_throat_area, inlet_throat_ratio, npshr_ratio, param_spec, performance_curve,
+    required_npsha, seal_rotation_is_laminar, stored_si_matches, validate_duty, water_density,
 };
 use hm_units::parse_quantity;
 
@@ -1801,7 +1801,9 @@ fn outlet_hub_radius_tilts_the_trailing_edge_above_nq_40() {
     )
     .unwrap();
     close(tilted.d2.si, base.d2.si, 1e-9);
-    close(tilted.cu2.si, base.cu2.si, 1e-9);
+    // El radio escrito implica semiaxial: el f1 cambia el β2 de las fibras y
+    // la iteración de η deja una diferencia de redondeo.
+    close(tilted.cu2.si, base.cu2.si, 1e-8);
     close(tilted.outlet_hub.radius, radius, 1e-12);
     close(tilted.outlet_shroud.radius, tilted.d2.si / 2.0, 1e-12);
     close(
@@ -2721,4 +2723,99 @@ fn invalid_fiber_bow_names_its_parameter() {
         assert_eq!(error.name, name);
         assert!(error.message.contains(name), "{}", error.message);
     }
+}
+
+#[test]
+fn a_semi_axial_outlet_closes_the_hub_from_gulich() {
+    // nq ≈ 120: dentro del semiaxial y fuera del radial de voluta.
+    let input = input("0.1 m3/s", "15 m", "2900 rpm");
+    let radial = design_with_options(&input, &DesignOptions::default()).unwrap();
+    assert_eq!(radial.selection.impeller, ImpellerKind::Radial);
+    assert!((radial.outlet_hub.radius - radial.outlet_shroud.radius).abs() < 1e-12);
+
+    let semi = design_with_options(
+        &input,
+        &DesignOptions {
+            impeller: Some(ImpellerKind::SemiAxial),
+            ..DesignOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(semi.selection.impeller, ImpellerKind::SemiAxial);
+    assert!(semi.outlet_hub.radius < semi.outlet_shroud.radius);
+    // Gülich ecs. (7.13) y (7.14).
+    let mean = (-0.04 * (semi.nq / 30.0 - 1.0)).exp();
+    let ratio = (2.0 * mean * mean - 1.0).sqrt();
+    close(
+        semi.outlet_hub.radius / semi.outlet_shroud.radius,
+        ratio,
+        1e-9,
+    );
+    assert!((40.0..200.0).contains(&semi.nq), "nq {}", semi.nq);
+
+    // El meridiano recoge el cubo oblicuo.
+    let meridian = hm_design::meridian::meridional_model_with(
+        &semi,
+        &hm_design::meridian::MeridianEdits::default(),
+    )
+    .unwrap();
+    let hub_end = meridian.params.hub.points[4];
+    close(hub_end[1], semi.outlet_hub.radius * 1000.0, 1e-9);
+    // El brazo de salida sigue la ec. (7.12): 90° − εs.
+    let expected = 90.0 - hm_design::semi_axial_outlet_angle_deg(semi.nq);
+    close(meridian.params.shroud.end_angle, expected, 1e-9);
+    close(meridian.params.hub.end_angle, expected, 1e-9);
+}
+
+#[test]
+fn the_nq_warning_follows_the_impeller_kind() {
+    let has_warning = |result: &hm_design::DesignResult| {
+        result
+            .diagnostics
+            .iter()
+            .any(|item| item.code == "HM-DES-001")
+    };
+    // nq ≈ 120: fuera del radial 7..100, dentro del semiaxial 30..200.
+    let point = input("0.1 m3/s", "15 m", "2900 rpm");
+    assert!(has_warning(
+        &design_with_options(&point, &DesignOptions::default()).unwrap()
+    ));
+    let semi = design_with_options(
+        &point,
+        &DesignOptions {
+            impeller: Some(ImpellerKind::SemiAxial),
+            ..DesignOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(!has_warning(&semi), "nq {}", semi.nq);
+
+    // nq ≈ 22: fuera del semiaxial.
+    let low = input("0.01 m3/s", "30 m", "2900 rpm");
+    let semi = design_with_options(
+        &low,
+        &DesignOptions {
+            impeller: Some(ImpellerKind::SemiAxial),
+            ..DesignOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(has_warning(&semi), "nq {}", semi.nq);
+}
+
+#[test]
+fn a_written_outlet_hub_radius_implies_semi_axial() {
+    let options = DesignOptions {
+        outlet_hub_radius: Some(0.05),
+        ..DesignOptions::default()
+    };
+    assert_eq!(options.impeller_kind(), ImpellerKind::SemiAxial);
+    assert!(options.validate().is_ok());
+
+    let contradiction = DesignOptions {
+        impeller: Some(ImpellerKind::Radial),
+        outlet_hub_radius: Some(0.05),
+        ..DesignOptions::default()
+    };
+    assert_eq!(contradiction.validate().unwrap_err().name, "impeller");
 }

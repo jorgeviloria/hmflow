@@ -412,3 +412,22 @@ fn the_beta_abscissa_roundtrips_and_rejects_other_tokens() {
     project.design.beta_abscissa.clear();
     assert!(codes(&project).is_empty());
 }
+
+#[test]
+fn the_impeller_kind_roundtrips_and_rejects_other_tokens() {
+    let mut project = Project::new("demo", PumpType::EndSuction);
+    assert!(!project.to_toml().unwrap().contains("impeller"));
+
+    project.design.impeller = "semi_axial".to_string();
+    let text = project.to_toml().unwrap();
+    assert!(text.contains("impeller = \"semi_axial\""), "{text}");
+    assert_eq!(
+        Project::from_toml(&text).unwrap().design.impeller,
+        "semi_axial"
+    );
+
+    project.design.impeller = "axial".to_string();
+    assert_eq!(codes(&project), ["HM-PROJ-034"]);
+    project.design.impeller = "radial".to_string();
+    assert!(codes(&project).is_empty());
+}

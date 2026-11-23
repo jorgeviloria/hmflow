@@ -23,8 +23,6 @@ Diseño preliminar end-suction OH1/OH2
   Espesores: álabe e = 4.1 mm   salida 2.1 mm   tapas 5.2 mm   holgura anillo Δd = 0.36 mm
   Motor: 19.54 kW × 1.25 (API 610) = 24.43 kW → 30 kW (IEC)   máx. curva 26.03 kW
   Viscosidad: ν = 1.003 cSt   fQ = 1.000   fH = 1.000   fη = 1.000
-[Warning] HM-DES-001: nq = 9.7 fuera del rango preliminar 10..100
-        sugerencia: El diseño preliminar se calibró para bombas centrífugas end-suction.
 [Info] HM-DES-017: H0/Hd = 1.08, por debajo del 1.2 que Gülich recomienda con nq < 40 (p. 403): curva Q-H plana
         sugerencia: Si hace falta una curva más estable, reduce ψ o estrecha la voluta.
 [Info] HM-DES-035: w1q/w1m = 0.95 en el punto de diseño, fuera de 0.75..0.85 (Gülich 2020, p. 415): garganta estrecha. Depende de la incidencia i1 (por defecto 2°) y se calcula con el borde de ataque 2D, que no distingue líneas de corriente

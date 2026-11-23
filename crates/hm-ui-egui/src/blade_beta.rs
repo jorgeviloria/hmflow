@@ -179,6 +179,7 @@ pub(super) struct BetaSnapshot {
     pub incidence: String,
     pub beta2: String,
     pub abscissa: String,
+    pub impeller: String,
 }
 
 impl BetaSnapshot {
@@ -189,6 +190,7 @@ impl BetaSnapshot {
             incidence: inputs.incidence.clone(),
             beta2: inputs.beta2.clone(),
             abscissa: inputs.beta_abscissa.clone(),
+            impeller: inputs.impeller.clone(),
         }
     }
 
@@ -198,6 +200,7 @@ impl BetaSnapshot {
         inputs.incidence.clone_from(&self.incidence);
         inputs.beta2.clone_from(&self.beta2);
         inputs.beta_abscissa.clone_from(&self.abscissa);
+        inputs.impeller.clone_from(&self.impeller);
     }
 }
 
@@ -315,6 +318,18 @@ const ABSCISSA_CHOICES: [(&str, &str); 4] = [
     ("conformal", "m conforme"),
 ];
 
+/// Opciones del tipo de rodete: valor en el `.hmf` y etiqueta.
+const IMPELLER_CHOICES: [(&str, &str); 2] = [("", "radial"), ("semi_axial", "semiaxial")];
+
+/// La etiqueta del tipo de rodete guardado.
+fn impeller_label(token: &str) -> &'static str {
+    if token.trim() == "semi_axial" {
+        "semiaxial"
+    } else {
+        "radial"
+    }
+}
+
 /// La etiqueta de la abscisa guardada en la caja.
 fn abscissa_label(token: &str) -> &'static str {
     ABSCISSA_CHOICES
@@ -348,6 +363,26 @@ pub(super) fn blade_beta_view(
             history.record(&BetaSnapshot::of(inputs), ui.input(|input| input.time));
             edited = true;
         }
+        ui.separator();
+        ui.label("Rodete:");
+        egui::ComboBox::from_id_salt("blade_impeller")
+            .selected_text(impeller_label(&inputs.impeller))
+            .show_ui(ui, |ui| {
+                for (value, label) in IMPELLER_CHOICES {
+                    if ui
+                        .selectable_label(inputs.impeller.trim() == value, label)
+                        .on_hover_text(
+                            "Radial: el borde de salida es un cilindro. Semiaxial: el cubo \
+                             cierra antes y el borde queda oblicuo (Gülich §7.5); pide nq > 40.",
+                        )
+                        .clicked()
+                    {
+                        inputs.impeller = value.to_string();
+                        history.record(&BetaSnapshot::of(inputs), ui.input(|input| input.time));
+                        edited = true;
+                    }
+                }
+            });
         ui.separator();
         ui.label("Abscisa de β:");
         egui::ComboBox::from_id_salt("blade_abscissa")

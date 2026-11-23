@@ -638,6 +638,10 @@ pub struct Design {
     /// en las fibras), `radius`, `arc` o `conformal`.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub beta_abscissa: String,
+    /// Tipo de rodete: vacío o `radial` (el de siempre) y `semi_axial`
+    /// (Gülich 2020, §7.5).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub impeller: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -752,6 +756,7 @@ impl Project {
                 standard: pump_type.default_standard().to_string(),
                 method: String::new(),
                 beta_abscissa: String::new(),
+                impeller: String::new(),
             },
             operating: Operating {
                 q: "120 m3/h".to_string(),
@@ -863,6 +868,17 @@ impl Project {
                 .with_hint(
                     "Vacío: la del motor, radio en el álabe cilíndrico y arco en las fibras.",
                 ),
+            );
+        }
+
+        let impeller = self.design.impeller.trim();
+        if !matches!(impeller, "" | "radial" | "semi_axial") {
+            diagnostics.push(
+                Diagnostic::error(
+                    "HM-PROJ-034",
+                    format!("[design] `impeller` debe ser radial o semi_axial: {impeller}"),
+                )
+                .with_hint("Vacío: radial, el diseño de siempre; semi_axial pide nq > 40."),
             );
         }
 

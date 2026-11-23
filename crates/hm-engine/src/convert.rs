@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use hm_design::geometry::{BladeAbscissa, DEFAULT_INCIDENCE_DEG};
 use hm_design::{
     CasingFit, CasingLeakage, DEFAULT_K_EFF, DEFAULT_VOLUTE_C, DEFAULT_VOLUTE_RATIO, DesignError,
-    DesignOptions, DesignResult, MODEL_VOLUTE_PARAMS, OPTIONAL_PARAMS, PARAM_SPECS, ParamSpec,
-    designed_si, water_density,
+    DesignOptions, DesignResult, ImpellerKind, MODEL_VOLUTE_PARAMS, OPTIONAL_PARAMS, PARAM_SPECS,
+    ParamSpec, designed_si, water_density,
 };
 use hm_project::{Casing, Param, Project};
 use hm_units::{Quantity, parse_quantity, parse_unit};
@@ -662,8 +662,27 @@ pub(crate) fn design_options(project: &Project) -> Result<DesignOptions, EngineE
         options.casing = Some(casing_fit(casing)?);
     }
     options.beta_abscissa = beta_abscissa(&project.design.beta_abscissa)?;
+    options.impeller = impeller_kind(&project.design.impeller)?;
 
     Ok(options)
+}
+
+/// El tipo de rodete de `[design]`. Vacío: radial.
+fn impeller_kind(text: &str) -> Result<Option<ImpellerKind>, EngineError> {
+    let text = text.trim();
+    let value = match text {
+        "" => return Ok(None),
+        "radial" => ImpellerKind::Radial,
+        "semi_axial" => ImpellerKind::SemiAxial,
+        other => {
+            return Err(input_error(
+                CaseField::Param("impeller"),
+                "HM-PROJ-034",
+                format!("`impeller` debe ser radial o semi_axial: {other}"),
+            ));
+        }
+    };
+    Ok(Some(value))
 }
 
 /// La abscisa de β de `[design]`. Vacío: la del motor.

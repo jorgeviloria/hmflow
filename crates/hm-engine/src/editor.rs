@@ -190,6 +190,8 @@ pub struct DesignEdits {
     pub outlet_hub_radius: String,
     /// Abscisa de β: vacío (la del motor), `radius`, `arc` o `conformal`.
     pub beta_abscissa: String,
+    /// Tipo de rodete: vacío (radial), `radial` o `semi_axial`.
+    pub impeller: String,
 }
 
 /// Lo que hay que mostrar en las cajas: solo las decisiones y las medidas. Un φ
@@ -242,6 +244,7 @@ pub fn design_edits(project: &Project) -> DesignEdits {
         draft_angle: written("draft_angle_deg"),
         outlet_hub_radius: measure("outlet_hub_radius", 0.0),
         beta_abscissa: project.design.beta_abscissa.trim().to_string(),
+        impeller: project.design.impeller.trim().to_string(),
     }
 }
 
@@ -278,6 +281,7 @@ fn apply_edits(project: &mut Project, edits: &DesignEdits) -> Result<(), EngineE
     write_measure(project, "draft_angle_deg", &edits.draft_angle);
     write_measure(project, "outlet_hub_radius", &edits.outlet_hub_radius);
     project.design.beta_abscissa = edits.beta_abscissa.trim().to_string();
+    project.design.impeller = edits.impeller.trim().to_string();
     Ok(())
 }
 

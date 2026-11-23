@@ -84,6 +84,8 @@ pub struct Inputs {
     pub outlet_hub_radius: String,
     /// Abscisa de β: vacío (la del motor), `radius`, `arc` o `conformal`.
     pub beta_abscissa: String,
+    /// Tipo de rodete: vacío (radial), `radial` o `semi_axial`.
+    pub impeller: String,
     /// Lo editado del meridiano (`[meridian]`); vacío es lo del motor.
     pub meridian: Meridian,
 }
@@ -328,6 +330,7 @@ impl Default for Inputs {
             draft_angle: String::new(),
             outlet_hub_radius: String::new(),
             beta_abscissa: String::new(),
+            impeller: String::new(),
             meridian: Meridian::default(),
         }
     }
@@ -457,6 +460,7 @@ fn edits_from(inputs: &Inputs) -> Result<DesignEdits, (Field, String)> {
         draft_angle: inputs.draft_angle.clone(),
         outlet_hub_radius: inputs.outlet_hub_radius.clone(),
         beta_abscissa: inputs.beta_abscissa.clone(),
+        impeller: inputs.impeller.clone(),
     })
 }
 
@@ -949,6 +953,7 @@ pub fn open_loaded(project: Project) -> Result<OpenedFile, String> {
         .outlet_hub_radius
         .clone_from(&opened.edits.outlet_hub_radius);
     inputs.beta_abscissa.clone_from(&opened.edits.beta_abscissa);
+    inputs.impeller.clone_from(&opened.edits.impeller);
     inputs.meridian = project.meridian.clone().unwrap_or_default();
     let basis = Basis::from_opened(&project, &opened, &inputs);
     Ok(OpenedFile {
@@ -1521,6 +1526,7 @@ mod tests {
             inputs.thickness_shroud = "6 mm".to_string();
             inputs.outlet_hub_radius = "95 mm".to_string();
             inputs.beta_abscissa = "conformal".to_string();
+            inputs.impeller = "semi_axial".to_string();
         });
         let case = super::case_from_inputs(&inputs, &Basis::default()).unwrap();
         assert_eq!(case.design.beta_bow1_hub_deg, Some(5.0));
@@ -1535,6 +1541,10 @@ mod tests {
         assert_eq!(
             case.design.beta_abscissa,
             Some(hm_design::geometry::BladeAbscissa::Conformal)
+        );
+        assert_eq!(
+            case.design.impeller_kind(),
+            hm_design::ImpellerKind::SemiAxial
         );
     }
 

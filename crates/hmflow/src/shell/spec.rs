@@ -34,21 +34,21 @@ pub(crate) fn show(app: &App, ui: &mut egui::Ui, view: egui::Rect) {
                     .color(t.accent),
             );
             ui.label(
-                RichText::new("Ficha del rodete")
+                RichText::new("Superficies del rodete")
                     .size(10.5)
                     .family(FontFamily::Name(Arc::from("InterSemiBold")))
                     .color(t.text),
             );
             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                 ui.label(
-                    RichText::new(format!("{} triángulos", project.triangles))
+                    RichText::new(format!("{} triángulos de superficie", project.triangles))
                         .size(7.5)
                         .color(t.text_weak),
                 );
             });
         });
         ui.label(
-            RichText::new("Geometría derivada del punto de diseño")
+            RichText::new("Superficies hidráulicas derivadas del punto de diseño")
                 .size(8.0)
                 .color(t.text_weak),
         );

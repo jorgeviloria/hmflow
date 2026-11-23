@@ -1,6 +1,6 @@
-//! Malla procedural del rodete a partir del corte meridional del motor.
+//! Superficies procedurales del rodete a partir del corte meridional del motor.
 //!
-//! Fase 1: solo el rodete —tapas, cubo y álabes—. La voluta y el conjunto
+//! Fase 1: solo el rodete —tapas, cubo y álabes— como superficies abiertas.
 //! mecánico llegan en fases posteriores. Las tapas salen de las curvas
 //! meridionales que calcula `hm-design`; los álabes, de su línea media.
 
@@ -13,9 +13,10 @@ use hm_design::geometry::Geometry;
 use hm_design::mechanics::Mechanics;
 use hm_design::meridian::{ChannelStation, MeridionalModel};
 
-const COPPER: [f32; 4] = [0.88, 0.55, 0.30, 1.0];
-const COPPER_DARK: [f32; 4] = [0.42, 0.24, 0.14, 1.0];
-const COPPER_EDGE: [f32; 4] = [0.68, 0.38, 0.19, 1.0];
+const SHROUD: [f32; 4] = [0.28, 0.66, 0.64, 1.0];
+const HUB: [f32; 4] = [0.72, 0.44, 0.24, 1.0];
+const BLADE_PS: [f32; 4] = [0.80, 0.50, 0.27, 1.0];
+const BLADE_SS: [f32; 4] = [0.80, 0.50, 0.27, 1.0];
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -79,10 +80,6 @@ pub(crate) fn impeller(
         return fallback(result, geometry, r2, center_z);
     }
 
-    let shroud_thickness = mechanics
-        .map(|mechanics| (mechanics.shroud_thickness * 1000.0) as f32)
-        .unwrap_or(r2 * 0.035)
-        .clamp(1.5, r2 * 0.08);
     let blade_thickness = mechanics
         .map(|mechanics| (mechanics.blade_thickness * 1000.0) as f32)
         .unwrap_or(r2 * 0.02)
@@ -94,55 +91,20 @@ pub(crate) fn impeller(
 
     let mut builder = Builder::default();
 
-    // Tapa trasera completa: la cara hidráulica y su espesor hacia atrás.
-    let hub_inner = hub.clone();
-    let hub_outer = offset_z(&hub, shroud_thickness);
-    builder.band(
-        &frame,
-        &hub_inner,
-        &hub_outer,
-        0.0,
-        TAU,
-        96,
-        COPPER_DARK,
-        COPPER_EDGE,
-        false,
-    );
+    // Superficie del cubo: la cara hidráulica, sin espesor.
+    builder.revolve(&frame, &hub, 128, HUB, 0.0, TAU);
 
-    // Tapa delantera cortada: deja ver los álabes en el sector que mira a cámara.
-    let shroud_inner = shroud.clone();
-    let shroud_outer = offset_z(&shroud, -shroud_thickness);
-    builder.band(
-        &frame,
-        &shroud_inner,
-        &shroud_outer,
-        90.0_f32.to_radians(),
-        270.0_f32.to_radians(),
-        56,
-        COPPER,
-        COPPER_EDGE,
-        true,
-    );
-
-    // Cubo central y nariz.
-    let r_hub = ((model.params.d1i * 0.5) as f32).max(5.0);
-    let nose = (blade_thickness * 2.2).max(4.0);
+    // Superficie de la tapa delantera, cortada para dejar ver los álabes.
     builder.revolve(
         &frame,
-        &[
-            (-nose, 0.0),
-            (-nose * 0.8, r_hub * 0.38),
-            (0.0, r_hub),
-            (z_max, r_hub),
-            (z_max, 0.0),
-        ],
-        56,
-        COPPER_DARK,
-        0.0,
-        TAU,
+        &shroud,
+        64,
+        SHROUD,
+        90.0_f32.to_radians(),
+        270.0_f32.to_radians(),
     );
 
-    // Álabe barrido entre las dos tapas.
+    // Álabe como dos superficies (presión y succión) y sus bordes.
     let stations = model.channel();
     if stations.len() >= 2 {
         let count = result.selection.blade_count.max(3) as usize;
@@ -159,13 +121,6 @@ pub(crate) fn impeller(
             );
         }
     }
-
-    // Sombra de contacto bajo el rodete.
-    builder.disc_xy(
-        Vec3::new(0.0, 0.0, 0.25),
-        r2 * 1.06,
-        [0.02, 0.025, 0.03, 0.24],
-    );
 
     builder.finish()
 }
@@ -204,14 +159,10 @@ fn blades(
     for pair in rings.windows(2) {
         let [a0, b0, c0, d0] = pair[0];
         let [a1, b1, c1, d1] = pair[1];
-        builder.quad(a0, a1, d1, d0, COPPER);
-        builder.quad(b0, b1, a1, a0, COPPER_EDGE);
-        builder.quad(c0, c1, b1, b0, COPPER_DARK);
-        builder.quad(d0, d1, c1, c0, COPPER_EDGE);
-    }
-    if let (Some(first), Some(last)) = (rings.first(), rings.last()) {
-        builder.quad(first[0], first[1], first[2], first[3], COPPER);
-        builder.quad(last[0], last[1], last[2], last[3], COPPER);
+        // Cara de presión y cara de succión. Sin los cantos de cubo y tapa:
+        // el álabe queda como una superficie abierta, no como un sólido.
+        builder.quad(a0, b0, b1, a1, BLADE_PS);
+        builder.quad(d0, d1, c1, c0, BLADE_SS);
     }
 }
 
@@ -261,28 +212,21 @@ fn to_profile(points: &[[f64; 2]]) -> Vec<(f32, f32)> {
         .collect()
 }
 
-fn offset_z(points: &[(f32, f32)], delta: f32) -> Vec<(f32, f32)> {
-    points.iter().map(|(z, r)| (z + delta, *r)).collect()
-}
-
 fn fallback(result: &DesignResult, geometry: &Geometry, r2: f32, center_z: f32) -> ImpellerMesh {
     let mut builder = Builder::default();
     let b2 = (result.b2.si * 1000.0).clamp(5.0, 80.0) as f32;
     let hub_r = (r2 * 0.18).max(5.0);
     let z = Vec3::new(0.0, 0.0, center_z);
     let back = -b2 * 0.5;
-    builder.disc_x(z, back - 4.0, r2 * 1.01, 4.0, COPPER_DARK);
     builder.lathe(
         &[
-            (back - 2.0, 0.0),
             (back - 2.0, hub_r),
             (b2 * 0.70, hub_r),
             (b2 * 0.95, hub_r * 0.78),
             (b2 * 1.16, hub_r * 0.42),
-            (b2 * 1.24, 0.0),
         ],
-        48,
-        COPPER,
+        64,
+        HUB,
         z,
     );
     let count = result.selection.blade_count.max(3) as usize;
@@ -307,17 +251,10 @@ fn fallback(result: &DesignResult, geometry: &Geometry, r2: f32, center_z: f32) 
         for pair in rings.windows(2) {
             let [a0, b0, c0, d0] = pair[0];
             let [a1, b1, c1, d1] = pair[1];
-            builder.quad(a0, a1, b1, b0, COPPER);
-            builder.quad(b0, b1, c1, c0, COPPER_DARK);
-            builder.quad(c0, c1, d1, d0, COPPER_DARK);
-            builder.quad(d0, d1, a1, a0, COPPER);
+            builder.quad(a0, b0, b1, a1, BLADE_PS);
+            builder.quad(d0, d1, c1, c0, BLADE_SS);
         }
     }
-    builder.disc_xy(
-        Vec3::new(0.0, 0.0, 0.25),
-        r2 * 1.06,
-        [0.02, 0.025, 0.03, 0.24],
-    );
     builder.finish()
 }
 
@@ -348,77 +285,6 @@ impl Builder {
     fn quad(&mut self, a: Vec3, b: Vec3, c: Vec3, d: Vec3, color: [f32; 4]) {
         self.tri(a, b, c, color);
         self.tri(a, c, d, color);
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn band(
-        &mut self,
-        frame: &Frame,
-        inner: &[(f32, f32)],
-        outer: &[(f32, f32)],
-        start: f32,
-        end: f32,
-        segments: usize,
-        inner_color: [f32; 4],
-        edge_color: [f32; 4],
-        caps: bool,
-    ) {
-        if inner.len() < 2 || inner.len() != outer.len() {
-            return;
-        }
-        let step = (end - start) / segments as f32;
-        for segment in 0..segments {
-            let a0 = start + step * segment as f32;
-            let a1 = a0 + step;
-            for index in 0..inner.len() - 1 {
-                let (zi0, ri0) = inner[index];
-                let (zi1, ri1) = inner[index + 1];
-                let (zo0, ro0) = outer[index];
-                let (zo1, ro1) = outer[index + 1];
-                self.quad(
-                    frame.point(zi0, ri0, a0),
-                    frame.point(zi1, ri1, a0),
-                    frame.point(zi1, ri1, a1),
-                    frame.point(zi0, ri0, a1),
-                    inner_color,
-                );
-                self.quad(
-                    frame.point(zo0, ro0, a1),
-                    frame.point(zo1, ro1, a1),
-                    frame.point(zo1, ro1, a0),
-                    frame.point(zo0, ro0, a0),
-                    COPPER_EDGE,
-                );
-                if index == 0 {
-                    self.quad(
-                        frame.point(zi0, ri0, a0),
-                        frame.point(zi0, ri0, a1),
-                        frame.point(zo0, ro0, a1),
-                        frame.point(zo0, ro0, a0),
-                        edge_color,
-                    );
-                }
-                if index + 1 == inner.len() - 1 {
-                    self.quad(
-                        frame.point(zi1, ri1, a0),
-                        frame.point(zo1, ro1, a0),
-                        frame.point(zo1, ro1, a1),
-                        frame.point(zi1, ri1, a1),
-                        edge_color,
-                    );
-                }
-                if caps && (segment == 0 || segment + 1 == segments) {
-                    let angle = if segment == 0 { a0 } else { a1 };
-                    self.quad(
-                        frame.point(zi0, ri0, angle),
-                        frame.point(zi1, ri1, angle),
-                        frame.point(zo1, ro1, angle),
-                        frame.point(zo0, ro0, angle),
-                        edge_color,
-                    );
-                }
-            }
-        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -459,20 +325,6 @@ impl Builder {
         }
     }
 
-    fn disc_x(&mut self, center: Vec3, x: f32, radius: f32, thickness: f32, color: [f32; 4]) {
-        self.lathe(
-            &[
-                (x, 0.0),
-                (x, radius),
-                (x + thickness, radius),
-                (x + thickness, 0.0),
-            ],
-            64,
-            color,
-            center,
-        );
-    }
-
     fn lathe(&mut self, profile: &[(f32, f32)], segments: usize, color: [f32; 4], center: Vec3) {
         for pair in profile.windows(2) {
             let (x0, r0) = pair[0];
@@ -498,17 +350,6 @@ impl Builder {
                     self.quad(p00, p01, p11, p10, color);
                 }
             }
-        }
-    }
-
-    fn disc_xy(&mut self, center: Vec3, radius: f32, color: [f32; 4]) {
-        let segments = 64;
-        for index in 0..segments {
-            let a0 = TAU * index as f32 / segments as f32;
-            let a1 = TAU * (index + 1) as f32 / segments as f32;
-            let p0 = center + Vec3::new(radius * a0.cos(), radius * a0.sin(), 0.0);
-            let p1 = center + Vec3::new(radius * a1.cos(), radius * a1.sin(), 0.0);
-            self.tri(center, p0, p1, color);
         }
     }
 
@@ -569,5 +410,11 @@ mod tests {
             vertex.position.iter().all(|value| value.is_finite())
                 && vertex.normal.iter().all(|value| value.is_finite())
         }));
+        // Sin sombra ni tapas: todas las superficies son opacas y están las
+        // tres familias (tapa, cubo y álabe).
+        assert!(mesh.vertices.iter().all(|vertex| vertex.color[3] == 1.0));
+        assert!(mesh.vertices.iter().any(|vertex| vertex.color == SHROUD));
+        assert!(mesh.vertices.iter().any(|vertex| vertex.color == HUB));
+        assert!(mesh.vertices.iter().any(|vertex| vertex.color == BLADE_PS));
     }
 }

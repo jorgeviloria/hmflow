@@ -216,7 +216,7 @@ pub(crate) fn show(app: &mut App, ctx: &egui::Context) {
             ui.label(
                 RichText::new(
                     "La vista previa calcula el 1D con estas cajas. Aplicar escribe el .hmf y \
-                     regenera el sólido; deshacer lo revierte.",
+                     regenera las superficies; deshacer lo revierte.",
                 )
                 .size(8.5)
                 .color(t.text_weak),

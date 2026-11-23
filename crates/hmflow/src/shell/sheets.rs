@@ -1,4 +1,4 @@
-//! Modales de parámetros. El visor no se mueve: el sólido sigue detrás.
+//! Modales de parámetros. El visor no se mueve: las superficies siguen detrás.
 
 use std::sync::Arc;
 
@@ -40,7 +40,7 @@ fn show_impeller(app: &mut App, ctx: &egui::Context) {
         header(
             ui,
             "Rodete",
-            "Vacío significa que lo elige el motor. Al aceptar, el sólido se regenera.",
+            "Vacío significa que lo elige el motor. Al aceptar, las superficies se regeneran.",
             &mut close,
         );
         if let Some(summary) = &summary {
@@ -133,7 +133,7 @@ fn show_results(app: &mut App, ctx: &egui::Context) {
                 "Voluta calculada · ancho {:.0} mm · garganta {throat}",
                 result.volute.width.si * 1000.0
             ),
-            format!("{} triángulos en el rodete", project.triangles),
+            format!("{} triángulos de superficie", project.triangles),
         ];
         for warning in project.warnings().into_iter().take(4) {
             rows.push(warning);
@@ -149,7 +149,7 @@ fn show_results(app: &mut App, ctx: &egui::Context) {
         header(
             ui,
             "Resultados",
-            "La voluta ya sale del cálculo. Su sólido todavía no está en el visor.",
+            "La voluta ya sale del cálculo. Su superficie todavía no está en el visor.",
             &mut close,
         );
         if let Some(lines) = &lines {

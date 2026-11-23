@@ -70,7 +70,7 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
                             );
                         });
                     ui.label(
-                        RichText::new("Diseño recalculado y malla actualizada.")
+                        RichText::new("Diseño recalculado y superficies actualizadas.")
                             .size(9.0)
                             .color(t.text_weak),
                     );

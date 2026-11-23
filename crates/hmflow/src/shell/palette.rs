@@ -30,7 +30,7 @@ const ENTRIES: &[Entry] = &[
     },
     Entry {
         label: "Rodete",
-        hint: "Fijar álabes y β2; el sólido se regenera",
+        hint: "Fijar álabes y β2; las superficies se regeneran",
         command: "Álabes",
     },
     Entry {

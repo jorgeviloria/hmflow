@@ -23,7 +23,7 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui, view: egui::Rect) {
                 }
                 ui.label(
                     RichText::new(if app.state.project.is_some() {
-                        "1 sólido"
+                        "superficies"
                     } else {
                         "vacío"
                     })

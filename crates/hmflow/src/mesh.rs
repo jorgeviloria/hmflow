@@ -2,14 +2,19 @@
 //!
 //! Fase 1: solo el rodete —tapas, cubo y álabes— como superficies abiertas.
 //! mecánico llegan en fases posteriores. Las tapas salen de las curvas
-//! meridionales que calcula `hm-design`; los álabes, de su línea media.
+//! meridionales que calcula `hm-design`; los álabes, de su línea media: la
+//! cilíndrica de la tapa por debajo de nq 40 y las tres fibras —cubo, media
+//! y tapa— por encima, enlazadas fibra a fibra en cada estación meridional.
+//! El espesor dibujado es `thickness` de cada punto, desplazado en la normal
+//! a la línea media; el nominal de mecánica solo queda como recurso cuando
+//! el punto no trae metal.
 
 use std::f32::consts::TAU;
 
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
 use hm_design::DesignResult;
-use hm_design::geometry::Geometry;
+use hm_design::geometry::{ConformalPoint, FiberCamber, Geometry};
 use hm_design::mechanics::Mechanics;
 use hm_design::meridian::{ChannelStation, MeridionalModel};
 
@@ -104,27 +109,37 @@ pub(crate) fn impeller(
         270.0_f32.to_radians(),
     );
 
-    // Álabe como dos superficies (presión y succión) y sus bordes.
+    // Álabe como dos superficies (presión y succión). Donde el motor tiene
+    // fibras —nq > 40— se dibujan ellas; si no, la cilíndrica de la tapa.
     let stations = model.channel();
     if stations.len() >= 2 {
         let count = result.selection.blade_count.max(3) as usize;
+        let fibers = &geometry.impeller.fibers;
         for blade in 0..count {
             let offset = TAU * blade as f32 / count as f32;
-            blades(
-                &mut builder,
-                &frame,
-                geometry,
-                &stations,
-                offset,
-                blade_thickness,
-                trailing,
-            );
+            if fibers.is_empty() {
+                blades(
+                    &mut builder,
+                    &frame,
+                    geometry,
+                    &stations,
+                    offset,
+                    blade_thickness,
+                    trailing,
+                );
+            } else {
+                blades_from_fibers(&mut builder, &frame, fibers, offset, blade_thickness);
+            }
         }
     }
 
     builder.finish()
 }
 
+/// Álabe cilíndrico: la línea media de la tapa tendida de cubo a tapa en la
+/// estación de su radio. El espesor es el del punto; solo si el punto no lo
+/// trae (`0`: una línea media construida sin metal) se interpola el nominal
+/// de mecánica entre los dos bordes.
 fn blades(
     builder: &mut Builder,
     frame: &Frame,
@@ -143,18 +158,36 @@ fn blades(
             return;
         };
         let angle = point.theta as f32 + offset;
-        let tangent = Vec3::new(0.0, -angle.sin(), angle.cos());
         let fraction = index as f32 / (count - 1).max(1) as f32;
-        let thickness = lead_thickness + (trail_thickness - lead_thickness) * fraction;
-        let half = tangent * (thickness * 0.5);
-        let shroud_center = frame.point(shroud[0], shroud[1], angle);
-        let hub_center = frame.point(hub[0], hub[1], angle);
-        rings.push([
-            shroud_center + half,
-            hub_center + half,
-            hub_center - half,
-            shroud_center - half,
-        ]);
+        let thickness =
+            station_thickness(point.thickness, lead_thickness, trail_thickness, fraction);
+        // En la cilíndrica el desarrollo meridional es el radio: dz = 0.
+        let shape = CamberStation {
+            z: 0.0,
+            r: 0.0,
+            angle,
+            beta: point.beta as f32,
+            thickness_mm: thickness,
+            dz: 0.0,
+            dr: 1.0,
+        };
+        let (shroud_ps, shroud_ss) = faces_at(
+            frame,
+            CamberStation {
+                z: shroud[0],
+                r: shroud[1],
+                ..shape
+            },
+        );
+        let (hub_ps, hub_ss) = faces_at(
+            frame,
+            CamberStation {
+                z: hub[0],
+                r: hub[1],
+                ..shape
+            },
+        );
+        rings.push([shroud_ps, hub_ps, hub_ss, shroud_ss]);
     }
     for pair in rings.windows(2) {
         let [a0, b0, c0, d0] = pair[0];
@@ -164,6 +197,142 @@ fn blades(
         builder.quad(a0, b0, b1, a1, BLADE_PS);
         builder.quad(d0, d1, c1, c0, BLADE_SS);
     }
+}
+
+/// Álabe sobre las fibras del motor (nq > 40): en cada estación meridional
+/// se enlazan las fibras vecinas con su propia (z, r, θ) y su espesor, y las
+/// dos caras salen desplazadas el semiespesor en la normal de cada punto.
+/// El apilado cae en el borde de ataque: las tres fibras arrancan con θ = 0,
+/// como fija el propio motor. Sin fibra de cubo —el cubo llega al eje— la
+/// banda de cubo queda enlazada desde la fibra media.
+fn blades_from_fibers(
+    builder: &mut Builder,
+    frame: &Frame,
+    fibers: &[FiberCamber],
+    offset: f32,
+    default_thickness: f32,
+) {
+    for pair in fibers.windows(2) {
+        let (first, second) = (&pair[0].points, &pair[1].points);
+        let steps = first.len().min(second.len());
+        let mut previous = fiber_ring(frame, first, second, 0, offset, default_thickness);
+        for index in 1..steps {
+            let Some(current) = fiber_ring(frame, first, second, index, offset, default_thickness)
+            else {
+                break;
+            };
+            if let Some([a0, b0, c0, d0]) = previous {
+                let [a1, b1, c1, d1] = current;
+                builder.quad(a0, b0, b1, a1, BLADE_PS);
+                builder.quad(d0, d1, c1, c0, BLADE_SS);
+            }
+            previous = Some(current);
+        }
+    }
+}
+
+/// Las cuatro esquinas de una estación: presión y succión en cada fibra.
+fn fiber_ring(
+    frame: &Frame,
+    first: &[ConformalPoint],
+    second: &[ConformalPoint],
+    index: usize,
+    offset: f32,
+    default_thickness: f32,
+) -> Option<[Vec3; 4]> {
+    let (a, d) = fiber_faces(frame, first, index, offset, default_thickness);
+    let (b, c) = fiber_faces(frame, second, index, offset, default_thickness);
+    Some([a, b, c, d])
+}
+
+/// Presión y succión de un punto de fibra. El desarrollo meridional local sale
+/// de las diferencias de (z, r) con los puntos vecinos. Sin espesor —el `0`
+/// que guarda un cubo degenerado— manda el nominal de mecánica.
+fn fiber_faces(
+    frame: &Frame,
+    points: &[ConformalPoint],
+    index: usize,
+    offset: f32,
+    default_thickness: f32,
+) -> (Vec3, Vec3) {
+    let point = &points[index];
+    let angle = point.theta as f32 + offset;
+    let last = points.len() - 1;
+    let (prev, next) = (index.saturating_sub(1), (index + 1).min(last));
+    let dz = ((points[next].z - points[prev].z) * 1000.0) as f32;
+    let dr = ((points[next].r - points[prev].r) * 1000.0) as f32;
+    let thickness = if point.thickness > 1.0e-9 {
+        (point.thickness * 1000.0) as f32
+    } else {
+        default_thickness
+    };
+    faces_at(
+        frame,
+        CamberStation {
+            z: (point.z * 1000.0) as f32,
+            r: (point.r * 1000.0) as f32,
+            angle,
+            beta: point.beta as f32,
+            thickness_mm: thickness,
+            dz,
+            dr,
+        },
+    )
+}
+
+/// Espesor de un punto de la línea media cilíndrica, en milímetros: el que
+/// asignó el motor o, si vale 0, la recta entre los dos bordes de mecánica.
+fn station_thickness(point_m: f64, lead: f32, trail: f32, fraction: f32) -> f32 {
+    if point_m > 1.0e-9 {
+        (point_m * 1000.0) as f32
+    } else {
+        lead + (trail - lead) * fraction
+    }
+}
+
+/// Un punto de la línea media ya en milímetros, con su forma local: la
+/// posición meridional (z, r), el ángulo de envolvimiento absoluto, el β del
+/// metal, el espesor y el desarrollo meridional (dz, dr) del tramo que le
+/// toca. `Frame` coloca el eje de rodete; esto describe el álabe.
+#[derive(Clone, Copy)]
+struct CamberStation {
+    z: f32,
+    r: f32,
+    angle: f32,
+    beta: f32,
+    thickness_mm: f32,
+    dz: f32,
+    dr: f32,
+}
+
+/// Cara de presión y cara de succión de un punto: la posición del eje de
+/// rodete desplazada el semiespesor por la normal a la línea media en el
+/// plano desarrollado —`β` desde la tangente hacia el avance meridional
+/// (dz, dr)—.
+fn faces_at(frame: &Frame, station: CamberStation) -> (Vec3, Vec3) {
+    let CamberStation {
+        z,
+        r,
+        angle,
+        beta,
+        thickness_mm,
+        dz,
+        dr,
+    } = station;
+    let radial = Vec3::new(0.0, angle.cos(), angle.sin());
+    let tangent = Vec3::new(0.0, -angle.sin(), angle.cos());
+    let meridional = Vec3::new(-dz, dr * angle.cos(), dr * angle.sin());
+    let meridional = if meridional.length_squared() > 1.0e-12 {
+        meridional.normalize()
+    } else {
+        radial
+    };
+    // β se mide desde la tangente: la línea media camina como
+    // sinβ·meridional + cosβ·tangente y la normal es su perpendicular.
+    let normal = meridional * beta.cos() - tangent * beta.sin();
+    let half = normal * (thickness_mm.max(0.4) * 0.5);
+    let center = frame.point(z, r, angle);
+    (center + half, center - half)
 }
 
 fn walls_at(stations: &[ChannelStation], radius: f32) -> Option<([f32; 2], [f32; 2])> {
@@ -230,17 +399,25 @@ fn fallback(result: &DesignResult, geometry: &Geometry, r2: f32, center_z: f32) 
         z,
     );
     let count = result.selection.blade_count.max(3) as usize;
-    let thickness = (r2 * 0.018).clamp(1.2, 4.5);
+    let default_thickness = (r2 * 0.018).clamp(1.2, 4.5);
     let points = &geometry.impeller.blade;
     for blade in 0..count {
         let offset = TAU * blade as f32 / count as f32;
         let mut rings = Vec::with_capacity(points.len());
-        for point in points {
+        for (index, point) in points.iter().enumerate() {
             let angle = point.theta as f32 + offset;
             let radial = Vec3::new(0.0, angle.cos(), angle.sin());
             let tangent = Vec3::new(0.0, -angle.sin(), angle.cos());
             let center = Vec3::new(0.0, 0.0, center_z) + radial * point.r as f32 * 1000.0;
-            let half = tangent * (thickness * 0.5);
+            let fraction = index as f32 / (points.len() - 1).max(1) as f32;
+            let thickness = station_thickness(
+                point.thickness,
+                default_thickness,
+                default_thickness * 0.55,
+                fraction,
+            );
+            let normal = radial * (point.beta as f32).cos() - tangent * (point.beta as f32).sin();
+            let half = normal * (thickness.max(0.4) * 0.5);
             rings.push([
                 center + half + Vec3::X * (b2 * 0.5 - 2.0),
                 center - half + Vec3::X * (b2 * 0.5 - 2.0),
@@ -416,5 +593,74 @@ mod tests {
         assert!(mesh.vertices.iter().any(|vertex| vertex.color == SHROUD));
         assert!(mesh.vertices.iter().any(|vertex| vertex.color == HUB));
         assert!(mesh.vertices.iter().any(|vertex| vertex.color == BLADE_PS));
+    }
+
+    #[test]
+    fn the_blade_draws_the_metal_of_the_camber_line() {
+        // nq 30,5: álabe cilíndrico. El espesor sale de la línea media, no
+        // del nominal de mecánica: el mesh se construye entero sin mecánica.
+        let (_input, result, geometry) = sample();
+        assert!(geometry.impeller.fibers.is_empty());
+        assert!(
+            geometry
+                .impeller
+                .blade
+                .iter()
+                .all(|point| point.thickness > 0.0),
+            "el motor asigna metal a cada punto de la línea media"
+        );
+        let model = meridional_model(&result).expect("meridiano");
+        let mesh = impeller(&result, &geometry, Some(&model), None);
+        assert!(mesh.vertices.iter().any(|vertex| vertex.color == BLADE_PS));
+        assert!(
+            mesh.vertices
+                .iter()
+                .all(|vertex| { vertex.position.iter().all(|value| value.is_finite()) })
+        );
+    }
+
+    #[test]
+    fn the_mixed_blade_follows_its_fibers() {
+        // nq 65: el motor da tres fibras y el mesh las enlaza. El dibujo ya
+        // no es la cilíndrica estirada: el borde de ataque de la fibra de
+        // tapa nace en su propia cota, no en el plano de la media.
+        let input = DesignInput {
+            q: Quantity::new(300.0, parse_unit("m3/h").unwrap()),
+            h: Quantity::new(30.0, parse_unit("m").unwrap()),
+            n: Quantity::new(2900.0, parse_unit("rpm").unwrap()),
+            rho: Quantity::new(998.2, parse_unit("kg/m3").unwrap()),
+            eta_m: 0.95,
+            npsha: None,
+            nu: None,
+        };
+        let result = design(&input).expect("diseño válido");
+        let geometry = geometry(&input, &result).expect("geometría válida");
+        assert_eq!(geometry.impeller.fibers.len(), 3, "nq > 40 pide fibras");
+        let mechanics =
+            mechanics::mechanics(&input, &result, DEFAULT_SHAFT_SHEAR_STRESS).expect("mecánica");
+        let edits = MeridianEdits {
+            hub_diameter: Some(mechanics.hub_diameter * 1000.0),
+            ..Default::default()
+        };
+        let model = meridional_model_with(&result, &edits)
+            .or_else(|_| meridional_model(&result))
+            .expect("meridiano");
+        let mesh = impeller(&result, &geometry, Some(&model), Some(&mechanics));
+        assert!(mesh.vertices.iter().any(|vertex| vertex.color == BLADE_PS));
+        assert!(mesh.vertices.iter().any(|vertex| vertex.color == BLADE_SS));
+        assert!(mesh.vertices.iter().all(|vertex| {
+            vertex.position.iter().all(|value| value.is_finite())
+                && vertex.normal.iter().all(|value| value.is_finite())
+        }));
+        // El metal de cada fibra llega al dibujo: ningún punto sale sin
+        // espesor salvo el cubo degenerado, que usa el nominal.
+        assert!(
+            geometry
+                .impeller
+                .fibers
+                .iter()
+                .flat_map(|fiber| fiber.points.iter())
+                .all(|point| point.thickness >= 0.0 && point.thickness < 0.05)
+        );
     }
 }

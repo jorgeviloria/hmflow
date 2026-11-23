@@ -381,13 +381,15 @@ fn a_fiber_bow_changes_only_that_fiber() {
     let hub_plain = fiber(&plain, Fiber::Hub);
     let hub_bowed = fiber(&bowed, Fiber::Hub);
     let mid = hub_plain.points.len() / 2;
-    // Con el envoltorio común la manija del cubo no mueve su envolvimiento
-    // —todas las fibras comparten el de la media—: mueve la forma de la
-    // curva. Alguien se lo agradecerá cuando el envoltorio sea editable.
-    close(hub_bowed.wrap_angle, hub_plain.wrap_angle, 1e-9);
+    // La manija del cubo suma su desviación sobre el envoltorio común ya
+    // resuelto: más β en el centro y menos envolvimiento, como se pide.
     assert!(
-        hub_bowed.points[mid].beta != hub_plain.points[mid].beta,
-        "la manija del cubo no movió su curva"
+        hub_bowed.points[mid].beta > hub_plain.points[mid].beta,
+        "la manija del cubo tiene que subir β"
+    );
+    assert!(
+        hub_bowed.wrap_angle < hub_plain.wrap_angle,
+        "más β en el medio deja menos envoltorio"
     );
     for name in [Fiber::Mean, Fiber::Shroud] {
         assert_eq!(fiber(&plain, name).points, fiber(&bowed, name).points);

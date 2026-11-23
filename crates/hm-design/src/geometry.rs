@@ -582,6 +582,7 @@ fn fiber_cambers(result: &DesignResult) -> Result<Vec<FiberCamber>, DesignError>
         ordinates: Vec<(f64, f64)>,
         factors: Vec<f64>,
         base: Vec<f64>,
+        bow_term: Vec<f64>,
         leading: f64,
         trailing: f64,
         bow: (f64, f64),
@@ -629,9 +630,20 @@ fn fiber_cambers(result: &DesignResult) -> Result<Vec<FiberCamber>, DesignError>
         // El mismo tramo plano y la misma abscisa en las tres fibras.
         let hold = result.selection.blade_hold;
         let fractions = abscissa_fractions(&meridional, &ordinates, result.selection.beta_abscissa);
+        // La curva sin desviación sostiene el envoltorio común; la
+        // desviación de las manijas se suma encima y arrastra su envoltorio.
         let base: Vec<f64> = fractions
             .iter()
-            .map(|fraction| beta_profile(beta1, beta2, bow, beta_hold_fraction(*fraction, hold)))
+            .map(|fraction| {
+                beta_profile(beta1, beta2, (0.0, 0.0), beta_hold_fraction(*fraction, hold))
+            })
+            .collect();
+        let bow_term: Vec<f64> = fractions
+            .iter()
+            .map(|fraction| {
+                let held = beta_hold_fraction(*fraction, hold);
+                beta_profile(beta1, beta2, bow, held) - beta_profile(beta1, beta2, (0.0, 0.0), held)
+            })
             .collect();
         // El bulto del envoltorio común vale 0 donde la curva está plana por
         // el tramo de borde: el hold no se rompe.
@@ -652,6 +664,7 @@ fn fiber_cambers(result: &DesignResult) -> Result<Vec<FiberCamber>, DesignError>
             ordinates,
             factors,
             base,
+            bow_term,
             leading,
             trailing,
             bow,
@@ -668,7 +681,15 @@ fn fiber_cambers(result: &DesignResult) -> Result<Vec<FiberCamber>, DesignError>
             plans
                 .iter()
                 .find(|plan| plan.fiber == Fiber::Mean)
-                .map(|plan| fiber_wrap(&plan.meridional, &plan.ordinates, &plan.base))
+                .map(|plan| {
+                    let bowed: Vec<f64> = plan
+                        .base
+                        .iter()
+                        .zip(&plan.bow_term)
+                        .map(|(base, bow)| base + bow)
+                        .collect();
+                    fiber_wrap(&plan.meridional, &plan.ordinates, &bowed)
+                })
         })
         .flatten();
     let mut fibers = Vec::with_capacity(plans.len());
@@ -679,6 +700,7 @@ fn fiber_cambers(result: &DesignResult) -> Result<Vec<FiberCamber>, DesignError>
             ordinates,
             factors,
             base,
+            bow_term,
             leading,
             trailing,
             bow,
@@ -703,7 +725,8 @@ fn fiber_cambers(result: &DesignResult) -> Result<Vec<FiberCamber>, DesignError>
         let betas: Vec<f64> = base
             .iter()
             .zip(&factors)
-            .map(|(beta, factor)| beta + bump * factor)
+            .zip(&bow_term)
+            .map(|((beta, factor), bow)| beta + bump * factor + bow)
             .collect();
         // El tope de (5°, 90°) se comprueba sobre la curva final de la fibra,
         // con el β1 de nacimiento y el bunto común ya puestos.

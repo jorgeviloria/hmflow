@@ -213,6 +213,21 @@ fn blades(
 /// como fija el propio motor. Sin fibra de cubo —el cubo llega al eje y el
 /// motor no la calcula— el álabe baja hasta la pared de cubo con el θ, el β
 /// y el metal de la fibra media en la misma estación.
+/// Filas del loft suave de la envergadura. Con tres fibras de diseño la
+/// curva de span es una única cuadrática por estación; doce tramos bastan
+/// para que el alabe no muestre el pliegue de la fibra media.
+const SPAN_ROWS: usize = 12;
+
+/// Álabe sobre las fibras del motor (nq > 40). En cada estación meridional
+/// se tiende un loft suave de cubo a tapa: la cuadrática que pasa por las
+/// tres fibras (s = 0, 0,5, 1), muestreada en [`SPAN_ROWS`] tramos. Así la
+/// superficie no quiebra en la fibra media —el pliegue que dejaban las dos
+/// tiras regladas—, que es lo que hacen los programas comerciales con su
+/// B-spline por secciones. La posición meridional queda sobre la sección
+/// del canal; θ, β y el metal siguen la parábola. El apilado cae en el
+/// borde de ataque: las tres fibras arrancan con θ = 0. Sin fibra de cubo
+/// —el cubo llega al eje— la fila inferior es la pared de cubo, con el θ,
+/// el β y el metal de la media en la misma estación.
 fn blades_from_fibers(
     builder: &mut Builder,
     frame: &Frame,
@@ -221,52 +236,75 @@ fn blades_from_fibers(
     offset: f32,
     default_thickness: f32,
 ) {
-    if matches!(fibers.first(), Some(camber) if camber.fiber == Fiber::Mean) {
-        let mean = &fibers[0].points;
-        let steps = mean.len().min(stations.len());
-        let mut previous: Option<[Vec3; 4]> = None;
-        for (index, station) in stations.iter().enumerate().take(steps) {
-            let shape = fiber_station(mean, index, offset, default_thickness);
-            let ring = ring_at(
-                frame,
-                CamberStation {
-                    z: station.hub_point[0] as f32,
-                    r: station.hub_point[1] as f32,
-                    ..shape
-                },
-                shape,
-            );
-            stitch(builder, &mut previous, ring);
+    let Some(mean) = fibers.iter().find(|camber| camber.fiber == Fiber::Mean) else {
+        return;
+    };
+    let Some(shroud) = fibers.iter().find(|camber| camber.fiber == Fiber::Shroud) else {
+        return;
+    };
+    let hub = fibers.iter().find(|camber| camber.fiber == Fiber::Hub);
+    let steps = mean
+        .points
+        .len()
+        .min(shroud.points.len())
+        .min(hub.map_or(usize::MAX, |camber| camber.points.len()))
+        .min(stations.len());
+    let mut previous: Option<Vec<(Vec3, Vec3)>> = None;
+    for (index, station) in stations.iter().enumerate().take(steps) {
+        let middle = fiber_station(&mean.points, index, offset, default_thickness);
+        let upper = fiber_station(&shroud.points, index, offset, default_thickness);
+        let lower = match hub {
+            Some(hub) => fiber_station(&hub.points, index, offset, default_thickness),
+            None => CamberStation {
+                z: station.hub_point[0] as f32,
+                r: station.hub_point[1] as f32,
+                ..middle
+            },
+        };
+        let ring: Vec<(Vec3, Vec3)> = (0..=SPAN_ROWS)
+            .map(|row| {
+                let s = row as f32 / SPAN_ROWS as f32;
+                faces_at(frame, smooth_span_station(lower, middle, upper, s))
+            })
+            .collect();
+        if let Some(previous) = &previous {
+            for row in 0..SPAN_ROWS {
+                let (a0, d0) = previous[row];
+                let (b0, c0) = previous[row + 1];
+                let (a1, d1) = ring[row];
+                let (b1, c1) = ring[row + 1];
+                builder.quad(a0, b0, b1, a1, BLADE_PS);
+                builder.quad(d0, d1, c1, c0, BLADE_SS);
+            }
         }
-    }
-    for pair in fibers.windows(2) {
-        let (first, second) = (&pair[0].points, &pair[1].points);
-        let steps = first.len().min(second.len());
-        let mut previous: Option<[Vec3; 4]> = None;
-        for index in 0..steps {
-            let ring = ring_at(
-                frame,
-                fiber_station(first, index, offset, default_thickness),
-                fiber_station(second, index, offset, default_thickness),
-            );
-            stitch(builder, &mut previous, ring);
-        }
+        previous = Some(ring);
     }
 }
 
-/// Las cuatro esquinas de una estación: presión y succión en los dos bordes.
-fn ring_at(frame: &Frame, first: CamberStation, second: CamberStation) -> [Vec3; 4] {
-    let (a, d) = faces_at(frame, first);
-    let (b, c) = faces_at(frame, second);
-    [a, b, c, d]
-}
-
-/// Cuadra la estación recién calculada con la anterior: dos tiras, una por cara.
-fn stitch(builder: &mut Builder, previous: &mut Option<[Vec3; 4]>, ring: [Vec3; 4]) {
-    if let Some([a0, b0, c0, d0]) = previous.replace(ring) {
-        let [a1, b1, c1, d1] = ring;
-        builder.quad(a0, b0, b1, a1, BLADE_PS);
-        builder.quad(d0, d1, c1, c0, BLADE_SS);
+/// Estación interpolada en la envergadura, `s` ∈ [0, 1] con las tres fibras
+/// en 0, 0,5 y 1: cuadrática de Lagrange. Las tres posiciones meridionales
+/// están sobre la sección del canal, así que la parábola la deja recta; θ,
+/// β, el metal y el desarrollo meridional siguen la curva.
+fn smooth_span_station(
+    lower: CamberStation,
+    middle: CamberStation,
+    upper: CamberStation,
+    s: f32,
+) -> CamberStation {
+    let s = f64::from(s.clamp(0.0, 1.0));
+    let w0 = (2.0 * s - 1.0) * (s - 1.0);
+    let w1 = -4.0 * s * (s - 1.0);
+    let w2 = s * (2.0 * s - 1.0);
+    let blend =
+        |a: f32, b: f32, c: f32| (f64::from(a) * w0 + f64::from(b) * w1 + f64::from(c) * w2) as f32;
+    CamberStation {
+        z: blend(lower.z, middle.z, upper.z),
+        r: blend(lower.r, middle.r, upper.r),
+        angle: blend(lower.angle, middle.angle, upper.angle),
+        beta: blend(lower.beta, middle.beta, upper.beta),
+        thickness_mm: blend(lower.thickness_mm, middle.thickness_mm, upper.thickness_mm),
+        dz: blend(lower.dz, middle.dz, upper.dz),
+        dr: blend(lower.dr, middle.dr, upper.dr),
     }
 }
 
@@ -683,6 +721,49 @@ mod tests {
                 .flat_map(|fiber| fiber.points.iter())
                 .all(|point| point.thickness >= 0.0 && point.thickness < 0.05)
         );
+    }
+
+    #[test]
+    fn the_span_has_no_kink_at_the_middle_fiber() {
+        let lower = CamberStation {
+            z: 10.0,
+            r: 60.0,
+            angle: 0.0,
+            beta: 0.5,
+            thickness_mm: 3.0,
+            dz: 1.0,
+            dr: 10.0,
+        };
+        let middle = CamberStation {
+            z: 15.0,
+            r: 70.0,
+            angle: 0.3,
+            beta: 0.4,
+            ..lower
+        };
+        let upper = CamberStation {
+            z: 20.0,
+            r: 80.0,
+            angle: 0.9,
+            beta: 0.3,
+            ..lower
+        };
+        let at = |s: f32| smooth_span_station(lower, middle, upper, s);
+        // Las tres fibras salen exactas.
+        for (s, expected) in [(0.0, 0.0_f32), (0.5, 0.3), (1.0, 0.9)] {
+            assert!((at(s).angle - expected).abs() < 1e-6);
+        }
+        // Curvatura constante a los dos lados de la media: sin quiebro.
+        let h = 0.05;
+        let curvature = |s: f32| at(s - h).angle - 2.0 * at(s).angle + at(s + h).angle;
+        assert!(
+            (curvature(0.25) - curvature(0.5)).abs() < 1e-5,
+            "la media quiebra la superficie"
+        );
+        // La posición meridional sigue la recta del canal: la parábola no
+        // la separa de su sección.
+        assert!((at(0.25).z - 12.5).abs() < 1e-5);
+        assert!((at(0.25).r - 65.0).abs() < 1e-5);
     }
 
     #[test]

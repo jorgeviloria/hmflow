@@ -14,7 +14,7 @@ use std::f32::consts::TAU;
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
 use hm_design::DesignResult;
-use hm_design::geometry::{ConformalPoint, FiberCamber, Geometry};
+use hm_design::geometry::{ConformalPoint, Fiber, FiberCamber, Geometry};
 use hm_design::mechanics::Mechanics;
 use hm_design::meridian::{ChannelStation, MeridionalModel};
 
@@ -128,7 +128,14 @@ pub(crate) fn impeller(
                     trailing,
                 );
             } else {
-                blades_from_fibers(&mut builder, &frame, fibers, offset, blade_thickness);
+                blades_from_fibers(
+                    &mut builder,
+                    &frame,
+                    fibers,
+                    &stations,
+                    offset,
+                    blade_thickness,
+                );
             }
         }
     }
@@ -203,58 +210,75 @@ fn blades(
 /// se enlazan las fibras vecinas con su propia (z, r, θ) y su espesor, y las
 /// dos caras salen desplazadas el semiespesor en la normal de cada punto.
 /// El apilado cae en el borde de ataque: las tres fibras arrancan con θ = 0,
-/// como fija el propio motor. Sin fibra de cubo —el cubo llega al eje— la
-/// banda de cubo queda enlazada desde la fibra media.
+/// como fija el propio motor. Sin fibra de cubo —el cubo llega al eje y el
+/// motor no la calcula— el álabe baja hasta la pared de cubo con el θ, el β
+/// y el metal de la fibra media en la misma estación.
 fn blades_from_fibers(
     builder: &mut Builder,
     frame: &Frame,
     fibers: &[FiberCamber],
+    stations: &[ChannelStation],
     offset: f32,
     default_thickness: f32,
 ) {
+    if matches!(fibers.first(), Some(camber) if camber.fiber == Fiber::Mean) {
+        let mean = &fibers[0].points;
+        let steps = mean.len().min(stations.len());
+        let mut previous: Option<[Vec3; 4]> = None;
+        for (index, station) in stations.iter().enumerate().take(steps) {
+            let shape = fiber_station(mean, index, offset, default_thickness);
+            let ring = ring_at(
+                frame,
+                CamberStation {
+                    z: station.hub_point[0] as f32,
+                    r: station.hub_point[1] as f32,
+                    ..shape
+                },
+                shape,
+            );
+            stitch(builder, &mut previous, ring);
+        }
+    }
     for pair in fibers.windows(2) {
         let (first, second) = (&pair[0].points, &pair[1].points);
         let steps = first.len().min(second.len());
-        let mut previous = fiber_ring(frame, first, second, 0, offset, default_thickness);
-        for index in 1..steps {
-            let Some(current) = fiber_ring(frame, first, second, index, offset, default_thickness)
-            else {
-                break;
-            };
-            if let Some([a0, b0, c0, d0]) = previous {
-                let [a1, b1, c1, d1] = current;
-                builder.quad(a0, b0, b1, a1, BLADE_PS);
-                builder.quad(d0, d1, c1, c0, BLADE_SS);
-            }
-            previous = Some(current);
+        let mut previous: Option<[Vec3; 4]> = None;
+        for index in 0..steps {
+            let ring = ring_at(
+                frame,
+                fiber_station(first, index, offset, default_thickness),
+                fiber_station(second, index, offset, default_thickness),
+            );
+            stitch(builder, &mut previous, ring);
         }
     }
 }
 
-/// Las cuatro esquinas de una estación: presión y succión en cada fibra.
-fn fiber_ring(
-    frame: &Frame,
-    first: &[ConformalPoint],
-    second: &[ConformalPoint],
-    index: usize,
-    offset: f32,
-    default_thickness: f32,
-) -> Option<[Vec3; 4]> {
-    let (a, d) = fiber_faces(frame, first, index, offset, default_thickness);
-    let (b, c) = fiber_faces(frame, second, index, offset, default_thickness);
-    Some([a, b, c, d])
+/// Las cuatro esquinas de una estación: presión y succión en los dos bordes.
+fn ring_at(frame: &Frame, first: CamberStation, second: CamberStation) -> [Vec3; 4] {
+    let (a, d) = faces_at(frame, first);
+    let (b, c) = faces_at(frame, second);
+    [a, b, c, d]
 }
 
-/// Presión y succión de un punto de fibra. El desarrollo meridional local sale
-/// de las diferencias de (z, r) con los puntos vecinos. Sin espesor —el `0`
-/// que guarda un cubo degenerado— manda el nominal de mecánica.
-fn fiber_faces(
-    frame: &Frame,
+/// Cuadra la estación recién calculada con la anterior: dos tiras, una por cara.
+fn stitch(builder: &mut Builder, previous: &mut Option<[Vec3; 4]>, ring: [Vec3; 4]) {
+    if let Some([a0, b0, c0, d0]) = previous.replace(ring) {
+        let [a1, b1, c1, d1] = ring;
+        builder.quad(a0, b0, b1, a1, BLADE_PS);
+        builder.quad(d0, d1, c1, c0, BLADE_SS);
+    }
+}
+
+/// Estación de fibra en milímetros, con el desarrollo meridional local de las
+/// diferencias de (z, r) con los puntos vecinos. Sin espesor —el `0` que
+/// guarda un cubo degenerado— manda el nominal de mecánica.
+fn fiber_station(
     points: &[ConformalPoint],
     index: usize,
     offset: f32,
     default_thickness: f32,
-) -> (Vec3, Vec3) {
+) -> CamberStation {
     let point = &points[index];
     let angle = point.theta as f32 + offset;
     let last = points.len() - 1;
@@ -266,18 +290,15 @@ fn fiber_faces(
     } else {
         default_thickness
     };
-    faces_at(
-        frame,
-        CamberStation {
-            z: (point.z * 1000.0) as f32,
-            r: (point.r * 1000.0) as f32,
-            angle,
-            beta: point.beta as f32,
-            thickness_mm: thickness,
-            dz,
-            dr,
-        },
-    )
+    CamberStation {
+        z: (point.z * 1000.0) as f32,
+        r: (point.r * 1000.0) as f32,
+        angle,
+        beta: point.beta as f32,
+        thickness_mm: thickness,
+        dz,
+        dr,
+    }
 }
 
 /// Espesor de un punto de la línea media cilíndrica, en milímetros: el que
@@ -661,6 +682,79 @@ mod tests {
                 .iter()
                 .flat_map(|fiber| fiber.points.iter())
                 .all(|point| point.thickness >= 0.0 && point.thickness < 0.05)
+        );
+    }
+
+    #[test]
+    fn the_blade_descends_to_the_hub_when_the_hub_fiber_is_gone() {
+        // nq 30,5: el motor no da fibras. Las montamos a mano como cuando el
+        // cubo llega al eje —solo media y tapa— y comprobamos que el dibujo
+        // baja hasta la pared de cubo con el θ, el β y el metal de la media.
+        fn camber(
+            fiber: Fiber,
+            stations: &[ChannelStation],
+            pick: &dyn Fn(&ChannelStation) -> (f64, f64),
+        ) -> FiberCamber {
+            let span = (stations.len() - 1).max(1) as f64;
+            FiberCamber {
+                fiber,
+                wrap_angle: 1.2,
+                overlap: 0.4,
+                length: 0.05,
+                points: stations
+                    .iter()
+                    .enumerate()
+                    .map(|(index, station)| {
+                        let (z, r) = pick(station);
+                        ConformalPoint {
+                            r: r / 1000.0,
+                            z: z / 1000.0,
+                            arc: index as f64 * 0.005,
+                            m: index as f64 * 0.02,
+                            beta: (55.0 - 30.0 * index as f64 / span).to_radians(),
+                            theta: index as f64 * 0.05,
+                            thickness: 0.003,
+                        }
+                    })
+                    .collect(),
+            }
+        }
+        let (_input, result, mut geometry) = sample();
+        let model = meridional_model(&result).expect("meridiano");
+        let stations = model.channel();
+        geometry.impeller.fibers = vec![
+            camber(Fiber::Mean, &stations, &|station| (station.z, station.r)),
+            camber(Fiber::Shroud, &stations, &|station| {
+                (station.shroud_point[0], station.shroud_point[1])
+            }),
+        ];
+        let mesh = impeller(&result, &geometry, Some(&model), None);
+        assert!(mesh.vertices.iter().any(|vertex| vertex.color == BLADE_PS));
+        assert!(
+            mesh.vertices
+                .iter()
+                .all(|vertex| { vertex.position.iter().all(|value| value.is_finite()) })
+        );
+        // Distancia al eje de cada vértice del álabe. El eje está en la cota
+        // `center_z` del marco, la misma fórmula que usa `impeller`.
+        let center_z = (result.d2.si * 500.0).max(8.0) as f32 * 1.02 + 1.0;
+        let axis_distance =
+            |vertex: &MeshVertex| vertex.position[1].hypot(vertex.position[2] - center_z);
+        let closest = mesh
+            .vertices
+            .iter()
+            .filter(|vertex| vertex.color == BLADE_PS)
+            .map(axis_distance)
+            .fold(f32::MAX, f32::min);
+        let hub_r = stations[0].hub_point[1] as f32;
+        let mean_r = stations[0].r as f32;
+        assert!(
+            mean_r - hub_r > 3.0,
+            "el caso de prueba necesita canal con holgura entre cubo y media"
+        );
+        assert!(
+            closest <= hub_r + 2.0,
+            "la banda de cubo no llega a la pared: {closest} vs {hub_r}"
         );
     }
 }

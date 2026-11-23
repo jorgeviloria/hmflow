@@ -675,10 +675,16 @@ mod beta_bow {
 }
 
 #[test]
-fn chord_thickness_is_linear_between_the_two_edges() {
+fn chord_thickness_follows_a_root_from_leading_to_trailing() {
     close(chord_thickness(0.004, 0.002, 0.0), 0.004, 1e-15);
     close(chord_thickness(0.004, 0.002, 1.0), 0.002, 1e-15);
-    close(chord_thickness(0.004, 0.002, 0.25), 0.0035, 1e-15);
+    close(
+        chord_thickness(0.004, 0.002, 0.25),
+        0.002 + 0.002 * 0.75_f64.sqrt(),
+        1e-15,
+    );
+    // Por encima de la recta: el metal se mantiene cerca del de ataque.
+    assert!(chord_thickness(0.004, 0.002, 0.5) > 0.003);
     // Fuera de la cuerda el espesor se queda en el borde.
     close(chord_thickness(0.004, 0.002, -0.2), 0.004, 1e-15);
     close(chord_thickness(0.004, 0.002, 1.4), 0.002, 1e-15);

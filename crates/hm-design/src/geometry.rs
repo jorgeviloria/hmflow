@@ -349,15 +349,17 @@ pub fn conformal_length(points: &[ConformalPoint]) -> f64 {
 /// salida. No es la abscisa de β ([`BladeAbscissa`]): el espesor se reparte
 /// por el desarrollo, no por r, el arco o m.
 ///
-/// Lineal entre los dos bordes. No es una página de Gülich: la tabla 14.3 fija
-/// el nominal y el borde de salida en la mitad del metal; cómo se reparte por
-/// el medio es decisión del motor, como el arco de β. Una Bézier queda para
-/// después. Fuera de 0..1 la fracción se recorta, así que el espesor se queda
-/// entre los dos extremos.
+/// Raíz entre los dos bordes: el metal se mantiene cerca del de ataque hasta
+/// media cuerda y cae en cuña hacia el de salida. No es una página de Gülich:
+/// la tabla 14.3 fija el nominal y el borde de salida en la mitad del metal;
+/// cómo se reparte por el medio es decisión del motor, como el arco de β. La
+/// raíz es la ley más simple que deja el filo de salida afilado y el ataque
+/// macizo; una Bézier por fibra queda para después. Fuera de 0..1 la fracción
+/// se recorta, así que el espesor se queda entre los dos extremos.
 #[must_use]
 pub fn chord_thickness(leading: f64, trailing: f64, fraction: f64) -> f64 {
     let chord = fraction.clamp(0.0, 1.0);
-    leading + (trailing - leading) * chord
+    trailing + (leading - trailing) * (1.0 - chord).sqrt()
 }
 
 /// Pone [`chord_thickness`] en cada punto. La fracción es el desarrollo

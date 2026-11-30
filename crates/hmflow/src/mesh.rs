@@ -24,8 +24,6 @@ mod edge_guides;
 #[cfg(test)]
 mod inlet;
 mod outlet;
-#[cfg(test)]
-pub(crate) mod step_audit;
 pub(crate) use edge_guides::{BladeEnd, EdgeGuides};
 pub(crate) use outlet::OutletSection;
 
@@ -678,93 +676,6 @@ impl ImpellerMesh {
         builder.cad_metal.clone_from(&self.cad_metal);
         Some(builder.finish())
     }
-
-    #[cfg(test)]
-    pub(super) fn write_step_with_chord_stride(
-        &self,
-        material: &hm_design::material::ImpellerMaterial,
-        count: u32,
-        path: &std::path::Path,
-        chord_stride: usize,
-    ) -> Result<hm_cad_occt::impeller::Inspection, hm_cad_occt::CadError> {
-        use hm_cad_occt::impeller::{self, Blade, Section};
-        let metal = self.metal.as_ref().ok_or_else(|| {
-            hm_cad_occt::CadError::Kernel(
-                "La exportación STEP se admite para el rodete radial con álabes sin perfiles de borde personalizados.".into(),
-            )
-        })?;
-        let stock = [&metal.pressure, &metal.suction].iter().all(|face| {
-            face[face.len() - metal.span..].iter().all(|&p| {
-                (outlet::radius(&metal.frame, p) - f64::from(metal.frame.outlet_radius)).abs()
-                    < 0.02
-            })
-        });
-        let convert = |face: &[Vec3]| {
-            let chunks = face.chunks_exact(metal.span);
-            let last_index = chunks.len() - 1;
-            let mut rows = chunks
-                .enumerate()
-                .filter(|(index, _)| index % chord_stride == 0 || *index == last_index)
-                .map(|(_, row)| row.to_vec())
-                .collect::<Vec<_>>();
-            let last = rows.last().unwrap();
-            let before = &rows[rows.len() - 2];
-            // Saliente de mecanizado solo donde el álabe llega al cilindro.
-            if stock {
-                let stock = last
-                    .iter()
-                    .zip(before)
-                    .map(|(&p, &q)| {
-                        let dr = outlet::radius(&metal.frame, p) - outlet::radius(&metal.frame, q);
-                        p + (p - q) * (0.6 / dr.max(0.05)).min(2.0) as f32
-                    })
-                    .collect();
-                rows.push(stock);
-            }
-            let mut output = Vec::with_capacity(rows.len() * (metal.span + 2));
-            for row in rows {
-                let hub = row[0];
-                let shroud = row[row.len() - 1];
-                let across = (shroud - hub).normalize_or_zero();
-                // Atraviesa ambas paredes para que el corte del canal deje
-                // raíces cerradas incluso en el tramo curvo del ojo.
-                let overlap = (0.4 * hub.distance(shroud)).max(2.0);
-                let root = hub - across * overlap;
-                let tip = shroud + across * overlap;
-                output.extend(
-                    std::iter::once(root)
-                        .chain(row.iter().copied())
-                        .chain([tip])
-                        .map(|p| {
-                            [
-                                f64::from(p.y),
-                                f64::from(p.z - metal.frame.center_z),
-                                f64::from(metal.frame.z_mid - p.x),
-                            ]
-                        }),
-                );
-            }
-            output
-        };
-        let (pressure, suction) = (convert(&metal.pressure), convert(&metal.suction));
-        let [hub, shroud] = [&material.hub, &material.shroud].map(|section| Section {
-            wall: &section.wall,
-            outer: &section.outer,
-            inlet: &section.inlet,
-            face_spans: &section.face_spans,
-            inlet_spans: &section.inlet_spans,
-        });
-        let blade = Blade {
-            pressure: &pressure,
-            suction: &suction,
-            span: metal.span + 2,
-            count,
-        };
-        let radius = material.outlet_radius_mm;
-        #[cfg(test)]
-        step_audit::capture_prototype_input(hub, shroud, blade, radius);
-        impeller::write_step(hub, shroud, blade, radius, path)
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -911,25 +822,7 @@ pub(crate) fn impeller(
     meridional: Option<&MeridionalModel>,
     mechanics: Option<&Mechanics>,
 ) -> Result<ImpellerMesh, String> {
-    impeller_with_chord_refinement(
-        result,
-        geometry,
-        meridional,
-        mechanics,
-        1,
-        #[cfg(test)]
-        false,
-    )
-}
-
-#[cfg(test)]
-pub(crate) fn impeller_step_prototype(
-    result: &DesignResult,
-    geometry: &Geometry,
-    meridional: &MeridionalModel,
-    mechanics: Option<&Mechanics>,
-) -> Result<ImpellerMesh, String> {
-    impeller_with_chord_refinement(result, geometry, Some(meridional), mechanics, 1, true)
+    impeller_with_chord_refinement(result, geometry, meridional, mechanics, 1)
 }
 
 fn impeller_with_chord_refinement(
@@ -938,7 +831,6 @@ fn impeller_with_chord_refinement(
     meridional: Option<&MeridionalModel>,
     mechanics: Option<&Mechanics>,
     refinement: u32,
-    #[cfg(test)] capture_fiber_metal: bool,
 ) -> Result<ImpellerMesh, String> {
     let r2 = (result.d2.si * 500.0).max(8.0) as f32;
     let center_z = r2 * 1.02 + 1.0;
@@ -994,8 +886,6 @@ fn impeller_with_chord_refinement(
     let mut builder = Builder {
         frame: Some(frame),
         chord_refinement: refinement,
-        #[cfg(test)]
-        capture_fiber_metal,
         ..Default::default()
     };
 
@@ -1936,10 +1826,6 @@ fn blades_from_fibers(
         }
         record_outlet(builder, frame, &pressure, &suction, None);
         builder.store_cad_metal(frame, pressure.clone(), suction.clone(), SPAN_POINTS);
-        #[cfg(test)]
-        if builder.capture_fiber_metal {
-            builder.store_metal(frame, pressure.clone(), suction.clone(), SPAN_POINTS);
-        }
     }
     edge_guides::capture(
         &mut builder.edge_guides,
@@ -2146,10 +2032,6 @@ fn shaped_blade(
             builder.store_metal(frame, pressure.clone(), suction.clone(), SPAN_POINTS);
         } else {
             builder.store_cad_metal(frame, pressure.clone(), suction.clone(), SPAN_POINTS);
-        }
-        #[cfg(test)]
-        if !cylindrical && builder.capture_fiber_metal {
-            builder.store_metal(frame, pressure.clone(), suction.clone(), SPAN_POINTS);
         }
         outlet::machine(frame, &mut nominal_pressure, &mut nominal_suction, stock)?;
         channel.fit_edges(frame, &mut nominal_pressure, cylindrical);
@@ -2448,8 +2330,6 @@ fn fallback(
 #[derive(Default)]
 struct Builder {
     chord_refinement: u32,
-    #[cfg(test)]
-    capture_fiber_metal: bool,
     vertices: Vec<MeshVertex>,
     indices: Vec<u32>,
     min: Vec3,
@@ -2809,7 +2689,6 @@ mod tests {
                     Some(&model),
                     None,
                     refinement,
-                    false,
                 );
                 let mesh = match mesh {
                     Ok(mesh) => mesh,
@@ -3164,17 +3043,6 @@ mod tests {
                 max_error < 0.001,
                 "{name}: separación de hasta {max_error:.3} mm"
             );
-        }
-        if hm_cad_occt::occt_linked() {
-            let path = std::env::temp_dir().join(format!("hmflow-4hh-{}.step", std::process::id()));
-            let written = workspace.write_material_step(&path);
-            let reopened = written.and_then(|_| {
-                hm_cad_occt::impeller::inspect_step(&path).map_err(|error| error.to_string())
-            });
-            let _ = std::fs::remove_file(&path);
-            let inspection = reopened.expect("4HH como sólido STEP");
-            let diameter = workspace.analysis.result.d2.si * 1000.0;
-            assert!((inspection.diameter_mm - diameter).abs() < 0.01);
         }
     }
 

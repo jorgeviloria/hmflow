@@ -915,7 +915,7 @@ impl Workspace {
     pub(crate) fn write_material_step(
         &self,
         path: &Path,
-    ) -> Result<hm_cad_occt::impeller::Inspection, String> {
+    ) -> Result<hm_cad_solidcore::impeller::ImpellerMetrics, String> {
         if let Some(message) = self.material_step_limitation() {
             return Err(message.to_owned());
         }
@@ -988,11 +988,6 @@ impl Workspace {
                 .write_step(self.name(), &temporary)
                 .map_err(|error| error.to_string())?;
             let metrics = solid.metrics();
-            let inspection = hm_cad_occt::impeller::Inspection {
-                diameter_mm: metrics.diameter_mm,
-                bore_diameter_mm: metrics.bore_diameter_mm,
-                volume_mm3: metrics.volume_mm3,
-            };
             let file = std::fs::File::options()
                 .write(true)
                 .open(&temporary)
@@ -1004,7 +999,7 @@ impl Workspace {
             file.sync_all().map_err(|e| e.to_string())?;
             drop(file);
             std::fs::rename(&temporary, &target).map_err(|e| e.to_string())?;
-            Ok(inspection)
+            Ok(metrics)
         })();
         if result.is_err() {
             let _ = std::fs::remove_file(temporary);
@@ -1542,37 +1537,6 @@ mod tests {
                 ..
             })
         ));
-        if hm_cad_occt::occt_linked() {
-            let path =
-                std::env::temp_dir().join(format!("hmflow-custom-4hh-{}.step", std::process::id()));
-            w.write_material_step(&path)
-                .expect("STEP del contorno manual");
-            let inspection = hm_cad_occt::impeller::inspect_step(&path);
-            let fidelity = crate::mesh::step_audit::measure(
-                "4hh_editado",
-                &w.mesh,
-                &path,
-                edited.outlet_radius_mm,
-                w.analysis.result.selection.blade_count,
-            );
-            let contents = std::fs::read_to_string(&path);
-            let _ = std::fs::remove_file(&path);
-            fidelity.expect("fidelidad del STEP del contorno manual");
-            let inspection = inspection.expect("STEP reabierto como sólido");
-            assert!((inspection.diameter_mm - edited.outlet_radius_mm * 2.0).abs() < 0.01);
-            assert!((inspection.bore_diameter_mm - bore * 2.0).abs() < 0.01);
-            assert!(
-                contents
-                    .unwrap()
-                    .lines()
-                    .filter(|line| line.contains("TOROIDAL_SURFACE"))
-                    .any(|line| line.split(',').last().is_some_and(|end| end
-                        .trim_end_matches(");")
-                        .trim()
-                        .parse::<f64>()
-                        .is_ok_and(|actual| (actual - radius).abs() < 1e-6)))
-            );
-        }
     }
 
     #[test]
@@ -1600,28 +1564,18 @@ mod tests {
         assert_eq!(saved.material_dimensions(), dims);
         assert_eq!(saved.meridian().unwrap().fingerprint(), meridian);
         assert_eq!(saved.triangles, w.triangles);
-        if hm_cad_occt::occt_linked() {
-            let path =
-                std::env::temp_dir().join(format!("hmflow-impeller-{}.step", std::process::id()));
-            w.write_material_step(&path).expect("STEP válido");
-            let read = hm_cad_occt::impeller::inspect_step(&path);
-            let fidelity = crate::mesh::step_audit::measure(
-                "radial_estandar",
-                &w.mesh,
-                &path,
-                thicker.outlet_radius_mm,
-                w.analysis.result.selection.blade_count,
-            );
-            let _ = std::fs::remove_file(path);
-            fidelity.expect("fidelidad del STEP radial estándar");
-            let inspection = read.expect("STEP reabierto como un sólido");
-            assert!(
-                (inspection.diameter_mm - w.analysis.result.d2.si * 1000.0).abs() < 0.01,
-                "{inspection:?}"
-            );
-            assert!(inspection.volume_mm3 > 0.0);
-            assert!((inspection.bore_diameter_mm - dims.bore_diameter * 1000.0).abs() < 0.01);
-        }
+        let path =
+            std::env::temp_dir().join(format!("hmflow-impeller-{}.step", std::process::id()));
+        let exported = saved.write_material_step(&path);
+        let contents = std::fs::read_to_string(&path);
+        let _ = std::fs::remove_file(path);
+        let metrics = exported.expect("STEP válido");
+        let contents = contents.expect("leer STEP de SolidCore");
+        assert!(contents.starts_with("ISO-10303-21;"));
+        assert_eq!(contents.matches("MANIFOLD_SOLID_BREP(").count(), 1);
+        assert!((metrics.diameter_mm - thicker.outlet_radius_mm * 2.0).abs() < 0.01);
+        assert!((metrics.bore_diameter_mm - dims.bore_diameter * 1000.0).abs() < 0.01);
+        assert!(metrics.volume_mm3 > 0.0);
     }
 
     #[test]
@@ -1632,22 +1586,18 @@ mod tests {
         edits.blade_setup.shape = hm_design::BladeShape::Free2d;
         let w = w.with_design(&edits).expect("forma 2D");
         let w = w.with_material(w.material_dimensions()).expect("material");
-        if hm_cad_occt::occt_linked() {
-            let path = std::env::temp_dir()
-                .join(format!("hmflow-impeller-large-{}.step", std::process::id()));
-            let result = w.write_material_step(&path).expect("STEP válido");
-            let reopened = hm_cad_occt::impeller::inspect_step(&path);
-            let fidelity = crate::mesh::step_audit::measure(
-                "radial_gran_caudal",
-                &w.mesh,
-                &path,
-                result.diameter_mm / 2.0,
-                w.analysis.result.selection.blade_count,
-            );
-            let _ = std::fs::remove_file(path);
-            fidelity.expect("fidelidad del STEP radial de gran caudal");
-            assert!((reopened.unwrap().diameter_mm - result.diameter_mm).abs() < 0.01);
-        }
+        let path =
+            std::env::temp_dir().join(format!("hmflow-impeller-large-{}.step", std::process::id()));
+        let exported = w.write_material_step(&path);
+        let contents = std::fs::read_to_string(&path);
+        let _ = std::fs::remove_file(path);
+        let metrics = exported.expect("STEP válido");
+        assert!(
+            contents
+                .expect("leer STEP de SolidCore")
+                .contains("MANIFOLD_SOLID_BREP(")
+        );
+        assert!((metrics.diameter_mm - w.analysis.result.d2.si * 1000.0).abs() < 0.01);
     }
 
     #[test]
@@ -1663,61 +1613,6 @@ mod tests {
         assert!(w.triangles > 0);
         // Bloque A.3: los álabes 3D/mixtos ahora exportan STEP directo vía SolidCore (f64).
         assert!(w.material_step_limitation().is_none());
-    }
-
-    #[test]
-    #[ignore = "exportación CAD experimental del rodete semiaxial"]
-    fn export_semiaxial_for_solidcore() {
-        assert!(
-            hm_cad_occt::occt_linked(),
-            "la referencia requiere OpenCascade"
-        );
-        let workspace = Workspace::generate(
-            &DesignPoint {
-                q_m3h: 360.0,
-                h_m: 15.0,
-                n_rpm: 2900.0,
-                ..DesignPoint::default()
-            },
-            "referencia semiaxial",
-        )
-        .unwrap();
-        let mut edits = hm_engine::design_edits(&workspace.project);
-        edits.impeller = "semi_axial".into();
-        let workspace = workspace.with_design(&edits).unwrap();
-        let analysis = &workspace.analysis;
-        let model = analysis.meridian.as_ref().unwrap();
-        let geometry = analysis.geometry.as_ref().unwrap();
-        assert_eq!(geometry.impeller.fibers.len(), 3);
-        let outlet = model.outlet();
-        assert!(outlet.shroud[1] - outlet.hub[1] > 10.0);
-        let material = workspace.material(workspace.material_dimensions()).unwrap();
-        let mesh = crate::mesh::impeller_step_prototype(
-            &analysis.result,
-            geometry,
-            model,
-            analysis.mechanics.as_ref().ok(),
-        )
-        .unwrap();
-        let count = analysis.result.selection.blade_count;
-        let path =
-            std::env::temp_dir().join(format!("hmflow-semiaxial-{}.step", std::process::id()));
-        // Ambos motores interpolan las mismas 81 estaciones de cuerda.
-        // Las sondas mantienen como referencia la malla de 241 estaciones.
-        let audit = crate::mesh::step_audit::measure_oblique(
-            "semiaxial_360_15",
-            &mesh,
-            &path,
-            &material,
-            count,
-            || {
-                mesh.write_step_with_chord_stride(&material, count, &path, 3)
-                    .map(|_| ())
-                    .map_err(|error| error.to_string())
-            },
-        );
-        let _ = std::fs::remove_file(path);
-        audit.expect("referencia OCCT de la descarga semiaxial");
     }
 
     #[test]

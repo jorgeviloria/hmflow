@@ -7,8 +7,8 @@ Suite open source de diseño de bombas centrífugas, escrita en Rust.
 > (58 piloto, 31 con referencia de ejemplo resuelto, 0 de banco) y `design`
 > genera geometría, voluta, pérdidas y curvas preliminares. El cálculo lo
 > comparte `hm-engine`. La ventana egui abre un `.hmf`, edita el punto y la
-> aspiración, guarda y exporta el informe. OpenCASCADE está enlazado: hoy
-> exporta un cilindro de prueba a STL. El rodete y la voluta todavía no son sólidos.
+> aspiración, guarda y exporta el informe. HMFlow construye y exporta el
+> sólido del rodete en formato STEP con SolidCore.
 
 ## Qué es
 
@@ -26,24 +26,19 @@ doble aspiración y barrel. Solo bombas centrífugas.
 - La ventana egui abre, edita el punto y la aspiración, guarda el `.hmf` y
   exporta el informe. No edita los parámetros del método, ni un fluido que
   no sea agua, ni una viscosidad escrita.
-- El kernel CAD enlaza OpenCASCADE y exporta un cilindro a STL. Todavía no
-  hay sólido de rodete ni de voluta.
+- El sólido de voluta sigue pendiente.
 - No hay CFD.
 - No sustituye la revisión de un ingeniero.
 
 ## Compilar
 
 ```sh
-# macOS. En Linux, OCCT_PREFIX apunta a la instalación del sistema.
-brew install opencascade
-
 cargo build
 cargo test
 cargo run -p hmflow-cli -- formulas
 ```
 
-Requiere Rust 1.95 o superior. Sin OpenCASCADE el resto del proyecto compila;
-`hm-cad-occt` responde que el kernel no está enlazado.
+Requiere Rust 1.95 o superior. Cargo obtiene SolidCore al resolver las dependencias.
 
 ## Uso rápido
 
@@ -109,7 +104,7 @@ cargo run -p hmflow-cli -- eval "Q/(pi*d2*b2)" --var "Q=120 m3/h" --var "d2=0.3 
 | `hm-units` | Dimensiones, unidades, cantidades |
 | `hm-math` | Interpolación, raíces, utilidades |
 | `hm-geometry` | Línea, arco y Bézier de cualquier grado: punto, tangente, longitud y muestreo |
-| `hm-cad-occt` | OpenCASCADE enlazado: cilindro de prueba a STL |
+| `hm-cad-solidcore` | Construcción, teselado y exportación STEP del rodete |
 | `hm-formula` | AST, parser, análisis dimensional, evaluación, packs |
 | `hm-design` | Diseño preliminar, voluta, curvas y validación end-suction |
 | `hm-project` | Formato `.hmf`, parámetros, validación |

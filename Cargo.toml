@@ -13,7 +13,6 @@ members = [
     "crates/hm-project",
     "crates/hm-engine",
     "crates/hm-cli",
-    "crates/hm-cad-occt",
     "crates/hm-cad-solidcore",
     "crates/hm-geometry",
     "xtask",
@@ -32,8 +31,6 @@ toml = "0.8"
 serde_json = { version = "1", features = ["float_roundtrip"] }
 clap = { version = "4", features = ["derive"] }
 thiserror = "2"
-cxx = "1"
-cxx-build = "1"
 
 [profile.dev.package.solidcore]
 opt-level = 2

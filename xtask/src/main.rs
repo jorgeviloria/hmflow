@@ -59,7 +59,6 @@ const LAYERS: &[(&str, u8)] = &[
     ("hm-core", 0),
     ("hm-units", 0),
     ("hm-math", 0),
-    ("hm-cad-occt", 1),
     ("hm-cad-solidcore", 0),
     ("hm-geometry", 0),
     ("hm-formula", 1),
@@ -752,8 +751,8 @@ mod tests {
             ("hm-core", &["serde"]),
             ("hm-units", &[]),
             ("hm-math", &[]),
-            ("hm-cad-occt", &["hm-geometry"]),
             ("hm-geometry", &[]),
+            ("hm-cad-solidcore", &[]),
             ("hm-formula", &["hm-units"]),
             (
                 "hm-design",

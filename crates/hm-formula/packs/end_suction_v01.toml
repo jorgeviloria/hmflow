@@ -645,7 +645,163 @@ eps = "1"
 value = "0.98*(1 - sqrt(sin(beta2))/Z^0.7)*(1 - (max(eps - exp(-8.16*sin(beta2)/Z), 0)/max(1 - exp(-8.16*sin(beta2)/Z), 1e-9))^3)"
 
 [formula.notes]
-assumptions = "γ = f1 (1 − √(sen β2B)/z^0,7) kw con f1 = 0,98 (rodetes radiales). kw = 1 si eps = d1/d2 no supera εLim = exp(−8,16 sen β2B/z); si lo supera, kw = 1 − ((eps − εLim)/(1 − εLim))^3. eps = 0 deja kw = 1."
+assumptions = "γ = f1 (1 − √(sen β2B)/z^0,7) kw con f1 = 0,98 (rodetes radiales). kw = 1 si eps = d1/d2 no supera εLim = exp(−8,16 sen β2B/z); si lo supera, kw = 1 − ((eps − εLim)/(1 − εLim))^3. eps = 0 deja kw = 1. El f1 de flujo mixto es design.slip_f1. El motor promedia esta γ en el cubo y en la tapa."
+
+[[formula]]
+id = "design.slip_f1"
+version = 1
+validation = "pilot"
+module = "design"
+title = "Factor f1 del deslizamiento de flujo mixto"
+source = "Gülich 2020, tabla 3.2, p. 152"
+units = "1"
+range = "0.9 .. 1.3"
+test = "crates/hm-formula/tests/end_suction.rs::slip_f1"
+
+[formula.inputs]
+nq = "1"
+
+[formula.expr]
+value = "1.02 + 1.2e-3*(nq - 50)"
+
+[formula.notes]
+assumptions = "f1 del rodete de flujo mixto. El radial sigue en 0,98 dentro de design.slip_factor. El motor solo usa esta expresión cuando el rodete se declara de flujo mixto."
+
+[[formula]]
+id = "design.slip_factor_wastewater"
+version = 1
+validation = "pilot"
+module = "design"
+title = "Factor de deslizamiento de agua sucia"
+source = "Gülich, valores típicos según el número de álabes; intervalos 0,48…0,6, 0,53…0,65 y 0,67…0,75"
+units = "1"
+range = "0.4 .. 0.8"
+test = "crates/hm-formula/tests/end_suction.rs::slip_factor_wastewater"
+
+[formula.inputs]
+Z = "1"
+
+[formula.expr]
+value = "0.54*(Z - 2)*(Z - 3)/2 - 0.59*(Z - 1)*(Z - 3) + 0.71*(Z - 1)*(Z - 2)/2"
+
+[formula.notes]
+assumptions = "Centro del intervalo típico: Z = 1 → 0,54, Z = 2 → 0,59, Z = 3 → 0,71. Gülich no da un solo número. Vale solo en Z = 1, 2 y 3. No depende de β2."
+
+[[formula]]
+id = "design.inducer_deviation"
+version = 1
+validation = "pilot"
+module = "design"
+title = "Desviación del inductor"
+source = "Gülich, desviación del inductor: δ depende de β2B, β1B y t/L"
+units = "deg"
+range = "0 .. 30"
+test = "crates/hm-formula/tests/end_suction.rs::inducer_deviation"
+
+[formula.inputs]
+beta2 = "deg"
+beta1 = "deg"
+pitch = "1"
+
+[formula.expr]
+value = "(2 + (beta2 - beta1)*60/pi)*pow(pitch, 1/3)*pi/180"
+
+[formula.notes]
+assumptions = "δ[°] = (2 + (β2B[°] − β1B[°])/3)·(t/L)^(1/3). pitch es t/L. En el ángulo desde la tangente el flujo sale a β2B − δ, y γ es el que iguala design.cu2 con ese triángulo."
+
+[[formula]]
+id = "design.slip_factor_aungier"
+version = 1
+validation = "pilot"
+module = "design"
+title = "Factor de deslizamiento de Aungier"
+source = "Aungier, Trans. ASME 117 (1995), ecs. (3) a (5); el exponente es √(β2B/10) con β2B en grados"
+units = "1"
+range = "0 .. 1"
+test = "crates/hm-formula/tests/end_suction.rs::slip_factor_aungier"
+
+[formula.inputs]
+beta2 = "deg"
+Z = "1"
+eps = "1"
+
+[formula.expr]
+value = "(1 - sqrt(sin(beta2))/Z^0.7)*(1 - pow(max(eps - (1 - sqrt(sin(beta2))/Z^0.7 - sin(19*pi/180 + 0.2*beta2))/max(1 - sin(19*pi/180 + 0.2*beta2), 1e-9), 0)/max(1 - (1 - sqrt(sin(beta2))/Z^0.7 - sin(19*pi/180 + 0.2*beta2))/max(1 - sin(19*pi/180 + 0.2*beta2), 1e-9), 1e-9), sqrt(beta2*18/pi)))"
+
+[formula.notes]
+assumptions = "Wiesner con f1 = 1. εLim = (γ − sen(19° + 0,2 β2B))/(1 − sen(19° + 0,2 β2B)), con el mismo β2B desde la tangente que design.slip_factor. Si eps = r/r2 supera εLim, γ se multiplica por 1 − ((eps − εLim)/(1 − εLim))^√(β2B/10). Con álabes partidos el motor entra Zcor = Z + Zs·Ls/Lm en esta Z."
+
+[[formula]]
+id = "design.slip_factor_backstrom"
+version = 1
+validation = "pilot"
+module = "design"
+title = "Factor de deslizamiento de von Backström"
+source = "von Backström, J. Turbomach. 128 (2006); un torbellino relativo, F0 = 5, ε = max(r1/r2, 0,5)"
+units = "1"
+range = "0 .. 1"
+test = "crates/hm-formula/tests/end_suction.rs::slip_factor_backstrom"
+
+[formula.inputs]
+beta2 = "deg"
+Z = "1"
+eps = "1"
+
+[formula.expr]
+value = "1 - 1/(1 + 5*Z*(1 - max(eps, 0.5))/(2*pi*sqrt(sin(beta2))))"
+
+[formula.notes]
+assumptions = "γ = 1 − 1/(1 + F0·sol·√sen β2B) con sol = Z(1 − ε)/(2π sen β2B). β2B se mide desde la tangente: el coseno del artículo, medido desde el radio, es este seno. ε no baja de 0,5."
+
+[[formula]]
+id = "design.slip_factor_pfleiderer"
+version = 1
+validation = "pilot"
+module = "design"
+title = "Factor de deslizamiento de Pfleiderer"
+source = "Pfleiderer, Kreiselpumpen, 5.ª ed. 1961; Gülich 2020, §3.3, p. 90, cita el intervalo y no fija a"
+units = "1"
+range = "0 .. 1.5"
+test = "crates/hm-formula/tests/end_suction.rs::slip_factor_pfleiderer"
+
+[formula.inputs]
+beta2 = "deg"
+Z = "1"
+eps = "1"
+phi = "1"
+tau = "1"
+a = "1"
+
+[formula.expr]
+value = "1/(1 + 2*a*(1 + 3*beta2/pi)/(Z*max(1 - eps*eps, 1e-9))) + (1 - 1/(1 + 2*a*(1 + 3*beta2/pi)/(Z*max(1 - eps*eps, 1e-9))))*tau*phi/tan(beta2)"
+
+[formula.notes]
+assumptions = "p = ψ′ r2²/(Z S) con S = (r2² − r1²)/2 de la línea radial, ψ′ = a(1 + β2/60°) y kL = 1/(1+p). Sin prerrotación, cu2 = kL·cu2∞. γ es el que deja design.cu2 igual a ese cu2: γ = kL + (1 − kL)·τ·φ/tan β2. a de voluta está entre 0,65 y 0,85; el motor no elige el punto medio."
+
+[[formula]]
+id = "design.slip_factor_pfleiderer_meridional"
+version = 1
+validation = "pilot"
+module = "design"
+title = "Factor de deslizamiento de Pfleiderer con momento estático meridional"
+source = "Pfleiderer, Kreiselpumpen, 5.ª ed. 1961; S = ∫ r ds sobre la línea de corriente meridional"
+units = "1"
+range = "0 .. 1.5"
+test = "crates/hm-formula/tests/end_suction.rs::slip_factor_pfleiderer_meridional"
+
+[formula.inputs]
+beta2 = "deg"
+Z = "1"
+S_star = "1"
+phi = "1"
+tau = "1"
+a = "1"
+
+[formula.expr]
+value = "1/(1 + 2*a*(1 + 3*beta2/pi)/(Z*max(S_star, 1e-9))) + (1 - 1/(1 + 2*a*(1 + 3*beta2/pi)/(Z*max(S_star, 1e-9))))*tau*phi/tan(beta2)"
+
+[formula.notes]
+assumptions = "Generalización meridional de design.slip_factor_pfleiderer: S_star = 2·S/r2² con S = ∫ r ds integrado sobre la línea de corriente real (coincide con 1 − eps² en una línea radial plana y admite rodetes mixtos donde S_star > 1)."
 
 [[formula]]
 id = "design.cu2"
@@ -1662,7 +1818,7 @@ g = "m/s2"
 value = "(lambda_c*c1m^2 + lambda_w*(c1m^2 + u1^2))/(2*g)"
 
 [formula.notes]
-assumptions = "NPSH3 = λc·c1m²/2g + λw·w1²/2g con w1² = c1m² + u1² (entrada sin prerrotación) en el diámetro exterior del borde de ataque. λc = 1,1 con entrada axial; λw = 0,1..0,3 para entrada sin choque, y el motor toma 0,2. Depende del ojo: d1 fija u1 y el área fija c1m."
+assumptions = "NPSH3 = λc·c1m²/2g + λw·w1²/2g con w1² = c1m² + u1² (entrada sin prerrotación) en el diámetro exterior del borde de ataque. λc = 1,1 con entrada axial (ec. 6.10–6.11). Con aspiración radial el motor pasa 1,25, el centro de 1,2..1,35; ese valor no es una página de Gülich. λw = 0,1..0,3 para entrada sin choque, y el motor toma 0,2. Depende del ojo: d1 fija u1 y el área fija c1m."
 
 [[formula]]
 id = "design.seal_rotation_factor"
@@ -2057,3 +2213,108 @@ value = "0.3*((w1m - w1q)/u2)^2"
 
 [formula.notes]
 assumptions = "30 % de un golpe de Carnot. Solo vale con w1q/w1m > 0,65: fuera de ahí no se publica."
+
+[[formula]]
+id = "design.hydraulic_efficiency_ratio"
+version = 1
+validation = "pilot"
+module = "design"
+title = "Rendimiento hidráulico frente a su máximo, según el caudal"
+source = "Gülich 2020, ec. (4.14), p. 194"
+units = "1"
+range = "0 .. 1.2"
+test = "crates/hm-formula/tests/end_suction.rs::hydraulic_efficiency_ratio"
+
+[formula.inputs]
+q = "1"
+
+[formula.expr]
+value = "1 - 0.6*(q - 0.9)^2 - 0.25*(q - 0.9)^3"
+
+[formula.notes]
+assumptions = "ηh/ηh,max. El máximo está en q* = 0,9, no en el caudal de diseño. Gülich §4.3.2: vale en el tramo sin recirculación fuerte. Por debajo del inicio de recirculación el motor no usa esta ecuación y suma la potencia de recirculación."
+
+[[formula]]
+id = "design.volute_deceleration_loss"
+version = 1
+validation = "pilot"
+module = "design"
+title = "Pérdida de deceleración y golpe de la voluta sobre su mínimo"
+source = "Gülich 2020, tabla 3.8 (2), ec. (T3.8.25), p. 162, columna de volutas"
+units = "1"
+range = "0 .. 5"
+test = "crates/hm-formula/tests/end_suction.rs::volute_deceleration_loss"
+
+[formula.inputs]
+x = "1"
+
+[formula.expr]
+value = "0.63*(x - 0.87)^2"
+
+[formula.notes]
+assumptions = "ζLe − ζLe,min con c = 0,63 y xo = 0,87: es c·(c3q/c2 − xo)². x = c3q/c2. El motor resta el valor en el caudal de diseño y solo mete la diferencia en ηh: Gülich, sec. 3.10.2, admite las diferencias y no el absoluto. Sin Qc no se aplica."
+
+[[formula]]
+id = "design.curve_volumetric_efficiency"
+version = 1
+validation = "pilot"
+module = "design"
+title = "Rendimiento volumétrico a otro caudal, con la fuga del punto de diseño"
+source = "Gülich 2020, tabla 3.5, ec. (3.5.9) y (3.5.10), p. 155"
+units = "1"
+range = "0 .. 1"
+test = "crates/hm-formula/tests/end_suction.rs::curve_volumetric_efficiency"
+
+[formula.inputs]
+q = "1"
+eta_v = "1"
+
+[formula.expr]
+value = "q*eta_v/(q*eta_v + 1 - eta_v)"
+
+[formula.notes]
+assumptions = "ηv = Q/(Q + Qsp) con Qsp = Qd·(1/ηv − 1), la fuga del punto de diseño. La tabla 3.5 da esa fuga como fracción de Qopt. No se recalcula ΔH del anillo (tabla 3.7) a cada caudal."
+
+[[formula]]
+id = "design.inlet_recirculation_coefficient"
+version = 1
+validation = "pilot"
+module = "design"
+title = "Coeficiente de potencia de la recirculación a la entrada"
+source = "Gülich 2020, ec. (4.11), p. 185"
+units = "1"
+range = "0 .. 0.3"
+test = "crates/hm-formula/tests/end_suction.rs::inlet_recirculation_coefficient"
+
+[formula.inputs]
+q = "1"
+onset = "1"
+
+[formula.expr]
+value = "0.21*max(0, 1 - q/onset)"
+
+[formula.notes]
+assumptions = "k1,Rec crece en línea recta desde 0 en el inicio de la recirculación hasta 0,21 en caudal cero. Gülich midió 0,21 ± 0,01 con independencia del rodete y de nq. onset es q*RB y tiene que ser positivo."
+
+[[formula]]
+id = "design.inlet_recirculation_power"
+version = 1
+validation = "pilot"
+module = "design"
+title = "Potencia disipada por la recirculación a la entrada"
+source = "Gülich 2020, ec. (4.11), p. 185"
+units = "W"
+range = "0 .. 100000000"
+test = "crates/hm-formula/tests/end_suction.rs::inlet_recirculation_power"
+
+[formula.inputs]
+k = "1"
+rho = "kg/m3"
+u1 = "m/s"
+r1 = "m"
+
+[formula.expr]
+value = "k*rho*u1^3*r1^2/2"
+
+[formula.notes]
+assumptions = "PRec = k1,Rec·ρ·u1³·r1²/2, despejada de k1,Rec = 2·PRec/(ρ·u1³·r1²). u1 y r1 son los del diámetro exterior del borde de ataque. Gülich §4.3.4 deja PRec = 0 en el tramo sin recirculación fuerte: allí k = 0."

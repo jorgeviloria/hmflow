@@ -1,9 +1,10 @@
-use hm_design::geometry::{BLADE_STEPS, blade_length, camber_line};
+use hm_design::geometry::{BLADE_STEPS, DEFAULT_INCIDENCE_DEG, blade_length, camber_line};
 use hm_design::{
-    CYLINDRICAL_BLADE_MAX_NQ, DesignInput, DesignOptions, PARAM_SPECS, REFERENCE_WATER_NU,
-    blade_loading_allowable, default_mechanical_efficiency, design, design_with_options,
-    designed_si, gulich_b2_star, inlet_throat_area, inlet_throat_ratio, param_spec, required_npsha,
-    seal_rotation_is_laminar, stored_si_matches, validate_duty, water_density,
+    CYLINDRICAL_BLADE_MAX_NQ, DesignInput, DesignOptions, DesignReport, IMPELLER_DIAMETER_MAX,
+    ImpellerKind, PARAM_SPECS, REFERENCE_WATER_NU, blade_loading_allowable,
+    default_mechanical_efficiency, design, design_with_options, designed_si, gulich_b2_star,
+    inlet_throat_area, inlet_throat_ratio, npshr_ratio, param_spec, performance_curve,
+    required_npsha, seal_rotation_is_laminar, stored_si_matches, validate_duty, water_density,
 };
 use hm_units::parse_quantity;
 
@@ -66,9 +67,10 @@ fn d1a1_reference() {
     // desde la v0.9 el ηv del libro (0,9722) también entra en él: el motor da
     // 0,806, −0,9 % en η y +0,9 % en potencia y par. Es la diferencia del
     // modelo (pérdidas por fuga y rozamiento de discos frente a la cadena de
-    // rendimientos), no un error de fórmula: la tolerancia es del 1,2 %. La
-    // potencia y el par máximos escalan la P del libro con la razón P_max/P
-    // del motor (curva de potencia, no publicada en D1.A1).
+    // rendimientos), no un error de fórmula: la tolerancia es del 1,2 %.
+    // Pmax es el máximo de la curva entre 0,3 y 1,3 Qd. D1.A1 no lo publica.
+    // Con la parábola anterior la razón era 2951/2683. La ec. (4.14) y la
+    // deceleración de la voluta (T3.8.25) bajan η en sobrecarga y suben Pmax.
     let book_eta = 0.813;
     let book_p_shaft = 2161.4 / book_eta;
     let book_scale = book_p_shaft / 2683.0;
@@ -76,21 +78,13 @@ fn d1a1_reference() {
     close(result.eta, book_eta, book_eta * rel);
     close(result.p_hyd.value(), 2161.4, 5.0);
     close(result.p_shaft.value(), book_p_shaft, book_p_shaft * rel);
-    close(
-        result.p_max.value(),
-        2951.3 * book_scale,
-        2951.3 * book_scale * rel,
-    );
+    close(result.p_max.value(), 3147.2, 3147.2 * rel);
     close(
         result.torque.value(),
         14.23 * book_scale,
         14.23 * book_scale * rel,
     );
-    close(
-        result.torque_max.value(),
-        15.66 * book_scale,
-        15.66 * book_scale * rel,
-    );
+    close(result.torque_max.value(), 16.697, 16.697 * rel);
     // NPSH3 con cm0 = 2,25 m/s (la meridional del álabe), no con c0 = 3,6.
     // El libro no publica el NPSH de D1.A1.
     close(result.npshr_design.value(), 0.895, 0.01);
@@ -533,11 +527,32 @@ fn wide_blade_angles_inside_gulich_range_are_accepted() {
 fn de_haller_ratio_is_reported() {
     let input = input("120 m3/h", "45 m", "2900 rpm");
     let result = design(&input).unwrap();
-    let ratio = result.w2.si / result.w1.si;
-    assert!(ratio > 0.7, "w2/w1 = {ratio}");
+    let haller = result.de_haller();
+    let (hub, mean, shroud) = (
+        haller.hub.expect("cubo"),
+        haller.mean.expect("media"),
+        haller.shroud.expect("tapa"),
+    );
+    close(result.inlet_shroud.w, result.w1.si, 1e-12);
+    close(
+        result.outlet_shroud.w,
+        result.cm2.si.hypot(result.u2.si - result.outlet_shroud.cu),
+        1e-12,
+    );
+    close(
+        shroud,
+        result.outlet_shroud.w / result.inlet_shroud.w,
+        1e-12,
+    );
+    close(mean, result.outlet_mean.w / result.inlet_mean.w, 1e-12);
+    close(hub, result.outlet_hub.w / result.inlet_hub.w, 1e-12);
+    assert!(
+        hub > mean && mean > shroud && shroud > 0.7,
+        "cubo {hub}, media {mean}, tapa {shroud}"
+    );
     assert!(!has(&result, "HM-DES-014"));
 
-    // c0 = 2,2 m/s agranda el ojo y w2/w1 baja de 0,7. Más lento (c0 = 1 m/s)
+    // c0 = 2,2 m/s agranda el ojo y la tapa baja de 0,7. Más lento (c0 = 1 m/s)
     // deja d1/d2 tan alto que el kw de Wiesner ya no alcanza la altura.
     let slow = design_with_options(
         &input,
@@ -547,9 +562,35 @@ fn de_haller_ratio_is_reported() {
         },
     )
     .unwrap();
-    let ratio = slow.w2.si / slow.w1.si;
-    assert!(ratio < 0.7, "w2/w1 = {ratio}");
+    let slow_haller = slow.de_haller();
+    let slow_shroud = slow_haller.shroud.expect("tapa");
+    assert!(slow_shroud < 0.7, "tapa {slow_shroud}");
     assert!(has(&slow, "HM-DES-014"));
+    let note = slow
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "HM-DES-014")
+        .unwrap();
+    assert!(note.message.contains("de la tapa"), "{}", note.message);
+    assert!(note.message.contains("Fibras:"), "{}", note.message);
+    if slow_haller.hub.is_some_and(|ratio| ratio >= 0.7) {
+        assert!(!note.message.contains("del cubo"), "{}", note.message);
+    }
+}
+
+#[test]
+fn de_haller_above_nq_40_follows_each_fibers_slip() {
+    let result = design(&input("1500 m3/h", "15 m", "1450 rpm")).unwrap();
+    assert!(result.nq > 40.0);
+    assert!(result.outlet_hub.matched && result.outlet_mean.matched);
+    let haller = result.de_haller();
+    let hub = haller.hub.expect("cubo");
+    let shroud = haller.shroud.expect("tapa");
+    close(result.outlet_hub.cu, result.outlet_shroud.cu, 1e-4);
+    assert!(
+        hub > shroud,
+        "con el mismo cu la tapa decelera más: cubo {hub}, tapa {shroud}"
+    );
 }
 
 #[test]
@@ -848,6 +889,7 @@ fn blade_count_search_goes_up_when_seven_blades_fall_short() {
         "Z {}",
         result.selection.blade_count
     );
+    assert!(has(&result, "HM-DES-034"));
     let euler_head = result.eta_h * result.u2.si * result.cu2.si / 9.806_65;
     close(euler_head, input.h.si, 1e-6 * input.h.si);
 }
@@ -944,6 +986,96 @@ fn explicit_volumetric_efficiency_replaces_the_estimate() {
         .unwrap_err()
         .to_string();
         assert!(error.contains("eta_v"), "{error}");
+    }
+}
+
+#[test]
+fn blockage_uses_each_fibers_metal() {
+    // El nominal de Gülich es el metal por defecto. Un espesor escrito entra
+    // en τ de esa fibra: entero en la entrada y la mitad en la salida.
+    let duty = input("120 m3/h", "45 m", "2900 rpm");
+    let fixed = DesignOptions {
+        blade_count: Some(7),
+        beta2_rad: Some(25.0_f64.to_radians()),
+        phi: Some(0.1),
+        c0: Some(3.0),
+        ..DesignOptions::default()
+    };
+    let base = design_with_options(&duty, &fixed).unwrap();
+    let book = hm_design::mechanics::mechanics(
+        &duty,
+        &base,
+        hm_design::mechanics::DEFAULT_SHAFT_SHEAR_STRESS,
+    )
+    .unwrap()
+    .blade_thickness;
+    for span in [base.inlet_hub, base.inlet_mean, base.inlet_shroud] {
+        close(span.thickness, book, 1e-12);
+        let tau = hm_design::blade_blockage(
+            base.selection.blade_count,
+            span.thickness,
+            span.radius * 2.0,
+            span.beta_b,
+        );
+        close(span.tau, tau, 1e-12);
+    }
+    for span in [base.outlet_hub, base.outlet_mean, base.outlet_shroud] {
+        close(span.thickness, book / 2.0, 1e-12);
+    }
+
+    let hub_metal = book * 2.0;
+    let thick = design_with_options(
+        &duty,
+        &DesignOptions {
+            blade_thickness_hub: Some(hub_metal),
+            ..fixed.clone()
+        },
+    )
+    .unwrap();
+    let still_book = hm_design::mechanics::mechanics(
+        &duty,
+        &thick,
+        hm_design::mechanics::DEFAULT_SHAFT_SHEAR_STRESS,
+    )
+    .unwrap()
+    .blade_thickness;
+    close(still_book, book, 1e-12);
+    close(thick.inlet_hub.thickness, hub_metal, 1e-12);
+    close(thick.inlet_shroud.thickness, book, 1e-12);
+    close(thick.inlet_mean.thickness, 0.5 * (hub_metal + book), 1e-12);
+    close(thick.outlet_hub.thickness, hub_metal / 2.0, 1e-12);
+    close(thick.outlet_shroud.thickness, book / 2.0, 1e-12);
+    close(
+        thick.outlet_mean.thickness,
+        0.5 * (hub_metal + book) / 2.0,
+        1e-12,
+    );
+    assert!(thick.inlet_hub.tau > base.inlet_hub.tau);
+    assert!(thick.inlet_hub.beta_b > base.inlet_hub.beta_b);
+    close(thick.beta1b, base.beta1b, 1e-12);
+    close(thick.inlet_shroud.tau, base.inlet_shroud.tau, 1e-12);
+    assert!(thick.cu2.si < base.cu2.si);
+
+    let report = DesignReport::new(&duty, &thick, 0, Vec::new());
+    close(report.results["e1_hub"].value, hub_metal, 1e-12);
+    assert_eq!(report.results["e1_hub"].unit, "m");
+    close(
+        report.results["e2_mean"].value,
+        thick.outlet_mean.thickness,
+        1e-12,
+    );
+
+    for bad in [0.0, -0.01, f64::NAN, f64::INFINITY] {
+        let error = design_with_options(
+            &duty,
+            &DesignOptions {
+                blade_thickness_shroud: Some(bad),
+                ..fixed.clone()
+            },
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("blade_thickness_shroud"), "{error}");
     }
 }
 
@@ -1310,12 +1442,15 @@ fn b1_keeps_five_blades() {
 }
 
 #[test]
-fn more_than_seven_blades_are_reported() {
-    // nq ≈ 123: con 5..7 álabes β2 se sale de 15..45° y el motor amplía a 8 y
-    // 9; Gülich no recomienda 8 o más (estabilidad de la curva, p. 408).
+fn high_nq_stays_at_seven_blades_with_the_hub_average() {
+    // nq ≈ 123, ojo en el tope 0,85·D2. El ε de la tapa pasa εLim y kw baja;
+    // el del cubo no. El promedio de Gülich sube γ frente al ε de la tapa
+    // solo, y con Z = 7 β2 queda en 15..45°. Antes, sin ese promedio, el
+    // motor pasaba a 8 o 9 álabes.
     let result = design(&input("1500 m3/h", "15 m", "1450 rpm")).unwrap();
-    assert!(result.selection.blade_count > 7);
-    assert!(has(&result, "HM-DES-034"));
+    assert_eq!(result.selection.blade_count, 7);
+    assert!((15.0..=45.0).contains(&result.selection.beta2_deg));
+    assert!(!has(&result, "HM-DES-034"));
 }
 
 #[test]
@@ -1422,6 +1557,8 @@ fn zero_volute_channels_are_rejected() {
 fn inlet_throat_ratio_is_the_throat_over_the_mean_relative_velocity() {
     // w1q = QLa/A1q = 3,5 m/s; w1m = √(3,5² + 30²) = 30,2035 m/s.
     close(inlet_throat_ratio(0.07, 0.02, 3.5, 30.0), 0.115_88, 1e-5);
+    assert!(inlet_throat_ratio(1.0, 0.0, 0.0, 0.0).is_finite());
+    assert_eq!(inlet_throat_area(1.0, 0.5, 0.0), 0.0);
 }
 
 #[test]
@@ -1525,6 +1662,190 @@ fn allowable_blade_loading_follows_nq() {
     // Gülich 7.1.11: ξal = (40/nq)^0,77.
     close(blade_loading_allowable(40.0), 1.0, 1e-12);
     close(blade_loading_allowable(16.46), 1.981_23, 1e-5);
+    assert!(blade_loading_allowable(0.0).is_finite());
+    assert!(blade_loading_allowable(-1.0).is_finite());
+    assert!(blade_loading_allowable(f64::NAN).is_finite());
+}
+
+#[test]
+fn an_impeller_of_kilometers_is_refused() {
+    // 10 000 m³/s, 13,8 m y 0,001 1/s (0,06 rpm) daban un rodete de unos 4,8 km.
+    let error = design(&input("10000 m3/s", "13.8 m", "0.06 rpm"))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("d2"), "{error}");
+    assert!(error.contains("5"), "{error}");
+
+    let usual = design(&input("0.016 m3/s", "13.8 m", "1800 rpm")).unwrap();
+    assert!(usual.d2.si < IMPELLER_DIAMETER_MAX, "{}", usual.d2.si);
+}
+
+#[test]
+fn inlet_angle_past_ninety_degrees_is_refused() {
+    // 0,016 m³/s, 13,8 m, 1800 rpm. A 40 m/s β1B sigue bajo 90° y el NPSHr
+    // de la curva es un número. A 45 m/s la tangente cambia de signo.
+    let duty = input("0.016 m3/s", "13.8 m", "1800 rpm");
+    let held = design_with_options(
+        &duty,
+        &DesignOptions {
+            c0: Some(40.0),
+            ..DesignOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(
+        held.beta1b.to_degrees() < 90.0,
+        "{}",
+        held.beta1b.to_degrees()
+    );
+    let curve = performance_curve(&duty, &held, 11);
+    assert!(curve.iter().all(|point| point.npshr.si.is_finite()));
+    DesignReport::new(&duty, &held, 11, Vec::new());
+
+    let refused = design_with_options(
+        &duty,
+        &DesignOptions {
+            c0: Some(45.0),
+            ..DesignOptions::default()
+        },
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(refused.contains("beta1b"), "{refused}");
+
+    let mut copied = held;
+    copied.transition_ratio = -1.0;
+    assert!(npshr_ratio(&copied, 0.5).is_finite());
+}
+
+#[test]
+fn draft_angle_thins_the_shroud_across_the_outlet_edge() {
+    // e_tapa = e_cubo − b2·tan δ. Con β2 escrito, D2 no se entera. El borde
+    // de salida sigue usando la mitad de ese metal (Gülich T14.3.2).
+    let duty = input("120 m3/h", "45 m", "2900 rpm");
+    let fixed = DesignOptions {
+        blade_count: Some(7),
+        beta2_rad: Some(25.0_f64.to_radians()),
+        phi: Some(0.1),
+        c0: Some(3.0),
+        ..DesignOptions::default()
+    };
+    let base = design_with_options(&duty, &fixed).unwrap();
+    assert!(base.nq <= CYLINDRICAL_BLADE_MAX_NQ);
+    let book = base.inlet_hub.thickness;
+    close(base.inlet_shroud.thickness, book, 1e-12);
+    let angle = 1.5_f64;
+    let drafted = design_with_options(
+        &duty,
+        &DesignOptions {
+            draft_angle_deg: Some(angle),
+            ..fixed.clone()
+        },
+    )
+    .unwrap();
+    let drop = drafted.b2.si * angle.to_radians().tan();
+    close(drafted.d2.si, base.d2.si, 1e-12);
+    close(drafted.selection.beta2_deg, 25.0, 1e-9);
+    close(drafted.inlet_hub.thickness, book, 1e-12);
+    close(drafted.inlet_shroud.thickness, book - drop, 1e-9);
+    close(drafted.inlet_mean.thickness, book - 0.5 * drop, 1e-9);
+    close(drafted.outlet_shroud.thickness, (book - drop) / 2.0, 1e-9);
+    assert!(
+        drafted.cu2.si > base.cu2.si,
+        "menos metal, menos bloqueo: {} frente a {}",
+        drafted.cu2.si,
+        base.cu2.si
+    );
+
+    let clash = design_with_options(
+        &duty,
+        &DesignOptions {
+            draft_angle_deg: Some(angle),
+            blade_thickness_shroud: Some(book),
+            ..fixed.clone()
+        },
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(clash.contains("draft_angle_deg"), "{clash}");
+
+    let eaten = design_with_options(
+        &duty,
+        &DesignOptions {
+            draft_angle_deg: Some(hm_design::DRAFT_ANGLE_MAX_DEG),
+            blade_thickness_hub: Some(1.0e-4),
+            ..fixed
+        },
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(eaten.contains("desmoldeo"), "{eaten}");
+}
+
+#[test]
+fn outlet_hub_radius_tilts_the_trailing_edge_above_nq_40() {
+    let duty = input("1500 m3/h", "15 m", "1450 rpm");
+    let base = design(&duty).unwrap();
+    assert!(base.nq > CYLINDRICAL_BLADE_MAX_NQ);
+    close(base.outlet_hub.radius, base.d2.si / 2.0, 1e-12);
+    close(base.outlet_mean.radius, base.d2.si / 2.0, 1e-12);
+    close(base.outlet_shroud.radius, base.d2.si / 2.0, 1e-12);
+
+    let radius = base.outlet_hub.radius * 0.92;
+    let tilted = design_with_options(
+        &duty,
+        &DesignOptions {
+            outlet_hub_radius: Some(radius),
+            ..DesignOptions::default()
+        },
+    )
+    .unwrap();
+    close(tilted.d2.si, base.d2.si, 1e-9);
+    close(tilted.cu2.si, base.cu2.si, 1e-9);
+    close(tilted.outlet_hub.radius, radius, 1e-12);
+    close(tilted.outlet_shroud.radius, tilted.d2.si / 2.0, 1e-12);
+    close(
+        tilted.outlet_mean.radius,
+        0.5 * (radius + tilted.outlet_shroud.radius),
+        1e-12,
+    );
+    assert!(tilted.outlet_hub.matched && tilted.outlet_shroud.matched);
+    let momentum = tilted.cu2.si * tilted.d2.si / 2.0;
+    close(tilted.outlet_hub.angular_momentum, momentum, 1e-3);
+    close(tilted.outlet_shroud.angular_momentum, momentum, 1e-3);
+    assert!(tilted.outlet_hub.cu > tilted.outlet_shroud.cu);
+
+    let model = hm_design::meridian::meridional_model(&tilted).unwrap();
+    let edge = model
+        .curves
+        .iter()
+        .find(|curve| curve.name == "Borde de salida")
+        .unwrap();
+    close(edge.points[0][1] / 1000.0, radius, 1e-6);
+    close(edge.points[1][1] / 1000.0, tilted.d2.si / 2.0, 1e-6);
+
+    let geometry = hm_design::geometry::geometry(&duty, &tilted).unwrap();
+    let hub = geometry
+        .impeller
+        .fibers
+        .iter()
+        .find(|fiber| fiber.fiber == hm_design::geometry::Fiber::Hub)
+        .unwrap();
+    close(hub.points.last().unwrap().r, radius, 1e-6);
+
+    let low = input("120 m3/h", "45 m", "2900 rpm");
+    let radial = design(&low).unwrap();
+    assert!(radial.nq <= CYLINDRICAL_BLADE_MAX_NQ);
+    let refused = design_with_options(
+        &low,
+        &DesignOptions {
+            outlet_hub_radius: Some(radial.d2.si * 0.4),
+            ..DesignOptions::default()
+        },
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(refused.contains("cilíndrico"), "{refused}");
 }
 
 #[test]
@@ -1978,140 +2299,582 @@ fn invalid_bow_names_its_parameter() {
     }
 }
 
-/// Las selecciones de D1.A1 sin β2 fijo: con β2 manual el espesor del borde de
-/// salida no entra en nada. Z fijo para que el espesor nominal no se mueva.
-fn free_beta2_options() -> DesignOptions {
-    DesignOptions {
-        beta2_rad: None,
-        ..d1a1_selections()
+fn duty() -> DesignInput {
+    input("120 m3/h", "45 m", "2900 rpm")
+}
+
+fn european_nss(n_rpm: f64, q: f64, npsh: f64) -> f64 {
+    n_rpm * q.sqrt() / npsh.powf(0.75)
+}
+
+fn npsh_of_nss(n_rpm: f64, q: f64, nss: f64) -> f64 {
+    (n_rpm * q.sqrt() / nss).powf(4.0 / 3.0)
+}
+
+#[test]
+fn radial_inlet_raises_lambda_c_and_moves_the_eye() {
+    let input = duty();
+    let axial = design(&input).unwrap();
+    assert!((axial.lambda_c - 1.1).abs() < 1e-12);
+
+    let radial = design_with_options(
+        &input,
+        &DesignOptions {
+            radial_inlet: true,
+            ..DesignOptions::default()
+        },
+    )
+    .unwrap();
+    assert!((radial.lambda_c - 1.25).abs() < 1e-12);
+    assert!(radial.d1.si > axial.d1.si);
+    assert!(radial.npshr_design.si > axial.npshr_design.si);
+
+    // Con el ojo escrito, λc no lo mueve: solo sube el NPSH3 y cambia la curva.
+    let eye = DesignOptions {
+        c0: Some(4.0),
+        j: Some(1.1),
+        ..DesignOptions::default()
+    };
+    let axial_eye = design_with_options(&input, &eye).unwrap();
+    let radial_eye = design_with_options(
+        &input,
+        &DesignOptions {
+            radial_inlet: true,
+            ..eye
+        },
+    )
+    .unwrap();
+    close(radial_eye.d1.si, axial_eye.d1.si, 1e-12);
+    assert!(radial_eye.npshr_design.si > axial_eye.npshr_design.si);
+    assert!(
+        (hm_design::npshr_ratio(&axial_eye, 0.7) - hm_design::npshr_ratio(&radial_eye, 0.7)).abs()
+            > 1e-4
+    );
+}
+
+#[test]
+fn suction_specific_speed_sizes_the_eye_and_loses_to_c0() {
+    let input = duty();
+    let auto = design(&input).unwrap();
+    let n_rpm = input.n.si * 60.0;
+    let nss_opt = european_nss(n_rpm, input.q.si, auto.npshr_design.si);
+    assert!(
+        (80.0..=300.0).contains(&nss_opt),
+        "nss óptimo {nss_opt} fuera de 80..300"
+    );
+
+    let at_opt = design_with_options(
+        &input,
+        &DesignOptions {
+            suction_specific_speed: Some(nss_opt),
+            ..DesignOptions::default()
+        },
+    )
+    .unwrap();
+    close(at_opt.d1.si, auto.d1.si, 1e-4);
+    close(at_opt.npshr_design.si, auto.npshr_design.si, 1e-3);
+    assert!(!has(&at_opt, "HM-DES-054"));
+
+    let lower = (nss_opt * 0.8).max(80.0);
+    assert!(lower < nss_opt - 5.0);
+    let sized = design_with_options(
+        &input,
+        &DesignOptions {
+            suction_specific_speed: Some(lower),
+            ..DesignOptions::default()
+        },
+    )
+    .unwrap();
+    close(
+        sized.npshr_design.si,
+        npsh_of_nss(n_rpm, input.q.si, lower),
+        1e-3,
+    );
+    assert!((sized.d1.si - auto.d1.si).abs() > 1e-3);
+    assert!(sized.eye_excludes_hub);
+
+    // Dos raíces: el diámetro elegido es el más cercano al ojo de NPSH mínimo.
+    let hub = (auto.d1.si.powi(2) - auto.d0.si.powi(2)).sqrt();
+    let qth = auto.qth.si;
+    let n = input.n.si;
+    let target = npsh_of_nss(n_rpm, input.q.si, lower);
+    let npsh_at = |d1: f64| {
+        let free = d1 * d1 - hub * hub;
+        let c = qth / (std::f64::consts::PI / 4.0 * free);
+        let u = std::f64::consts::PI * d1 * n;
+        (1.1 * c * c + 0.2 * (c * c + u * u)) / (2.0 * 9.80665)
+    };
+    let mut roots = Vec::new();
+    let steps = 400;
+    let low = hub + 0.005;
+    let high = (0.85 * auto.d2.si).max(low + 1.0e-3);
+    let mut previous = npsh_at(low) - target;
+    for step in 1..=steps {
+        let d1 = low + (high - low) * step as f64 / steps as f64;
+        let now = npsh_at(d1) - target;
+        if previous.signum() != now.signum() && previous.is_finite() && now.is_finite() {
+            roots.push(d1);
+        }
+        previous = now;
+    }
+    assert!(roots.len() >= 2, "raíces {roots:?}");
+    let closest = roots
+        .iter()
+        .copied()
+        .min_by(|left, right| {
+            (left - auto.d1.si)
+                .abs()
+                .partial_cmp(&(right - auto.d1.si).abs())
+                .unwrap()
+        })
+        .unwrap();
+    close(sized.d1.si, closest, 2.0e-3);
+
+    let again = design_with_options(
+        &input,
+        &DesignOptions {
+            suction_specific_speed: Some(lower),
+            ..DesignOptions::default()
+        },
+    )
+    .unwrap();
+    close(again.d1.si, sized.d1.si, 1e-12);
+
+    let locked = design_with_options(
+        &input,
+        &DesignOptions {
+            c0: Some(auto.selection.c0),
+            cm0: Some(auto.selection.cm0),
+            j: Some(auto.selection.j),
+            suction_specific_speed: Some(lower),
+            ..DesignOptions::default()
+        },
+    )
+    .unwrap();
+    close(locked.selection.c0, auto.selection.c0, 1e-12);
+    close(locked.d1.si, auto.d1.si, 1e-4);
+    assert!(has(&locked, "HM-DES-054"));
+
+    let too_high = (nss_opt + 40.0).min(300.0);
+    let error = design_with_options(
+        &input,
+        &DesignOptions {
+            suction_specific_speed: Some(too_high),
+            ..DesignOptions::default()
+        },
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("nss"), "{error}");
+    assert!(error.contains("mínimo"), "{error}");
+}
+
+#[test]
+fn meridional_ratio_sets_b2_until_phi_is_written() {
+    let input = duty();
+    let base = design(&input).unwrap();
+    let ratio = 0.5;
+    assert!((base.cm_ratio - ratio).abs() > 0.05, "{}", base.cm_ratio);
+
+    let options = DesignOptions {
+        meridional_ratio: Some(ratio),
+        ..DesignOptions::default()
+    };
+    let sized = design_with_options(&input, &options).unwrap();
+    close(sized.cm_ratio, ratio, 1e-6);
+    assert!((sized.b2.si - base.b2.si).abs() > 1e-4);
+    assert!(!has(&sized, "HM-DES-053"));
+    let again = design_with_options(&input, &options).unwrap();
+    close(again.b2.si, sized.b2.si, 1e-12);
+    close(again.selection.phi, sized.selection.phi, 1e-12);
+
+    let with_phi = design_with_options(
+        &input,
+        &DesignOptions {
+            phi: Some(base.selection.phi),
+            meridional_ratio: Some(ratio),
+            ..DesignOptions::default()
+        },
+    )
+    .unwrap();
+    close(with_phi.selection.phi, base.selection.phi, 1e-12);
+    close(with_phi.b2.si, base.b2.si, 1e-9);
+    assert!(has(&with_phi, "HM-DES-053"));
+}
+
+#[test]
+fn inlet_flow_angle_warns_outside_12_to_17_degrees() {
+    let input = duty();
+    let base = design(&input).unwrap();
+    let angle = (base.selection.cm0 / base.u1.si).atan().to_degrees();
+    assert_eq!(
+        has(&base, "HM-DES-052"),
+        !(12.0..=17.0).contains(&angle),
+        "{angle}"
+    );
+
+    let steep = design_with_options(
+        &input,
+        &DesignOptions {
+            cm0: Some(6.0),
+            ..DesignOptions::default()
+        },
+    )
+    .unwrap();
+    let steep_angle = (steep.selection.cm0 / steep.u1.si).atan().to_degrees();
+    assert!(steep_angle > 17.0, "{steep_angle}");
+    assert!(has(&steep, "HM-DES-052"));
+
+    let flat = design_with_options(
+        &input,
+        &DesignOptions {
+            cm0: Some(2.0),
+            ..DesignOptions::default()
+        },
+    )
+    .unwrap();
+    let flat_angle = (flat.selection.cm0 / flat.u1.si).atan().to_degrees();
+    assert!(flat_angle < 12.0, "{flat_angle}");
+    assert!(has(&flat, "HM-DES-052"));
+
+    let note = steep
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "HM-DES-052")
+        .unwrap();
+    assert_eq!(format!("{:?}", note.severity), "Info");
+    assert!(note.message.contains("no es una ecuación de Gülich"));
+}
+
+#[test]
+fn inlet_angle_follows_the_radius_of_each_fiber() {
+    let result = design(&input("120 m3/h", "45 m", "2900 rpm")).unwrap();
+    let shroud = result.inlet_shroud;
+    let mean = result.inlet_mean;
+    let hub = result.inlet_hub;
+    close(shroud.beta_b, result.beta1b, 1e-12);
+    close(shroud.radius, result.d1.si / 2.0, 1e-12);
+    close(
+        mean.radius * mean.radius,
+        0.5 * (hub.radius * hub.radius + shroud.radius * shroud.radius),
+        1e-12,
+    );
+    assert!(hub.radius < mean.radius && mean.radius < shroud.radius);
+    assert!(hub.beta_b > mean.beta_b && mean.beta_b > shroud.beta_b);
+    let incidence = DEFAULT_INCIDENCE_DEG.to_radians();
+    for span in [hub, mean, shroud] {
+        close(span.incidence, incidence, 1e-12);
+        close(span.beta_b - span.beta_f, incidence, 1e-12);
+        close(span.cm, result.selection.cm0, 1e-12);
+        close(span.u, result.u1.si * span.radius / shroud.radius, 1e-9);
+        close(span.beta_f, (span.tau * span.cm / span.u).atan(), 1e-9);
     }
 }
 
-fn d1a1_input() -> DesignInput {
-    input("0.016 m3/s", "13.8 m", "1800 rpm")
-}
-
-/// (e, e/2) de Gülich para ese resultado, m.
-fn gulich_edges(result: &hm_design::DesignResult) -> (f64, f64) {
-    let (_, thickness, trailing) = hm_design::mechanics::blade_thicknesses(
-        result.selection.blade_count,
-        result.u2.si,
-        result.nq,
-        result.d2.si,
-    )
-    .unwrap();
-    (thickness, trailing)
-}
-
 #[test]
-fn the_gulich_edges_as_data_give_the_same_design() {
-    let input = d1a1_input();
-    let base = design_with_options(&input, &free_beta2_options()).unwrap();
-    let edges = gulich_edges(&base);
-    let given = design_with_options(
-        &input,
+fn zero_incidence_is_the_flow_angle_on_every_fiber() {
+    let duty = input("120 m3/h", "45 m", "2900 rpm");
+    let shockless = design_with_options(
+        &duty,
         &DesignOptions {
-            blade_edge_thickness: Some(edges),
-            ..free_beta2_options()
+            incidence_deg: Some(0.0),
+            ..DesignOptions::default()
         },
     )
     .unwrap();
-
-    // Bit a bit: pasar a «editada» sin tocar la curva no mueve nada.
-    assert_eq!(
-        given.selection.beta2_deg.to_bits(),
-        base.selection.beta2_deg.to_bits()
-    );
-    assert_eq!(given.b2.si.to_bits(), base.b2.si.to_bits());
-    assert_eq!(given.beta1b.to_bits(), base.beta1b.to_bits());
-    assert_eq!(given.cm2.si.to_bits(), base.cm2.si.to_bits());
-    assert_eq!(base.blade_edge_thickness, None);
-    assert_eq!(given.blade_edge_thickness, Some(edges));
-}
-
-#[test]
-fn a_thicker_exit_edge_raises_the_outlet_blockage() {
-    let input = d1a1_input();
-    let base = design_with_options(&input, &free_beta2_options()).unwrap();
-    let (thickness, trailing) = gulich_edges(&base);
-    let thick = design_with_options(
-        &input,
-        &DesignOptions {
-            blade_edge_thickness: Some((thickness, thickness)),
-            ..free_beta2_options()
-        },
-    )
-    .unwrap();
-
-    let z = base.selection.blade_count;
-    let tau_base = hm_design::blade_blockage(
-        z,
-        trailing,
-        base.d2.si,
-        base.selection.beta2_deg.to_radians(),
-    );
-    let tau_thick = hm_design::blade_blockage(
-        z,
-        thickness,
-        thick.d2.si,
-        thick.selection.beta2_deg.to_radians(),
-    );
-    assert!(tau_thick > tau_base, "{tau_thick} frente a {tau_base}");
-    assert!(
-        (thick.selection.beta2_deg - base.selection.beta2_deg).abs() > 1.0e-6,
-        "β2 no se movió: {}",
-        thick.selection.beta2_deg
-    );
-}
-
-#[test]
-fn a_thicker_inlet_edge_raises_beta1b() {
-    let input = d1a1_input();
-    let base = design_with_options(&input, &free_beta2_options()).unwrap();
-    let (thickness, trailing) = gulich_edges(&base);
-    let thick = design_with_options(
-        &input,
-        &DesignOptions {
-            blade_edge_thickness: Some((2.0 * thickness, trailing)),
-            ..free_beta2_options()
-        },
-    )
-    .unwrap();
-
-    assert!(
-        thick.beta1b > base.beta1b,
-        "{} frente a {}",
-        thick.beta1b,
-        base.beta1b
-    );
-    // La salida no cambió: β2 es el mismo.
-    assert_eq!(
-        thick.selection.beta2_deg.to_bits(),
-        base.selection.beta2_deg.to_bits()
-    );
-}
-
-#[test]
-fn bad_edge_thickness_is_a_field_error() {
-    let input = d1a1_input();
-    for edges in [
-        (0.0, 0.002),
-        (0.004, 0.0),
-        (-0.004, 0.002),
-        (0.004, -0.002),
-        (f64::NAN, 0.002),
-        (0.004, f64::NAN),
-        (f64::INFINITY, 0.002),
+    for span in [
+        shockless.inlet_hub,
+        shockless.inlet_mean,
+        shockless.inlet_shroud,
     ] {
-        let options = DesignOptions {
-            blade_edge_thickness: Some(edges),
-            ..free_beta2_options()
-        };
-        let error = options.validate().expect_err("se aceptó");
-        assert_eq!(error.name, "blade_edge_thickness", "{edges:?}");
-        assert!(
-            design_with_options(&input, &options).is_err(),
-            "se aceptó {edges:?}"
-        );
+        close(span.beta_b, span.beta_f, 1e-12);
     }
+    let usual = design(&duty).unwrap();
+    assert!(usual.inlet_hub.beta_b > shockless.inlet_hub.beta_b);
+    assert!(usual.inlet_shroud.beta_b > shockless.inlet_shroud.beta_b);
+}
+
+#[test]
+fn nss_and_cm_ratio_name_their_parameter_when_invalid() {
+    let nss = DesignOptions {
+        suction_specific_speed: Some(400.0),
+        ..DesignOptions::default()
+    }
+    .validate()
+    .unwrap_err();
+    assert_eq!(nss.name, "nss");
+    assert!(nss.message.contains("300"), "{}", nss.message);
+
+    let ratio = DesignOptions {
+        meridional_ratio: Some(2.0),
+        ..DesignOptions::default()
+    }
+    .validate()
+    .unwrap_err();
+    assert_eq!(ratio.name, "cm_ratio");
+}
+
+#[test]
+fn fiber_bows_fall_back_to_the_mean_component_by_component() {
+    let duty = input("360 m3/h", "20 m", "1450 rpm");
+    let result = design_with_options(
+        &duty,
+        &DesignOptions {
+            beta_bow1_deg: Some(6.0),
+            beta_bow2_deg: Some(-4.0),
+            ..DesignOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(result.nq > hm_design::CYLINDRICAL_BLADE_MAX_NQ);
+    // Sin desviación propia, cubo y tapa copian la media.
+    assert_eq!(result.selection.blade_bow_hub_deg, (6.0, -4.0));
+    assert_eq!(result.selection.blade_bow_shroud_deg, (6.0, -4.0));
+    // Con una sola manija escrita, la otra sigue a la media.
+    let partial = design_with_options(
+        &duty,
+        &DesignOptions {
+            beta_bow1_deg: Some(6.0),
+            beta_bow2_deg: Some(-4.0),
+            beta_bow1_hub_deg: Some(3.0),
+            ..DesignOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(partial.selection.blade_bow_hub_deg, (3.0, -4.0));
+    assert_eq!(partial.selection.blade_bow_shroud_deg, (6.0, -4.0));
+}
+
+#[test]
+fn invalid_beta_hold_names_its_parameter() {
+    for (name, options) in [
+        (
+            "beta_hold1",
+            DesignOptions {
+                beta_hold1: Some(-0.1),
+                ..DesignOptions::default()
+            },
+        ),
+        (
+            "beta_hold2",
+            DesignOptions {
+                beta_hold2: Some(1.0),
+                ..DesignOptions::default()
+            },
+        ),
+        (
+            "beta_hold1",
+            DesignOptions {
+                beta_hold1: Some(f64::NAN),
+                ..DesignOptions::default()
+            },
+        ),
+    ] {
+        let error = options.validate().unwrap_err();
+        assert_eq!(error.name, name);
+        assert!(error.message.contains(name), "{}", error.message);
+    }
+    let summed = DesignOptions {
+        beta_hold1: Some(0.6),
+        beta_hold2: Some(0.6),
+        ..DesignOptions::default()
+    }
+    .validate()
+    .unwrap_err();
+    assert!(summed.message.contains("beta_hold1"), "{}", summed.message);
+    assert!(summed.message.contains("beta_hold2"), "{}", summed.message);
+}
+
+#[test]
+fn invalid_fiber_bow_names_its_parameter() {
+    for (name, options) in [
+        (
+            "beta_bow1_hub_deg",
+            DesignOptions {
+                beta_bow1_hub_deg: Some(45.0),
+                ..DesignOptions::default()
+            },
+        ),
+        (
+            "beta_bow2_hub_deg",
+            DesignOptions {
+                beta_bow2_hub_deg: Some(-45.0),
+                ..DesignOptions::default()
+            },
+        ),
+        (
+            "beta_bow1_shroud_deg",
+            DesignOptions {
+                beta_bow1_shroud_deg: Some(f64::NAN),
+                ..DesignOptions::default()
+            },
+        ),
+        (
+            "beta_bow2_shroud_deg",
+            DesignOptions {
+                beta_bow2_shroud_deg: Some(45.0),
+                ..DesignOptions::default()
+            },
+        ),
+    ] {
+        let error = options.validate().unwrap_err();
+        assert_eq!(error.name, name);
+        assert!(error.message.contains(name), "{}", error.message);
+    }
+}
+
+#[test]
+fn a_semi_axial_outlet_closes_the_hub_from_gulich() {
+    // nq ≈ 120: dentro del semiaxial y fuera del radial de voluta.
+    let input = input("0.1 m3/s", "15 m", "2900 rpm");
+    let radial = design_with_options(&input, &DesignOptions::default()).unwrap();
+    assert_eq!(radial.selection.impeller, ImpellerKind::Radial);
+    assert!((radial.outlet_hub.radius - radial.outlet_shroud.radius).abs() < 1e-12);
+
+    let semi = design_with_options(
+        &input,
+        &DesignOptions {
+            impeller: Some(ImpellerKind::SemiAxial),
+            ..DesignOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(semi.selection.impeller, ImpellerKind::SemiAxial);
+    assert!(semi.outlet_hub.radius < semi.outlet_shroud.radius);
+    // Gülich ecs. (7.13) y (7.14).
+    let mean = (-0.04 * (semi.nq / 30.0 - 1.0)).exp();
+    let ratio = (2.0 * mean * mean - 1.0).sqrt();
+    close(
+        semi.outlet_hub.radius / semi.outlet_shroud.radius,
+        ratio,
+        1e-9,
+    );
+    assert!((40.0..200.0).contains(&semi.nq), "nq {}", semi.nq);
+
+    // El área de salida es π·d2b·b2 (tabla 7.1), con d2b = (d2a + d2i)/2:
+    // el mismo b2* pide φ = φ_radial / (d2b/d2a) y deja b2 igual.
+    let d2b = 0.5 * (1.0 + ratio);
+    close(semi.selection.phi, radial.selection.phi / d2b, 1e-9);
+    close(semi.b2.si, radial.b2.si, 1e-12);
+    let mean_radius = 0.5 * (semi.outlet_hub.radius + semi.outlet_shroud.radius);
+    let area = std::f64::consts::PI * 2.0 * mean_radius * semi.b2.si;
+    close(area * semi.cm2.si, semi.qth.si, 1e-9 * semi.qth.si);
+
+    // El meridiano recoge el cubo oblicuo y el ancho b2 sobre el borde.
+    let meridian = hm_design::meridian::meridional_model_with(
+        &semi,
+        &hm_design::meridian::MeridianEdits::default(),
+    )
+    .unwrap();
+    let outlet = meridian.outlet();
+    let hub_end = outlet.hub;
+    assert_eq!(
+        meridian.curve("Borde de salida").unwrap().points,
+        [outlet.hub, outlet.shroud]
+    );
+    close(outlet.width() / 1000.0, semi.b2.si, 1e-12);
+    close(hub_end[1], semi.outlet_hub.radius * 1000.0, 1e-9);
+    let delta_r = (semi.outlet_shroud.radius - semi.outlet_hub.radius) * 1000.0;
+    let expected_dz = ((semi.b2.si * 1000.0).powi(2) - delta_r * delta_r).sqrt();
+    close(
+        hub_end[0] - meridian.params.shroud.points[4][0],
+        expected_dz,
+        1e-7,
+    );
+    // El brazo de salida sigue la ec. (7.12): 90° − εs.
+    let expected = 90.0 - hm_design::semi_axial_outlet_angle_deg(semi.nq);
+    close(meridian.params.shroud.end_angle, expected, 1e-9);
+    close(meridian.params.hub.end_angle, expected, 1e-9);
+}
+
+#[test]
+fn free_3d_mixed_flow_can_discharge_obliquely_on_both_sides_of_nq_40() {
+    for (height, above_threshold) in [("32 m", false), ("30 m", true)] {
+        let point = input("120 m3/h", height, "2900 rpm");
+        let options = DesignOptions {
+            impeller: Some(ImpellerKind::SemiAxial),
+            blade_shape: hm_design::BladeShape::Free3d,
+            ..DesignOptions::default()
+        };
+        let auto = design_with_options(&point, &options).unwrap();
+        assert_eq!(auto.nq > CYLINDRICAL_BLADE_MAX_NQ, above_threshold);
+        assert!(auto.outlet_hub.radius < auto.outlet_shroud.radius);
+        let edited = design_with_options(
+            &point,
+            &DesignOptions {
+                outlet_hub_radius: Some(auto.outlet_hub.radius * 0.995),
+                outlet_width: Some(auto.b2.si),
+                ..options
+            },
+        )
+        .unwrap();
+        assert!(edited.cm2.si > auto.cm2.si);
+        let meridian = hm_design::meridian::meridional_model(&edited).unwrap();
+        let exit = meridian.channel().pop().unwrap();
+        close(exit.cm(edited.qth.si), edited.cm2.si, 1e-10);
+        assert!(meridian.outlet().edge_angle_deg() > 0.0);
+        assert!(meridian.outlet().shroud_angle_deg < 90.0);
+    }
+}
+
+#[test]
+fn the_nq_warning_follows_the_impeller_kind() {
+    let has_warning = |result: &hm_design::DesignResult| {
+        result
+            .diagnostics
+            .iter()
+            .any(|item| item.code == "HM-DES-001")
+    };
+    // nq ≈ 120: fuera del radial 7..100, dentro del semiaxial 30..200.
+    let point = input("0.1 m3/s", "15 m", "2900 rpm");
+    assert!(has_warning(
+        &design_with_options(&point, &DesignOptions::default()).unwrap()
+    ));
+    let semi = design_with_options(
+        &point,
+        &DesignOptions {
+            impeller: Some(ImpellerKind::SemiAxial),
+            ..DesignOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(!has_warning(&semi), "nq {}", semi.nq);
+
+    // nq ≈ 22: fuera del semiaxial.
+    let low = input("0.01 m3/s", "30 m", "2900 rpm");
+    let semi = design_with_options(
+        &low,
+        &DesignOptions {
+            impeller: Some(ImpellerKind::SemiAxial),
+            ..DesignOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(has_warning(&semi), "nq {}", semi.nq);
+}
+
+#[test]
+fn a_written_outlet_hub_radius_does_not_change_the_triangle() {
+    // nq ≈ 120: el radio escrito solo inclina el borde; φ y b2 siguen los del
+    // radial. El modo semiaxial se pide aparte.
+    let point = input("0.1 m3/s", "15 m", "2900 rpm");
+    let base = design(&point).unwrap();
+    let options = DesignOptions {
+        outlet_hub_radius: Some(base.outlet_hub.radius * 0.92),
+        ..DesignOptions::default()
+    };
+    assert_eq!(options.impeller_kind(), ImpellerKind::Radial);
+    let tilted = design_with_options(&point, &options).unwrap();
+    close(tilted.selection.phi, base.selection.phi, 1e-12);
+    close(tilted.b2.si, base.b2.si, 1e-12);
+
+    // Un borde más ancho que el salto radial no cabe en b2.
+    let narrow = DesignOptions {
+        outlet_hub_radius: Some(base.d2.si * 0.2),
+        ..DesignOptions::default()
+    };
+    let error = design_with_options(&point, &narrow)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("no llega al borde"), "{error}");
 }

@@ -1,14 +1,10 @@
 //! El informe es el análisis más la auditoría, para los mismos números.
 
 use hm_design::DesignOptions;
-use hm_design::blade_camber::camber_for_design;
-use hm_design::blade_setup::{BladeSetup, BladeShape, CamberBows};
-use hm_design::geometry::DEFAULT_INCIDENCE_DEG;
-use hm_design::plan::plan_model_with;
 use hm_engine::{
     Analysis, Case, CaseField, CurvePoints, Density, DensitySource, Duty, EngineError, Entered,
-    Fluid, FluidKind, Intake, PumpType, analyze, audit_with_analysis, blade_section_of,
-    case_from_project, new_project, parse_temperature, report,
+    Fluid, FluidKind, Intake, PumpType, analyze, audit_with_analysis, case_from_project,
+    new_project, parse_temperature, report,
 };
 use hm_formula::Registry;
 use hm_project::{Param, Project};
@@ -147,7 +143,7 @@ fn report_and_analysis_agree() {
         assert_agrees(&report, &analysis);
     }
 
-    let project = fixture("end_suction_v0.9.hmf");
+    let project = fixture("end_suction_v0.10.hmf");
     let analysis = analyze(&case_from_project(&project).unwrap(), points()).unwrap();
     let report = report(&project, points()).unwrap();
     assert_agrees(&report, &analysis);
@@ -370,7 +366,7 @@ fn new_project_rejects_a_case_that_is_not_the_one_analyzed() {
 /// visor y que se exporta.
 #[test]
 fn the_plan_is_the_plan_of_the_analysis() {
-    let project = fixture("end_suction_v0.9.hmf");
+    let project = fixture("end_suction_v0.10.hmf");
     let analysis = analyze(&case_from_project(&project).unwrap(), points()).unwrap();
     let expected = hm_design::plan::plan_model(
         &analysis.result,
@@ -380,122 +376,6 @@ fn the_plan_is_the_plan_of_the_analysis() {
     let plan = hm_engine::plan(&project).unwrap();
     assert_eq!(plan, expected);
     assert_eq!(plan.fingerprint(), expected.fingerprint());
-}
-
-/// Un proyecto B1 con esa elección de álabe en `[blade]`.
-fn b1_with_blade(setup: &BladeSetup) -> Project {
-    let mut project = new_project("b1", &b1(), &analyze(&b1(), points()).unwrap()).unwrap();
-    project.blade = blade_section_of(setup);
-    project
-}
-
-/// Con forma 3D la planta del proyecto es la que arma el diseño: el meridiano
-/// del proyecto, la línea media de `camber_for_design` y `plan_model_with`.
-#[test]
-fn the_plan_of_a_3d_project_is_the_design_one() {
-    let setup = BladeSetup {
-        shape: BladeShape::Free3D,
-        streamlines: 5,
-        bows: CamberBows {
-            hub: (2.0, -1.0),
-            shroud: (0.0, 3.0),
-        },
-        ..BladeSetup::default()
-    };
-    let project = b1_with_blade(&setup);
-    let analysis = analyze(&case_from_project(&project).unwrap(), points()).unwrap();
-    let geometry = analysis.geometry.as_ref().expect("geometría");
-    let model = hm_engine::meridian(&project).unwrap();
-    let camber = camber_for_design(
-        &analysis.result,
-        &geometry.impeller,
-        &model,
-        &setup,
-        DEFAULT_INCIDENCE_DEG,
-    )
-    .unwrap()
-    .expect("forma 3D");
-    let expected = plan_model_with(&analysis.result, geometry, Some(&camber)).unwrap();
-
-    let plan = hm_engine::plan(&project).unwrap();
-    assert_eq!(plan, expected);
-    assert!(plan.curve("Álabe 1 · cubo").is_some());
-    assert_ne!(
-        plan.fingerprint(),
-        hm_engine::plan(&b1_with_blade(&BladeSetup::default()))
-            .unwrap()
-            .fingerprint()
-    );
-}
-
-/// Volver a «2D · Libre» con manijas 3D guardadas: la planta es la de hoy.
-#[test]
-fn back_to_2d_the_plan_ignores_the_handles() {
-    let with_handles = BladeSetup {
-        shape: BladeShape::Free2D,
-        streamlines: 7,
-        bows: CamberBows {
-            hub: (4.0, -2.0),
-            shroud: (1.0, 3.0),
-        },
-        ..BladeSetup::default()
-    };
-    let project = b1_with_blade(&with_handles);
-    assert!(project.blade.is_some(), "las manijas se guardan");
-    let today = hm_engine::plan(&b1_with_blade(&BladeSetup::default())).unwrap();
-    let plan = hm_engine::plan(&project).unwrap();
-    assert_eq!(plan.fingerprint_text(), today.fingerprint_text());
-    assert_eq!(plan, today);
-}
-
-/// Una línea media que falla es un error de la etapa de geometría, no una
-/// planta a medias.
-#[test]
-fn a_3d_project_whose_camber_fails_has_no_plan() {
-    let mut project = b1_with_blade(&BladeSetup {
-        shape: BladeShape::Free3D,
-        ..BladeSetup::default()
-    });
-    // Una manija fuera de rango la rechaza `blade_setup_of`. Desde que el 1D
-    // lee el espesor de `[blade]`, el error sale ya al leer las opciones del
-    // diseño, con el mismo texto: una sección rota no da planta ni cálculo.
-    project.blade.as_mut().unwrap().bow_hub = [90.0, 0.0];
-    let expected = hm_engine::blade_setup_of(project.blade.as_ref()).unwrap_err();
-    let error = hm_engine::plan(&project).unwrap_err();
-    assert!(
-        matches!(
-            &error,
-            EngineError::Design(hm_design::DesignError::Input(message)) if *message == expected
-        ),
-        "{error:?}"
-    );
-}
-
-/// Un recorte de cubo que falla no cambia el perfil hidráulico: el visor ya lo
-/// ignora al dibujar la planta 3D, y la exportación tiene que dar la misma.
-#[test]
-fn a_failing_hub_cut_does_not_stop_the_3d_plan() {
-    let setup = BladeSetup {
-        shape: BladeShape::Free3D,
-        streamlines: 5,
-        ..BladeSetup::default()
-    };
-    let plain = hm_engine::plan(&b1_with_blade(&setup)).unwrap();
-    let mut project = b1_with_blade(&setup);
-    project.meridian = Some(hm_project::Meridian {
-        hub_cut: hm_project::MeridianHubCut {
-            // El cubo acaba mucho antes de 500 mm.
-            z: "500 mm".into(),
-            ..hm_project::MeridianHubCut::default()
-        },
-        ..hm_project::Meridian::default()
-    });
-    assert!(
-        hm_engine::meridian(&project).is_err(),
-        "el recorte tiene que fallar para que la prueba valga"
-    );
-    let plan = hm_engine::plan(&project).unwrap();
-    assert_eq!(plan.fingerprint_text(), plain.fingerprint_text());
 }
 
 #[test]
@@ -524,7 +404,7 @@ fn the_plan_refuses_what_the_report_refuses() {
 /// El meridiano del proyecto es el del análisis, como la planta.
 #[test]
 fn the_meridian_is_the_meridian_of_the_analysis() {
-    let project = fixture("end_suction_v0.9.hmf");
+    let project = fixture("end_suction_v0.10.hmf");
     let analysis = analyze(&case_from_project(&project).unwrap(), points()).unwrap();
     let expected = hm_design::meridian::meridional_model(&analysis.result).unwrap();
     assert_eq!(hm_engine::meridian(&project).unwrap(), expected);
@@ -539,7 +419,7 @@ fn the_meridian_is_the_meridian_of_the_analysis() {
 /// La Bézier del borde de ataque de `[meridian]` llega al corte.
 #[test]
 fn the_edge_bezier_of_the_project_reaches_the_section() {
-    let mut project = fixture("end_suction_v0.9.hmf");
+    let mut project = fixture("end_suction_v0.10.hmf");
     let straight = hm_engine::meridian(&project).unwrap();
     project.meridian = Some(hm_project::Meridian {
         edge: hm_project::MeridianEdge {
@@ -563,7 +443,7 @@ fn the_edge_bezier_of_the_project_reaches_the_section() {
 /// cruzan son un error.
 #[test]
 fn the_meridian_reads_the_edits() {
-    let mut project = fixture("end_suction_v0.9.hmf");
+    let mut project = fixture("end_suction_v0.10.hmf");
     let analysis = analyze(&case_from_project(&project).unwrap(), points()).unwrap();
     project.meridian = Some(hm_project::Meridian {
         shroud: hm_project::MeridianWall {

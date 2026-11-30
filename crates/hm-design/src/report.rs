@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use hm_core::Diagnostic;
 use serde::{Deserialize, Serialize};
 
-use crate::geometry::Geometry;
+use crate::geometry::{Fiber, FiberCamber, Geometry};
 use crate::mechanics::Mechanics;
 use crate::{
     CasingFit, DesignInput, DesignResult, ImpellerLosses, METHOD, PARAM_SPECS, ViscousCorrection,
@@ -32,6 +32,13 @@ pub const REPORT_VERSION: u32 = 2;
 pub struct Measure {
     pub value: f64,
     pub unit: String,
+}
+
+fn zero_metres() -> Measure {
+    Measure {
+        value: 0.0,
+        unit: "m".to_string(),
+    }
 }
 
 impl Measure {
@@ -87,14 +94,90 @@ pub struct ReportBladePoint {
     pub beta: Measure,
     pub theta: Measure,
     pub width: Measure,
+    /// Espesor normal a la línea media. Lineal en la cuerda desarrollada.
+    /// Un informe anterior, sin el campo, se lee como 0 m.
+    #[serde(default = "zero_metres")]
+    pub thickness: Measure,
+}
+
+/// Punto de una fibra en el plano conforme (t, m).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReportConformalPoint {
+    pub r: Measure,
+    pub z: Measure,
+    /// Arco meridional desde el borde de ataque.
+    pub arc: Measure,
+    /// m = ∫ dM/r.
+    pub m: Measure,
+    pub beta: Measure,
+    /// t, el envolvimiento.
+    pub theta: Measure,
+    /// Espesor normal a la línea media. Lineal en la cuerda desarrollada.
+    /// Un informe anterior, sin el campo, se lee como 0 m.
+    #[serde(default = "zero_metres")]
+    pub thickness: Measure,
+}
+
+/// Fibra integrada sobre su meridiano. Solo con nq > 40.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReportFiber {
+    /// `hub`, `mean` o `shroud`.
+    pub fiber: String,
+    /// Envolvimiento de esta fibra, rad. No es el de la línea radial.
+    pub wrap_angle: Measure,
+    /// Z·Δθ/(2π).
+    pub overlap: Measure,
+    pub length: Measure,
+    pub blade: Vec<ReportConformalPoint>,
+}
+
+/// Envolvimiento de las fibras cuando el rodete no es cilíndrico.
+///
+/// `mean` es la fibra media. `low` y `high` cierran el intervalo de todas
+/// las fibras publicadas. No sustituye a [`ReportImpeller::wrap_angle`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReportFiberWrap {
+    pub mean: Measure,
+    pub low: Measure,
+    pub high: Measure,
+}
+
+/// Carga del álabe `ξ_eff` evaluada sobre las fibras 3D reales (Gülich ec. 7.1.10–7.1.11).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReportBladeLoading3d {
+    pub mean: Measure,
+    pub worst: Measure,
+    pub allowable: Measure,
 }
 
 /// Rodete: ángulo de entrada, envolvimiento y línea media.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ReportImpeller {
     pub beta1b: Measure,
+    /// Envolvimiento de la línea radial, rad: θ de salida menos θ de entrada
+    /// de `blade`. Con fibras sigue siendo esa línea, no la de cubo, media
+    /// ni tapa. Esas van en `fibers` y en `fiber_wrap`.
     pub wrap_angle: Measure,
+    /// Qué línea mide `wrap_angle`. Siempre `radial`. Un informe anterior
+    /// no trae el campo y significa lo mismo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wrap_reference: Option<String>,
+    /// Envolvimiento efectivo del álabe (fibra media en 3D; radial en 2D).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effective_wrap_angle: Option<Measure>,
+    /// Fibra media e intervalo por fibras. Ausente en el álabe cilíndrico.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fiber_wrap: Option<ReportFiberWrap>,
+    /// Ángulo máximo de inclinación (*blade lean angle* `λ`) en 3D, en grados.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lean_max_deg: Option<Measure>,
+    /// Carga efectiva del álabe en 3D (fibra media, peor fibra y admisible).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blade_loading_3d: Option<ReportBladeLoading3d>,
     pub blade: Vec<ReportBladePoint>,
+    /// Vacío con nq ≤ 40, y entonces no se escribe.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fibers: Vec<ReportFiber>,
 }
 
 /// Salida de la voluta: lengua y difusor de descarga.
@@ -115,6 +198,21 @@ pub struct ReportGeometry {
     /// De la voluta del modelo: ausente con carcasa, que tiene la suya.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub volute_outlet: Option<ReportVoluteOutlet>,
+}
+
+/// Media e intervalo de las fibras. `None` si no hay fibras o falta la media.
+fn fiber_wrap(fibers: &[FiberCamber]) -> Option<ReportFiberWrap> {
+    let mean = fibers.iter().find(|fiber| fiber.fiber == Fiber::Mean)?;
+    let (low, high) = fibers
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |span, fiber| {
+            (span.0.min(fiber.wrap_angle), span.1.max(fiber.wrap_angle))
+        });
+    Some(ReportFiberWrap {
+        mean: Measure::new(mean.wrap_angle, "rad"),
+        low: Measure::new(low, "rad"),
+        high: Measure::new(high, "rad"),
+    })
 }
 
 /// Pérdidas del rodete, referidas a u2²/2g. Contraste: sirven para comparar
@@ -219,12 +317,6 @@ pub struct ReportMechanics {
     pub blade_thickness: Measure,
     pub trailing_edge_thickness: Measure,
     pub shroud_thickness: Measure,
-    /// e(0) y e(1) de la curva de espesor editada, con que se calculó el
-    /// bloqueo del 1D. Ausentes en «Gülich» y en un informe anterior.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub edited_inlet_thickness: Option<Measure>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub edited_exit_thickness: Option<Measure>,
     pub seal_clearance: Measure,
     pub rated_power: Measure,
     pub driver_margin: Measure,
@@ -389,8 +481,32 @@ impl DesignReport {
             ("w1", result.w1.si, "m/s"),
             ("w2", result.w2.si, "m/s"),
             ("torque_max", result.torque_max.si, "N*m"),
+            ("beta2_hub", result.outlet_hub.beta_b, "rad"),
+            ("beta2_shroud", result.outlet_shroud.beta_b, "rad"),
+            ("beta1_hub", result.inlet_hub.beta_b, "rad"),
+            ("beta1_mean", result.inlet_mean.beta_b, "rad"),
+            ("beta1_shroud", result.inlet_shroud.beta_b, "rad"),
+            ("e1_hub", result.inlet_hub.thickness, "m"),
+            ("e1_mean", result.inlet_mean.thickness, "m"),
+            ("e1_shroud", result.inlet_shroud.thickness, "m"),
+            ("e2_hub", result.outlet_hub.thickness, "m"),
+            ("e2_mean", result.outlet_mean.thickness, "m"),
+            ("e2_shroud", result.outlet_shroud.thickness, "m"),
+            ("r2_hub", result.outlet_hub.radius, "m"),
+            ("r2_mean", result.outlet_mean.radius, "m"),
+            ("r2_shroud", result.outlet_shroud.radius, "m"),
         ] {
             results.insert(name.to_string(), Measure::new(value, unit));
+        }
+        let haller = result.de_haller();
+        for (name, ratio) in [
+            ("de_haller_hub", haller.hub),
+            ("de_haller_mean", haller.mean),
+            ("de_haller_shroud", haller.shroud),
+        ] {
+            if let Some(ratio) = ratio {
+                results.insert(name.to_string(), Measure::new(ratio, "1"));
+            }
         }
 
         let casing = result.casing.as_ref().map(ReportCasing::new);
@@ -418,7 +534,7 @@ impl DesignReport {
             })
             .collect();
 
-        let cylindrical = result.nq <= crate::CYLINDRICAL_BLADE_MAX_NQ;
+        let cylindrical = !result.selection.uses_blade_fibers();
 
         Self {
             format: REPORT_FORMAT.to_string(),
@@ -479,6 +595,12 @@ impl DesignReport {
             impeller: ReportImpeller {
                 beta1b: Measure::new(impeller.beta1b, "rad"),
                 wrap_angle: Measure::new(impeller.wrap_angle, "rad"),
+                wrap_reference: Some("radial".to_string()),
+                effective_wrap_angle: Some(Measure::new(impeller.effective_wrap_angle(), "rad")),
+                fiber_wrap: fiber_wrap(&impeller.fibers),
+                lean_max_deg: crate::blade_diagnostics::blade_lean_analysis(impeller)
+                    .map(|l| Measure::new(l.max_abs_lean_deg, "deg")),
+                blade_loading_3d: None,
                 blade: impeller
                     .blade
                     .iter()
@@ -487,6 +609,30 @@ impl DesignReport {
                         beta: Measure::new(point.beta, "rad"),
                         theta: Measure::new(point.theta, "rad"),
                         width: Measure::new(point.width, "m"),
+                        thickness: Measure::new(point.thickness, "m"),
+                    })
+                    .collect(),
+                fibers: impeller
+                    .fibers
+                    .iter()
+                    .map(|fiber| ReportFiber {
+                        fiber: fiber.fiber.name().to_string(),
+                        wrap_angle: Measure::new(fiber.wrap_angle, "rad"),
+                        overlap: Measure::new(fiber.overlap, "1"),
+                        length: Measure::new(fiber.length, "m"),
+                        blade: fiber
+                            .points
+                            .iter()
+                            .map(|point| ReportConformalPoint {
+                                r: Measure::new(point.r, "m"),
+                                z: Measure::new(point.z, "m"),
+                                arc: Measure::new(point.arc, "m"),
+                                m: Measure::new(point.m, "1"),
+                                beta: Measure::new(point.beta, "rad"),
+                                theta: Measure::new(point.theta, "rad"),
+                                thickness: Measure::new(point.thickness, "m"),
+                            })
+                            .collect(),
                     })
                     .collect(),
             },
@@ -499,6 +645,40 @@ impl DesignReport {
                 half_angle: Measure::new(model.half_angle, "rad"),
             }),
         });
+        self
+    }
+
+    /// Añade la geometría y enriquece el informe con carga y pérdidas 3D reales
+    /// (`effective_blade_loading_3d` y `effective_impeller_losses_3d`).
+    pub fn with_geometry_for(
+        mut self,
+        input: &DesignInput,
+        result: &DesignResult,
+        geometry: &Geometry,
+        meridian: Option<&crate::meridian::MeridionalModel>,
+    ) -> Self {
+        self = self.with_geometry(geometry);
+        if result.selection.uses_blade_fibers() {
+            if let Some(load3d) =
+                crate::blade_diagnostics::effective_blade_loading_3d(result, &geometry.impeller)
+                && let Some(ref mut g) = self.geometry
+            {
+                g.impeller.blade_loading_3d = Some(ReportBladeLoading3d {
+                    mean: Measure::new(load3d.mean_xi, "1"),
+                    worst: Measure::new(load3d.worst_xi, "1"),
+                    allowable: Measure::new(load3d.allowable_xi, "1"),
+                });
+            }
+            if let Ok(Some(losses3d)) = crate::blade_diagnostics::effective_impeller_losses_3d(
+                input,
+                result,
+                &geometry.impeller,
+                meridian,
+                0.0,
+            ) {
+                self.impeller_losses = Some(ReportImpellerLosses::new(&losses3d));
+            }
+        }
         self
     }
 
@@ -534,12 +714,6 @@ impl DesignReport {
             blade_thickness: Measure::new(mechanics.blade_thickness, "m"),
             trailing_edge_thickness: Measure::new(mechanics.trailing_edge_thickness, "m"),
             shroud_thickness: Measure::new(mechanics.shroud_thickness, "m"),
-            edited_inlet_thickness: mechanics
-                .edited_inlet_thickness
-                .map(|metres| Measure::new(metres, "m")),
-            edited_exit_thickness: mechanics
-                .edited_exit_thickness
-                .map(|metres| Measure::new(metres, "m")),
             seal_clearance: Measure::new(mechanics.seal_clearance, "m"),
             rated_power: Measure::new(mechanics.rated_power, "W"),
             driver_margin: Measure::new(mechanics.driver_margin, "1"),

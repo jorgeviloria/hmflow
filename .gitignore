@@ -11,3 +11,10 @@
 
 # Documentación del proyecto: solo local, no se sube.
 /docs/
+
+# UI nueva 3D
+/crates/hmflow/target/
+
+# Configuración local de agentes y handoffs de sesión
+/.claude/
+/HANDOFF.md

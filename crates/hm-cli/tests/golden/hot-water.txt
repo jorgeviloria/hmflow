@@ -7,8 +7,8 @@ Diseño preliminar end-suction OH1/OH2
   D0 = 0.1009 m   D1 = 0.1053 m   B1 = 0.0242 m
   D2 = 0.2000 m   B2 = 0.0179 m   u2 = 30.37 m/s
   eta_h = 0.904   eta_v = 0.981   eta = 0.847
-  P_hyd = 14295 W   P_eje = 16870 W   P_max = 18557 W
-  T = 55.55 N*m   T_max = 61.11 N*m
+  P_hyd = 14295 W   P_eje = 16870 W   P_max = 19904 W
+  T = 55.55 N*m   T_max = 65.54 N*m
   NPSHr_d = 3.80 m   H0 = 53.65 m   Hth = 0 en 2.72·Qd   pendiente H/Hd en Qd -0.582
   Voluta: R3 = 0.1109 m   B3 = 0.0279 m   C3 = 16.35 m/s
   A360 = 0.002548 m2   D360 = 0.0627 m   R4 = 0.1423 m
@@ -18,10 +18,10 @@ Diseño preliminar end-suction OH1/OH2
   Pérdidas Gülich: discos PRR/Pu 0.036   ηh estadístico 0.904 (dimensionado 0.904)   ηv 0.981   ηm 0.986   → η 0.847
   Álabe: β1B = 20.3 deg   envolvimiento = 103.1 deg
   Salida: lengua dz/d2 = 1.109   DN 65   difusor ≥ 0.031 m (2.1 deg)
-  Eje: ds ≥ 24.0 mm (torsión, τ = 22.5 MPa)   cubo ≈ 30.0 mm
-  Empuje radial (voluta simple): 699 N cerrada   178 N diseño   223 N a 1.2·Qd   axial ≈ 2400..3086 N
+  Eje: ds ≥ 24.6 mm (torsión, τ = 22.5 MPa)   cubo ≈ 30.7 mm
+  Empuje radial (voluta simple): 699 N cerrada   178 N diseño   223 N a 1.2·Qd   axial ≈ 2390..3073 N
   Espesores: álabe e = 3.2 mm   salida 1.6 mm   tapas 4.0 mm   holgura anillo Δd = 0.41 mm
-  Motor: 16.87 kW × 1.25 (API 610) = 21.09 kW → 22 kW (IEC)   máx. curva 17.91 kW
+  Motor: 16.87 kW × 1.25 (API 610) = 21.09 kW → 22 kW (IEC)   máx. curva 19.90 kW
   Viscosidad: ν = 0.364 cSt   fQ = 1.000   fH = 1.000   fη = 1.000
 [Info] HM-DES-017: H0/Hd = 1.19, por debajo del 1.2 que Gülich recomienda con nq < 40 (p. 403): curva Q-H plana
         sugerencia: Si hace falta una curva más estable, reduce ψ o estrecha la voluta.
@@ -36,7 +36,7 @@ escrito hot-water.hmf
 # status
 0
 # file hot-water.hmf
-schema = 8
+schema = 4
 
 [project]
 name = "hot-water"
@@ -45,7 +45,7 @@ name = "hot-water"
 pump_type = "end_suction"
 stages = 1
 standard = "ISO 2858"
-method = "end_suction_v0.9"
+method = "end_suction_v0.10"
 
 [operating]
 Q = "120 m3/h"
@@ -222,7 +222,7 @@ value = "1517.64773965 W"
 [params.p_max]
 mode = "auto"
 formula = "design.max_power"
-value = "18557.4773288 W"
+value = "19903.9139736 W"
 
 [params.p_mech_loss]
 mode = "auto"

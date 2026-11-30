@@ -36,12 +36,9 @@ fn shroud(wall: MeridianWall) -> Meridian {
 }
 
 #[test]
-fn a_new_project_carries_the_current_schema() {
-    assert_eq!(SCHEMA_VERSION, 8);
-    assert_eq!(
-        Project::new("demo", PumpType::EndSuction).schema,
-        SCHEMA_VERSION
-    );
+fn the_schema_is_4() {
+    assert_eq!(SCHEMA_VERSION, 4);
+    assert_eq!(Project::new("demo", PumpType::EndSuction).schema, 4);
 }
 
 #[test]
@@ -61,6 +58,7 @@ fn schema_3_migrates_without_touching_anything_else() {
 fn edits_round_trip_and_empty_fields_stay_out() {
     let project = with(Meridian {
         hub_diameter: "0 mm".into(),
+        axial_length: "40 mm".into(),
         edge_shroud: "0.2".into(),
         edge_hub: "0.35".into(),
         edge: MeridianEdge {
@@ -83,6 +81,7 @@ fn edits_round_trip_and_empty_fields_stay_out() {
     });
     let text = project.to_toml().unwrap();
     assert!(text.contains("hub_diameter = \"0 mm\""), "{text}");
+    assert!(text.contains("axial_length = \"40 mm\""), "{text}");
     assert!(text.contains("edge_shroud = \"0.2\""), "{text}");
     assert!(text.contains("edge_hub = \"0.35\""), "{text}");
     assert!(text.contains("[meridian.edge]"), "{text}");
@@ -214,6 +213,18 @@ fn the_hub_diameter_and_the_edge_positions_are_checked() {
             ..Meridian::default()
         };
         assert_eq!(bad(meridian, "hub_diameter"), !ok, "{text}");
+    }
+    for (text, ok) in [
+        ("40 mm", true),
+        ("0 mm", false),
+        ("-10 mm", false),
+        ("abc", false),
+    ] {
+        let meridian = Meridian {
+            axial_length: text.into(),
+            ..Meridian::default()
+        };
+        assert_eq!(bad(meridian, "axial_length"), !ok, "{text}");
     }
     for (text, ok) in [
         ("0", true),
@@ -1015,4 +1026,59 @@ fn the_edge_shape_round_trips_and_is_checked() {
         ..Meridian::default()
     });
     assert!(bad.iter().any(|m| m.contains("edge_shape")), "{bad:?}");
+}
+
+#[test]
+fn the_edge_extent_round_trips_and_validates_its_signed_delta() {
+    let project = with(Meridian {
+        edge_extent: "delta_z".into(),
+        edge_extent_delta: "-4 mm".into(),
+        ..Meridian::default()
+    });
+    let written = project.to_toml().unwrap();
+    assert!(written.contains("edge_extent = \"delta_z\""), "{written}");
+    assert!(
+        written.contains("edge_extent_delta = \"-4 mm\""),
+        "{written}"
+    );
+    let back = Project::from_toml(&written).unwrap();
+    assert_eq!(back.meridian.as_ref().unwrap().edge_extent, "delta_z");
+    assert_eq!(back.meridian.as_ref().unwrap().edge_extent_delta, "-4 mm");
+    assert!(Meridian::default().is_empty());
+    assert!(
+        !Meridian {
+            edge_extent: "delta_r".into(),
+            ..Meridian::default()
+        }
+        .is_empty()
+    );
+    for (mode, delta) in [
+        ("", ""),
+        ("independent", ""),
+        ("delta_z", ""),
+        ("delta_r", "0 mm"),
+        ("delta_z", "-4 mm"),
+    ] {
+        let found = problems(Meridian {
+            edge_extent: mode.into(),
+            edge_extent_delta: delta.into(),
+            ..Meridian::default()
+        });
+        assert!(found.is_empty(), "{mode:?} {delta:?}: {found:?}");
+    }
+    for (mode, delta, invalid_field) in [
+        ("slope", "", "edge_extent"),
+        ("independent", "2 mm", "edge_extent_delta"),
+        ("delta_z", "2 s", "edge_extent_delta"),
+    ] {
+        let found = problems(Meridian {
+            edge_extent: mode.into(),
+            edge_extent_delta: delta.into(),
+            ..Meridian::default()
+        });
+        assert!(
+            found.iter().any(|message| message.contains(invalid_field)),
+            "{mode:?} {delta:?}: {found:?}"
+        );
+    }
 }

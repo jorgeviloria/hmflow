@@ -60,6 +60,7 @@ const LAYERS: &[(&str, u8)] = &[
     ("hm-units", 0),
     ("hm-math", 0),
     ("hm-cad-occt", 0),
+    ("hm-cad-solidcore", 0),
     ("hm-geometry", 0),
     ("hm-formula", 1),
     ("hm-design", 2),

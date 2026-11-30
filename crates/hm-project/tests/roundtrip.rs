@@ -307,10 +307,10 @@ fn with_suction(pressure: &str, height: &str, losses: &str, vapor: &str) -> Proj
 #[test]
 fn unknown_schema_is_not_migrated() {
     let mut project = Project::new("demo", PumpType::EndSuction);
-    project.schema = 9;
+    project.schema = 5;
     let text = project.to_toml().unwrap();
     let project = Project::from_toml(&text).unwrap();
-    assert_eq!(project.schema, 9);
+    assert_eq!(project.schema, 5);
     assert_eq!(codes(&project), ["HM-PROJ-001"]);
 }
 
@@ -394,4 +394,40 @@ depth = "3 m"
 "#;
     let error = Project::from_toml(text).unwrap_err().to_string();
     assert!(error.contains("depth"), "{error}");
+}
+
+#[test]
+fn the_beta_abscissa_roundtrips_and_rejects_other_tokens() {
+    let mut project = Project::new("demo", PumpType::EndSuction);
+    assert!(!project.to_toml().unwrap().contains("beta_abscissa"));
+
+    project.design.beta_abscissa = "conformal".to_string();
+    let text = project.to_toml().unwrap();
+    assert!(text.contains("beta_abscissa = \"conformal\""), "{text}");
+    let parsed = Project::from_toml(&text).unwrap();
+    assert_eq!(parsed.design.beta_abscissa, "conformal");
+
+    project.design.beta_abscissa = "spiral".to_string();
+    assert_eq!(codes(&project), ["HM-PROJ-033"]);
+    project.design.beta_abscissa.clear();
+    assert!(codes(&project).is_empty());
+}
+
+#[test]
+fn the_impeller_kind_roundtrips_and_rejects_other_tokens() {
+    let mut project = Project::new("demo", PumpType::EndSuction);
+    assert!(!project.to_toml().unwrap().contains("impeller"));
+
+    project.design.impeller = "semi_axial".to_string();
+    let text = project.to_toml().unwrap();
+    assert!(text.contains("impeller = \"semi_axial\""), "{text}");
+    assert_eq!(
+        Project::from_toml(&text).unwrap().design.impeller,
+        "semi_axial"
+    );
+
+    project.design.impeller = "axial".to_string();
+    assert_eq!(codes(&project), ["HM-PROJ-034"]);
+    project.design.impeller = "radial".to_string();
+    assert!(codes(&project).is_empty());
 }

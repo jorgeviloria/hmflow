@@ -17,8 +17,6 @@ path = "src/main.rs"
 
 [dependencies]
 eframe = "0.37"
-bytemuck = { version = "1", features = ["derive"] }
-glam = "0.30"
 egui_plot = "0.38"
 egui-pop-phosphor = "0.15"
 hm-core = { path = "../hm-core" }
@@ -28,9 +26,5 @@ hm-formula = { path = "../hm-formula" }
 hm-project = { path = "../hm-project" }
 hm-units = { path = "../hm-units" }
 rfd = "0.17.2"
+serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
-png = "0.18"
-
-[dev-dependencies]
-# Solo para armar mallas sintéticas en las pruebas del visor 3D.
-hm-geometry = { path = "../hm-geometry" }

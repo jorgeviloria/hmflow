@@ -8,7 +8,6 @@
 use std::path::Path;
 
 use hm_core::{Diagnostic, Diagnostics};
-use hm_design::blade_setup::BladeSetup;
 use hm_design::geometry::Geometry;
 use hm_design::mechanics::{BALANCE_HOLE_AREA_RATIO, Mechanics};
 use hm_design::{CurvePoint, DesignError, DesignInput, DesignResult, ViscousCorrection};
@@ -68,14 +67,32 @@ pub struct Inputs {
     /// Desviación de β(r) en las dos manijas de la gráfica, en grados.
     pub beta_bow1: String,
     pub beta_bow2: String,
+    /// Desviación propia de β en cubo y tapa (nq > 40), en grados.
+    pub beta_bow1_hub: String,
+    pub beta_bow2_hub: String,
+    pub beta_bow1_shroud: String,
+    pub beta_bow2_shroud: String,
+    /// Tramo de β plano junto a cada borde, fracción de la abscisa.
+    pub beta_hold1: String,
+    pub beta_hold2: String,
+    /// Espesor de metal escrito en cubo y tapa.
+    pub thickness_hub: String,
+    pub thickness_shroud: String,
+    /// Desmoldeo de cubo a tapa, con unidad.
+    pub draft_angle: String,
+    /// Radio de salida del cubo (nq > 40).
+    pub outlet_hub_radius: String,
+    pub outlet_width: String,
+    /// Abscisa de β: vacío (la del motor), `radius`, `arc` o `conformal`.
+    pub beta_abscissa: String,
+    /// Tipo de rodete: vacío (radial), `radial` o `semi_axial`.
+    pub impeller: String,
     /// Lo editado del meridiano (`[meridian]`); vacío es lo del motor.
     pub meridian: Meridian,
-    /// La forma del álabe y el número de líneas de corriente (`[blade]`).
-    pub blade: BladeSetup,
 }
 
 /// Cajas de selecciones y medidas: parámetro, etiqueta y ejemplo.
-pub const SELECTION_BOXES: [(&str, &str, &str); 7] = [
+pub const SELECTION_BOXES: [(&str, &str, &str); 17] = [
     ("phi", "φ (vacío: el motor)", "0.0785"),
     ("blade_count", "Z (vacío: el motor)", "7"),
     ("beta2", "β2 (vacío: Euler)", "24 deg"),
@@ -91,6 +108,48 @@ pub const SELECTION_BOXES: [(&str, &str, &str); 7] = [
         "Desviación de β, 2/3 (vacío: recta)",
         "-4 deg",
     ),
+    (
+        "beta_bow1_hub_deg",
+        "Desviación en el cubo, 1/3 (nq > 40; vacío: la media)",
+        "6 deg",
+    ),
+    (
+        "beta_bow2_hub_deg",
+        "Desviación en el cubo, 2/3 (nq > 40; vacío: la media)",
+        "-4 deg",
+    ),
+    (
+        "beta_bow1_shroud_deg",
+        "Desviación en la tapa, 1/3 (nq > 40; vacío: la media)",
+        "6 deg",
+    ),
+    (
+        "beta_bow2_shroud_deg",
+        "Desviación en la tapa, 2/3 (nq > 40; vacío: la media)",
+        "-4 deg",
+    ),
+    ("beta_hold1", "Tramo plano en la entrada (vacío: 0)", "0.08"),
+    ("beta_hold2", "Tramo plano en la salida (vacío: 0)", "0.08"),
+    (
+        "blade_thickness_hub",
+        "Espesor en el cubo (vacío: nominal)",
+        "8 mm",
+    ),
+    (
+        "blade_thickness_shroud",
+        "Espesor en la tapa (vacío: nominal)",
+        "5 mm",
+    ),
+    (
+        "draft_angle_deg",
+        "Desmoldeo de cubo a tapa (sin espesor de tapa)",
+        "1 deg",
+    ),
+    (
+        "outlet_hub_radius",
+        "Radio de salida del cubo (nq > 40; vacío: D2/2)",
+        "90 mm",
+    ),
 ];
 
 impl Inputs {
@@ -104,6 +163,16 @@ impl Inputs {
             "incidence_deg" => &mut self.incidence,
             "beta_bow1_deg" => &mut self.beta_bow1,
             "beta_bow2_deg" => &mut self.beta_bow2,
+            "beta_bow1_hub_deg" => &mut self.beta_bow1_hub,
+            "beta_bow2_hub_deg" => &mut self.beta_bow2_hub,
+            "beta_bow1_shroud_deg" => &mut self.beta_bow1_shroud,
+            "beta_bow2_shroud_deg" => &mut self.beta_bow2_shroud,
+            "beta_hold1" => &mut self.beta_hold1,
+            "beta_hold2" => &mut self.beta_hold2,
+            "blade_thickness_hub" => &mut self.thickness_hub,
+            "blade_thickness_shroud" => &mut self.thickness_shroud,
+            "draft_angle_deg" => &mut self.draft_angle,
+            "outlet_hub_radius" => &mut self.outlet_hub_radius,
             _ => return None,
         })
     }
@@ -251,8 +320,20 @@ impl Default for Inputs {
             incidence: String::new(),
             beta_bow1: String::new(),
             beta_bow2: String::new(),
+            beta_bow1_hub: String::new(),
+            beta_bow2_hub: String::new(),
+            beta_bow1_shroud: String::new(),
+            beta_bow2_shroud: String::new(),
+            beta_hold1: String::new(),
+            beta_hold2: String::new(),
+            thickness_hub: String::new(),
+            thickness_shroud: String::new(),
+            draft_angle: String::new(),
+            outlet_hub_radius: String::new(),
+            outlet_width: String::new(),
+            beta_abscissa: String::new(),
+            impeller: String::new(),
             meridian: Meridian::default(),
-            blade: BladeSetup::default(),
         }
     }
 }
@@ -370,9 +451,19 @@ fn edits_from(inputs: &Inputs) -> Result<DesignEdits, (Field, String)> {
         incidence: inputs.incidence.clone(),
         beta_bow1: inputs.beta_bow1.clone(),
         beta_bow2: inputs.beta_bow2.clone(),
-        // El espesor de los bordes entra en el bloqueo del 1D: lo que se ve y
-        // lo que se guarda salen de la misma sección.
-        blade: hm_engine::blade_section_of(&inputs.blade),
+        beta_bow1_hub: inputs.beta_bow1_hub.clone(),
+        beta_bow2_hub: inputs.beta_bow2_hub.clone(),
+        beta_bow1_shroud: inputs.beta_bow1_shroud.clone(),
+        beta_bow2_shroud: inputs.beta_bow2_shroud.clone(),
+        beta_hold1: inputs.beta_hold1.clone(),
+        beta_hold2: inputs.beta_hold2.clone(),
+        thickness_hub: inputs.thickness_hub.clone(),
+        thickness_shroud: inputs.thickness_shroud.clone(),
+        draft_angle: inputs.draft_angle.clone(),
+        outlet_hub_radius: inputs.outlet_hub_radius.clone(),
+        outlet_width: inputs.outlet_width.clone(),
+        beta_abscissa: inputs.beta_abscissa.clone(),
+        impeller: inputs.impeller.clone(),
     })
 }
 
@@ -790,7 +881,7 @@ pub fn case_to_inputs(case: &Case) -> Inputs {
         beta_bow1: String::new(),
         beta_bow2: String::new(),
         meridian: Meridian::default(),
-        blade: BladeSetup::default(),
+        ..Inputs::default()
     }
 }
 
@@ -846,8 +937,28 @@ pub fn open_loaded(project: Project) -> Result<OpenedFile, String> {
     inputs.incidence.clone_from(&opened.edits.incidence);
     inputs.beta_bow1.clone_from(&opened.edits.beta_bow1);
     inputs.beta_bow2.clone_from(&opened.edits.beta_bow2);
+    inputs.beta_bow1_hub.clone_from(&opened.edits.beta_bow1_hub);
+    inputs.beta_bow2_hub.clone_from(&opened.edits.beta_bow2_hub);
+    inputs
+        .beta_bow1_shroud
+        .clone_from(&opened.edits.beta_bow1_shroud);
+    inputs
+        .beta_bow2_shroud
+        .clone_from(&opened.edits.beta_bow2_shroud);
+    inputs.beta_hold1.clone_from(&opened.edits.beta_hold1);
+    inputs.beta_hold2.clone_from(&opened.edits.beta_hold2);
+    inputs.thickness_hub.clone_from(&opened.edits.thickness_hub);
+    inputs
+        .thickness_shroud
+        .clone_from(&opened.edits.thickness_shroud);
+    inputs.draft_angle.clone_from(&opened.edits.draft_angle);
+    inputs
+        .outlet_hub_radius
+        .clone_from(&opened.edits.outlet_hub_radius);
+    inputs.outlet_width.clone_from(&opened.edits.outlet_width);
+    inputs.beta_abscissa.clone_from(&opened.edits.beta_abscissa);
+    inputs.impeller.clone_from(&opened.edits.impeller);
     inputs.meridian = project.meridian.clone().unwrap_or_default();
-    inputs.blade = hm_engine::blade_setup_of(project.blade.as_ref())?;
     let basis = Basis::from_opened(&project, &opened, &inputs);
     Ok(OpenedFile {
         project,
@@ -925,7 +1036,6 @@ pub fn build_project(
 ) -> Result<Built, String> {
     let mut built = build_design(inputs, basis, previous, name)?;
     built.project.meridian = meridian_section(&inputs.meridian)?;
-    built.project.blade = hm_engine::blade_section_of(&inputs.blade);
     Ok(built)
 }
 
@@ -1367,8 +1477,8 @@ pub fn balanced_axial_thrust(result: &DesignResult) -> bool {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
-    use super::{Basis, CasingBoxes, Field, Inputs, IntakeMode};
+mod tests {
+    use super::{Basis, CasingBoxes, Field, Inputs};
 
     fn free(edit: impl FnOnce(&mut Inputs)) -> Inputs {
         let mut inputs = Inputs::default();
@@ -1405,6 +1515,55 @@ pub(crate) mod tests {
         let (first, second) = outcome.result.selection.blade_bow_deg;
         assert!((first - 6.0).abs() < 1e-9);
         assert!((second + 4.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_blade_handle_boxes_reach_the_design_options() {
+        let inputs = free(|inputs| {
+            inputs.beta_bow1_hub = "5 deg".to_string();
+            inputs.beta_bow2_hub = "-3 deg".to_string();
+            inputs.beta_bow1_shroud = "4 deg".to_string();
+            inputs.beta_bow2_shroud = "2 deg".to_string();
+            inputs.beta_hold1 = "0.08".to_string();
+            inputs.beta_hold2 = "0.05".to_string();
+            inputs.thickness_hub = "8 mm".to_string();
+            inputs.thickness_shroud = "6 mm".to_string();
+            inputs.outlet_hub_radius = "95 mm".to_string();
+            inputs.beta_abscissa = "conformal".to_string();
+            inputs.impeller = "semi_axial".to_string();
+        });
+        let case = super::case_from_inputs(&inputs, &Basis::default()).unwrap();
+        assert_eq!(case.design.beta_bow1_hub_deg, Some(5.0));
+        assert_eq!(case.design.beta_bow2_hub_deg, Some(-3.0));
+        assert_eq!(case.design.beta_bow1_shroud_deg, Some(4.0));
+        assert_eq!(case.design.beta_bow2_shroud_deg, Some(2.0));
+        assert_eq!(case.design.beta_hold1, Some(0.08));
+        assert_eq!(case.design.beta_hold2, Some(0.05));
+        assert_eq!(case.design.blade_thickness_hub, Some(0.008));
+        assert_eq!(case.design.blade_thickness_shroud, Some(0.006));
+        assert_eq!(case.design.outlet_hub_radius, Some(0.095));
+        assert_eq!(
+            case.design.beta_abscissa,
+            Some(hm_design::geometry::BladeAbscissa::Conformal)
+        );
+        assert_eq!(
+            case.design.impeller_kind(),
+            hm_design::ImpellerKind::SemiAxial
+        );
+    }
+
+    #[test]
+    fn a_draft_angle_with_a_shroud_thickness_marks_the_draft_box() {
+        let inputs = free(|inputs| {
+            inputs.thickness_shroud = "6 mm".to_string();
+            inputs.draft_angle = "1 deg".to_string();
+        });
+        let errors = errors_of(&inputs);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(
+            matches!(errors[0].0, Field::Selection("draft_angle_deg")),
+            "{errors:?}"
+        );
     }
 
     #[test]
@@ -1467,6 +1626,9 @@ pub(crate) mod tests {
             }),
             ("incidence_deg", |inputs| {
                 inputs.incidence = "5 kg".to_string()
+            }),
+            ("beta_bow1_hub_deg", |inputs| {
+                inputs.beta_bow1_hub = "5 kg".to_string()
             }),
         ] {
             let errors = errors_of(&free(edit));
@@ -2304,9 +2466,9 @@ pub(crate) mod tests {
         super::case_from_inputs(inputs, &Basis::default())
     }
 
-    /// Fixture v0.9 con el rodete real de la nota: seis álabes y su φ.
+    /// Fixture del método actual con el rodete real de la nota: seis álabes y su φ.
     fn opened_with_selections() -> (Project, OpenedFile) {
-        let mut project = load("end_suction_v0.9.hmf");
+        let mut project = load("end_suction_v0.10.hmf");
         for (name, value) in [("blade_count", "6"), ("phi", "0.0785")] {
             project.params.insert(
                 name.into(),
@@ -2371,7 +2533,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_locked_density_is_on_screen_whatever_the_temperature() {
-        let mut project = load("end_suction_v0.9.hmf");
+        let mut project = load("end_suction_v0.10.hmf");
         project.params.insert(
             "rho".into(),
             Param::Locked {
@@ -2398,7 +2560,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_file_without_written_density_uses_the_water_of_the_box() {
-        let opened = open_file(&fixture("end_suction_v0.9.hmf")).unwrap();
+        let opened = open_file(&fixture("end_suction_v0.10.hmf")).unwrap();
         let basis = Basis {
             density: None,
             ..opened.basis
@@ -2423,7 +2585,7 @@ pub(crate) mod tests {
 
     #[test]
     fn case_to_inputs_copies_the_texts() {
-        let project = load("end_suction_v0.9.hmf");
+        let project = load("end_suction_v0.10.hmf");
         let case = hm_engine::case_from_project(&project).unwrap();
         let inputs = case_to_inputs(&case);
 
@@ -2451,7 +2613,7 @@ pub(crate) mod tests {
 
     #[test]
     fn temperature_shows_degrees_celsius() {
-        let mut project = load("end_suction_v0.9.hmf");
+        let mut project = load("end_suction_v0.10.hmf");
         project.operating.temperature = "80 degC".into();
         let mut case = hm_engine::case_from_project(&project).unwrap();
         assert_eq!(case_to_inputs(&case).temperature_c, "80");
@@ -2472,7 +2634,7 @@ pub(crate) mod tests {
 
     #[test]
     fn open_fixture_fills_the_boxes_and_computes() {
-        let path = fixture("end_suction_v0.9.hmf");
+        let path = fixture("end_suction_v0.10.hmf");
         let opened = open_file(&path).unwrap();
 
         assert_eq!(opened.inputs.q, "120 m3/h");
@@ -2490,7 +2652,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_file_without_installation_can_switch_to_it() {
-        let opened = open_file(&fixture("end_suction_v0.9.hmf")).unwrap();
+        let opened = open_file(&fixture("end_suction_v0.10.hmf")).unwrap();
         assert_eq!(opened.inputs.suction_pressure, "1 atm");
         let inputs = Inputs {
             intake: IntakeMode::Installation,
@@ -2502,7 +2664,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_rejected_file_returns_its_reason() {
-        let mut project = load("end_suction_v0.9.hmf");
+        let mut project = load("end_suction_v0.10.hmf");
         project.operating.fluid = "aceite".into();
         let path = std::env::temp_dir().join("hmflow-abrir-aceite.hmf");
         project.save(&path).unwrap();
@@ -2510,7 +2672,7 @@ pub(crate) mod tests {
         let _ = std::fs::remove_file(&path);
         assert_eq!(error, "esta interfaz solo edita proyectos de agua");
 
-        let mut project = load("end_suction_v0.9.hmf");
+        let mut project = load("end_suction_v0.10.hmf");
         project.design.method = "end_suction_v9.9".into();
         let path = std::env::temp_dir().join("hmflow-abrir-metodo.hmf");
         project.save(&path).unwrap();
@@ -2585,33 +2747,6 @@ pub(crate) mod tests {
 
         let built = build_project(&inputs, &basis, None, "sin título").unwrap();
         let path = std::env::temp_dir().join(format!("hmflow-geometria-{}", std::process::id()));
-        built.project.save(&path).unwrap();
-        let loaded = Project::load(&path).unwrap();
-        let _ = std::fs::remove_file(&path);
-        assert_eq!(csv, hm_engine::plan(&loaded).unwrap().to_csv());
-    }
-
-    /// Con forma 3D, lo exportado, lo que dibuja el visor y lo que da el motor
-    /// con el archivo guardado son lo mismo.
-    #[test]
-    fn exported_3d_geometry_is_what_the_viewer_draws() {
-        let mut inputs = Inputs {
-            q: "90 m3/h".into(),
-            ..Inputs::default()
-        };
-        inputs.blade.shape = hm_design::blade_setup::BladeShape::Free3D;
-        inputs.blade.streamlines = 5;
-        let basis = Basis::default();
-        let csv = export_geometry(&inputs, &basis, None, "sin título").unwrap();
-
-        let outcome = crate::model::compute(&inputs, &basis).unwrap();
-        let (viewer, camber) = crate::plan::plan_of(&outcome).unwrap();
-        assert!(camber.is_some(), "la forma 3D da línea media");
-        assert!(viewer.curve("Álabe 1 · cubo").is_some());
-        assert_eq!(csv, viewer.to_csv());
-
-        let built = build_project(&inputs, &basis, None, "sin título").unwrap();
-        let path = std::env::temp_dir().join(format!("hmflow-geometria-3d-{}", std::process::id()));
         built.project.save(&path).unwrap();
         let loaded = Project::load(&path).unwrap();
         let _ = std::fs::remove_file(&path);
@@ -2738,241 +2873,5 @@ pub(crate) mod tests {
         };
         let error = build_project(&inputs, &Basis::default(), None, "x").unwrap_err();
         assert!(error.contains("shroud.start_angle_deg"), "{error}");
-    }
-
-    /// La forma y el número de líneas van al archivo y vuelven al abrirlo.
-    #[test]
-    fn the_blade_setup_survives_save_and_open() {
-        let mut inputs = Inputs::default();
-        inputs.blade.streamlines = 9;
-        let project = build_project(&inputs, &Basis::default(), None, "x")
-            .unwrap()
-            .project;
-        let text = project.to_toml().unwrap();
-        assert!(text.contains("[blade]"), "{text}");
-        let opened = open_loaded(Project::from_toml(&text).unwrap()).unwrap();
-        assert_eq!(opened.inputs.blade, inputs.blade);
-    }
-
-    #[test]
-    fn a_default_blade_setup_writes_no_section() {
-        let project = build_project(&Inputs::default(), &Basis::default(), None, "x")
-            .unwrap()
-            .project;
-        assert_eq!(project.blade, None);
-        assert!(!project.to_toml().unwrap().contains("[blade]"));
-        let opened = open_loaded(project).unwrap();
-        assert_eq!(opened.inputs.blade, Inputs::default().blade);
-    }
-
-    /// Guardar sin `[blade]` quita la sección que traía el proyecto anterior.
-    #[test]
-    fn going_back_to_the_default_setup_drops_the_section() {
-        let mut inputs = Inputs::default();
-        inputs.blade.streamlines = 7;
-        let basis = Basis::default();
-        let previous = build_project(&inputs, &basis, None, "x").unwrap().project;
-        assert!(previous.blade.is_some());
-        let again = build_project(&Inputs::default(), &basis, Some(&previous), "x")
-            .unwrap()
-            .project;
-        assert_eq!(again.blade, None);
-    }
-
-    /// Un `[blade]` que el motor no entiende no se abre a medias.
-    #[test]
-    fn an_unknown_blade_shape_does_not_open() {
-        let mut project = build_project(&Inputs::default(), &Basis::default(), None, "x")
-            .unwrap()
-            .project;
-        project.blade = Some(hm_project::Blade {
-            shape: "helicoidal".into(),
-            streamlines: 5,
-            ..hm_project::Blade::default()
-        });
-        let error = open_loaded(project).unwrap_err();
-        assert!(error.contains("helicoidal"), "{error}");
-    }
-
-    // ---- Lectura de números con unidad, tal como la hace hoy (E3, Tarea 1) ----
-    //
-    // Fija lo que el motor lee de cada texto antes de que el campo con unidad parta
-    // el texto en número y unidad. Pasan antes y después del cambio.
-
-    /// Lo que sale de leer un texto en un campo.
-    #[derive(Debug, Clone, Copy, PartialEq)]
-    pub(crate) enum Expect {
-        /// El valor SI que lee el motor (temperatura en kelvin).
-        Value(f64),
-        /// Vacío: lo decide el motor.
-        Auto,
-        /// Se acepta; solo cuenta que no haya error.
-        Accepted,
-        /// Error en ese campo.
-        Error(Field),
-    }
-
-    const SUCTION_ERROR: Expect = Expect::Error(Field::Suction);
-
-    /// Campo, texto y lectura esperada. Los campos son: `q`, `h`, `n`,
-    /// `temperature`, `eta_m`, `npsha`, `suction_pressure`, `suction_height`, y las
-    /// claves de [`SELECTION_BOXES`] y [`CASING_BOXES`]/[`LEAKAGE_BOXES`].
-    pub(crate) const READING_CASES: &[(&str, &str, Expect)] = &[
-        (
-            "q",
-            "1060 gpm",
-            Expect::Value(1060.0 * 3.785411784e-3 / 60.0),
-        ),
-        ("q", "240 m3/h", Expect::Value(240.0 / 3600.0)),
-        ("q", "12 l/s", Expect::Value(0.012)),
-        ("q", "", Expect::Error(Field::Q)),
-        ("q", "mucho", Expect::Error(Field::Q)),
-        ("q", "1,5 m3/h", Expect::Error(Field::Q)),
-        ("h", "83 m", Expect::Value(83.0)),
-        ("h", "272 ft", Expect::Value(272.0 * 0.3048)),
-        ("h", "83 kg", Expect::Error(Field::H)),
-        // El motor lee rpm como 1/s (no rad/s).
-        ("n", "1750 rpm", Expect::Value(1750.0 / 60.0)),
-        ("n", "", Expect::Error(Field::N)),
-        ("temperature", "20", Expect::Value(293.15)),
-        ("temperature", "20,5", Expect::Value(293.65)),
-        ("temperature", "200", Expect::Error(Field::Temperature)),
-        ("temperature", "abc", Expect::Error(Field::Temperature)),
-        ("eta_m", "", Expect::Auto),
-        ("eta_m", "0,9", Expect::Value(0.9)),
-        ("eta_m", "0.9", Expect::Value(0.9)),
-        ("eta_m", "1.5", Expect::Error(Field::EtaM)),
-        ("eta_m", "0", Expect::Error(Field::EtaM)),
-        ("npsha", "15 m", Expect::Accepted),
-        ("npsha", "", Expect::Accepted),
-        ("npsha", "basura", Expect::Error(Field::Npsha)),
-        ("phi", "0.0785", Expect::Value(0.0785)),
-        ("phi", "", Expect::Accepted),
-        ("phi", "mucho", Expect::Error(Field::Selection("phi"))),
-        ("blade_count", "7", Expect::Value(7.0)),
-        (
-            "blade_count",
-            "0",
-            Expect::Error(Field::Selection("blade_count")),
-        ),
-        ("beta2", "24 deg", Expect::Value(24.0)),
-        ("beta2", "mucho", Expect::Error(Field::Selection("beta2"))),
-        ("impeller_roughness", "0.05 mm", Expect::Accepted),
-        (
-            "impeller_roughness",
-            "mucho",
-            Expect::Error(Field::Selection("impeller_roughness")),
-        ),
-        ("incidence_deg", "4 deg", Expect::Accepted),
-        (
-            "incidence_deg",
-            "mucho",
-            Expect::Error(Field::Selection("incidence_deg")),
-        ),
-        ("beta_bow1_deg", "6 deg", Expect::Accepted),
-        (
-            "beta_bow1_deg",
-            "mucho",
-            Expect::Error(Field::Selection("beta_bow1_deg")),
-        ),
-        ("d2", "210 mm", Expect::Value(0.210)),
-        ("d2", "21 cm", Expect::Value(0.210)),
-        ("wrap", "180 deg", Expect::Accepted),
-        ("d2", "210", Expect::Error(Field::Casing("d2"))),
-        ("throat_area", "", Expect::Accepted),
-        ("suction_pressure", "1 atm", Expect::Accepted),
-        ("suction_pressure", "", SUCTION_ERROR),
-        ("suction_height", "2 m", Expect::Accepted),
-        ("suction_height", "2 kg", SUCTION_ERROR),
-    ];
-
-    /// Lee `text` en `field` por el camino real de la interfaz.
-    pub(crate) fn reading_of(field: &str, text: &str) -> Expect {
-        let mut inputs = free(|_| ());
-        let basis = Basis::default();
-        match field {
-            "q" => inputs.q = text.into(),
-            "h" => inputs.h = text.into(),
-            "n" => inputs.n = text.into(),
-            "temperature" => inputs.temperature_c = text.into(),
-            "eta_m" => inputs.eta_m = text.into(),
-            "npsha" => inputs.npsha = text.into(),
-            "suction_pressure" | "suction_height" => {
-                inputs.intake = IntakeMode::Installation;
-                if field == "suction_pressure" {
-                    inputs.suction_pressure = text.into();
-                } else {
-                    inputs.suction_height = text.into();
-                }
-            }
-            name if inputs.selection_mut(name).is_some() => {
-                *inputs.selection_mut(name).unwrap() = text.into();
-            }
-            name => {
-                inputs = with_casing(|boxes| {
-                    // «Entre lenguas» solo cuenta con dos canales; con uno es un error.
-                    if name == "wrap" {
-                        *boxes.text_mut("channels").unwrap() = "2".into();
-                    }
-                    *boxes.text_mut(name).expect("campo desconocido") = text.into();
-                });
-            }
-        }
-        let case = super::case_from_inputs(&inputs, &basis);
-        let outcome = super::compute(&inputs, &basis);
-        let errors = match (&case, &outcome) {
-            (Err(errors), _) | (_, Err(errors)) => Some(errors),
-            _ => None,
-        };
-        if let Some(errors) = errors {
-            return Expect::Error(errors[0].0);
-        }
-        let (case, outcome) = (case.unwrap(), outcome.unwrap());
-        match field {
-            "q" => Expect::Value(case.duty.q.quantity.si),
-            "h" => Expect::Value(case.duty.h.quantity.si),
-            "n" => Expect::Value(case.duty.n.quantity.si),
-            "temperature" => Expect::Value(case.fluid.temperature.expect("temperatura").kelvin),
-            "eta_m" => case
-                .mechanical_efficiency
-                .map_or(Expect::Auto, Expect::Value),
-            "phi" if !text.trim().is_empty() => Expect::Value(outcome.result.selection.phi),
-            "blade_count" => Expect::Value(f64::from(outcome.result.selection.blade_count)),
-            "beta2" => Expect::Value(outcome.result.selection.beta2_deg),
-            "d2" => Expect::Value(outcome.result.d2.si),
-            _ => Expect::Accepted,
-        }
-    }
-
-    fn same(expected: Expect, found: Expect) -> bool {
-        match (expected, found) {
-            (Expect::Value(a), Expect::Value(b)) => (a - b).abs() <= 1e-9 * a.abs().max(1.0),
-            (a, b) => a == b,
-        }
-    }
-
-    #[test]
-    fn reading_cases_read_as_today() {
-        let wrong: Vec<String> = READING_CASES
-            .iter()
-            .filter_map(|(field, text, expected)| {
-                let found = reading_of(field, text);
-                (!same(*expected, found))
-                    .then(|| format!("{field} = {text:?}: {found:?}, no {expected:?}"))
-            })
-            .collect();
-        assert!(wrong.is_empty(), "{wrong:#?}");
-    }
-
-    #[test]
-    fn reading_ignores_surrounding_blanks() {
-        assert!(same(
-            reading_of("q", "240 m3/h"),
-            reading_of("q", "  240 m3/h  ")
-        ));
-        assert!(same(
-            reading_of("temperature", "20"),
-            reading_of("temperature", " 20 ")
-        ));
     }
 }

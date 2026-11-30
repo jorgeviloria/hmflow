@@ -69,7 +69,7 @@ fn moved_duty_project() -> Project {
 #[test]
 fn recalc_migrates_a_v08_project() {
     // El .hmf de referencia de la v0.8, con A y J manuales. `recalc`
-    // lo lleva a la v0.9 y conserva las selecciones manuales.
+    // lo lleva al método actual y conserva las selecciones manuales.
     let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../hm-project/tests/fixtures/end_suction_v0.8.hmf");
     let before = Project::load(&fixture).unwrap();
@@ -77,7 +77,7 @@ fn recalc_migrates_a_v08_project() {
 
     let done = recalc(before.clone(), false).unwrap();
 
-    assert_eq!(done.project.design.method, "end_suction_v0.9");
+    assert_eq!(done.project.design.method, "end_suction_v0.10");
     assert_eq!(
         format!("{:?}", done.project.params["J"]),
         format!("{:?}", before.params["J"])
@@ -183,6 +183,52 @@ fn recalc_does_not_replace_an_override() {
         "`mm` debe ser manual o locked para recalcular"
     );
     assert!(recalc(project, false).is_err());
+}
+
+#[test]
+fn reselect_keeps_nss_cm_ratio_and_radial_inlet() {
+    let mut project = designed_project();
+    // 15 m de NPSHa no cubren el ojo de un nss bajo. 160 queda dentro y el
+    // punto lo alcanza.
+    project.operating.npsha = "25 m".to_string();
+    project.params.insert("nss".to_string(), manual("160"));
+    project.params.insert("cm_ratio".to_string(), manual("0.8"));
+    project
+        .params
+        .insert("radial_inlet".to_string(), manual("1"));
+
+    let done = recalc(project, true).unwrap();
+    assert_eq!(param_text(&done.project, "nss"), Some("160"));
+    assert_eq!(param_text(&done.project, "cm_ratio"), Some("0.8"));
+    assert_eq!(param_text(&done.project, "radial_inlet"), Some("1"));
+
+    let case = case_from_project(&done.project).unwrap();
+    assert_eq!(case.design.suction_specific_speed, Some(160.0));
+    assert_eq!(case.design.meridional_ratio, Some(0.8));
+    assert!(case.design.radial_inlet);
+
+    let cm0 = parse_quantity(param_text(&done.project, "cm0").unwrap()).unwrap();
+    let cm2 = parse_quantity(param_text(&done.project, "cm2").unwrap()).unwrap();
+    assert!((cm2.si / cm0.si - 0.8).abs() < 1e-3, "{}", cm2.si / cm0.si);
+
+    let npsh = parse_quantity(param_text(&done.project, "npshr_d").unwrap()).unwrap();
+    let q = parse_quantity(&done.project.operating.q).unwrap();
+    let n = parse_quantity(&done.project.operating.n).unwrap();
+    let n_rpm = n.si * 60.0;
+    let implied = (n_rpm * q.si.sqrt() / 160.0).powf(4.0 / 3.0);
+    assert!(
+        (npsh.si - implied).abs() < 1e-2,
+        "{} frente a {implied}",
+        npsh.si
+    );
+
+    let diagnostics = audit(&done.project);
+    assert!(
+        !diagnostics.has_errors(),
+        "códigos: {:?}",
+        codes(&diagnostics)
+    );
+    assert!(!codes(&diagnostics).contains(&"HM-DES-013"));
 }
 
 #[test]

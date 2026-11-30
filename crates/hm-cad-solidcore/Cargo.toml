@@ -1,0 +1,21 @@
+[package]
+name = "hm-cad-solidcore"
+description = "Sólidos B-Rep, identidad de caras y teselado de impulsores con SolidCore"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+solidcore = { git = "https://github.com/tangency-labs/solidcore.git", rev = "a87e6ef91c73727e7b21eaef7c0e7b639570c904" }
+solidcore-convert = { git = "https://github.com/tangency-labs/solidcore.git", rev = "a87e6ef91c73727e7b21eaef7c0e7b639570c904" }
+solidcore-ops = { git = "https://github.com/tangency-labs/solidcore.git", rev = "a87e6ef91c73727e7b21eaef7c0e7b639570c904" }
+solidcore-record = { git = "https://github.com/tangency-labs/solidcore.git", rev = "a87e6ef91c73727e7b21eaef7c0e7b639570c904" }
+solidcore-step = { git = "https://github.com/tangency-labs/solidcore.git", rev = "a87e6ef91c73727e7b21eaef7c0e7b639570c904" }
+solidcore-tess = { git = "https://github.com/tangency-labs/solidcore.git", rev = "a87e6ef91c73727e7b21eaef7c0e7b639570c904" }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }

@@ -20,78 +20,10 @@ use thiserror::Error;
 /// - 3: añade la sección opcional `[casing]`.
 /// - 4: añade la sección opcional `[meridian]`, con P2 y las fracciones de P1
 ///   y P3 de cada tapa.
-/// - 5: añade la sección opcional `[blade]`, con la forma del álabe y el
-///   número de líneas de corriente.
-/// - 6: añade las manijas de cubo y tapa a `[blade]`.
-/// - 7: añade el espesor a `[blade]`: el interruptor «cubo = tapa» y, si la
-///   curva está editada, los nodos de cubo y de tapa.
-/// - 8: añade los bordes a `[blade]`: el tipo del borde de entrada y del de
-///   salida y sus cotas de cubo y de tapa.
-pub const SCHEMA_VERSION: u32 = 8;
+pub const SCHEMA_VERSION: u32 = 4;
 
 /// Esquemas anteriores que se migran al cargar.
-pub const MIGRATABLE_SCHEMAS: &[u32] = &[1, 2, 3, 4, 5, 6, 7];
-
-/// Rango de cada manija de cubo y tapa, en grados. El mismo que
-/// `hm_design::BETA_BOW_RANGE_DEG`: este crate no depende de `hm-design` y una
-/// prueba de `hm-engine` comprueba que coinciden.
-pub const BLADE_BOW_RANGE_DEG: (f64, f64) = (-30.0, 30.0);
-
-/// Cuántos nodos puede tener una curva de espesor: de 2 a 8. Los mismos que
-/// `hm_design::blade_thickness::THICKNESS_NODES`: este crate no depende de
-/// `hm-design` y una prueba de `hm-engine` comprueba que coinciden.
-pub const BLADE_THICKNESS_NODES: (usize, usize) = (2, 8);
-
-/// Espesor mínimo de un nodo, en mm (el mínimo de fundición). Ídem: lo ata a
-/// `hm_design` una prueba de `hm-engine`.
-pub const BLADE_THICKNESS_FLOOR_MM: f64 = 3.0;
-
-/// Espesor mínimo del nodo de x = 1, en mm: la mitad del anterior.
-pub const BLADE_THICKNESS_EXIT_FLOOR_MM: f64 = 1.5;
-
-/// Los tipos de borde de entrada que admite `[blade]`, con el nombre que
-/// llevan en el archivo. Los mismos de `hm_design::blade_edges::LeadingKind`:
-/// este crate no depende de `hm-design` y una prueba de `hm-engine` lo
-/// comprueba.
-pub const BLADE_LEADING_KINDS: [&str; 3] = ["blunt", "ellipse", "wedge"];
-
-/// Los tipos de borde de salida que admite `[blade]`, con el nombre que llevan
-/// en el archivo. Los mismos de `hm_design::blade_edges::TrailingKind`; lo ata
-/// una prueba de `hm-engine`.
-pub const BLADE_TRAILING_KINDS: [&str; 4] = ["cut", "filed_suction", "filed_pressure", "ellipse"];
-
-/// El tipo de borde de salida de un álabe que no dice otro: recortada.
-pub const DEFAULT_TRAILING_EDGE: &str = "cut";
-
-/// El tipo de borde de entrada de un álabe que no dice otro: romo.
-pub const DEFAULT_LEADING_EDGE: &str = "blunt";
-
-/// Rango de la asimetría del afilado, sin unidad. El mismo que acota
-/// `hm_design::blade_edges::LeadingDims::clamped`; lo ata una prueba de
-/// `hm-engine`.
-pub const BLADE_ASYMMETRY_RANGE: (f64, f64) = (0.0, 1.0);
-
-/// Las formas de álabe que admite `[blade]`, con el nombre que llevan en el
-/// archivo.
-pub const BLADE_SHAPES: [&str; 7] = [
-    "free_3d",
-    "ruled_3d",
-    "free_2d",
-    "circular_2d",
-    "straight_2d",
-    "circular_free_2d",
-    "log_spiral_straight_2d",
-];
-
-/// La forma de un proyecto sin `[blade]`: el álabe 2D libre.
-pub const DEFAULT_BLADE_SHAPE: &str = "free_2d";
-
-/// Los números de líneas de corriente que admite `[blade]`: impares, para
-/// que siempre haya una línea media.
-pub const STREAMLINE_COUNTS: [u8; 4] = [3, 5, 7, 9];
-
-/// Las líneas de corriente de un proyecto sin `[blade]`.
-pub const DEFAULT_STREAMLINES: u8 = 5;
+pub const MIGRATABLE_SCHEMAS: &[u32] = &[1, 2, 3];
 
 #[derive(Debug, Error)]
 pub enum ProjectError {
@@ -125,590 +57,201 @@ pub struct Project {
     /// Brazos editados del corte meridional (esquema 4).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub meridian: Option<Meridian>,
-    /// Forma del álabe y líneas de corriente (esquema 5). La de por defecto
-    /// no se escribe.
-    #[serde(default, skip_serializing_if = "blade_is_default")]
-    pub blade: Option<Blade>,
+    /// Ajustes opcionales de cinco secciones de álabe.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blade_sections: Option<BladeSections>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blade_edges: Option<hm_geometry::blade_edges::BladeEdges>,
+    /// Dimensiones aplicadas del material del rodete, en metros.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub impeller_material: Option<ImpellerMaterial>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material_profiles: Option<hm_geometry::material_profile::MaterialProfiles>,
+    /// Estados de vista, apariencia y cortes guardados del visor 3D.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub viewer: Option<ViewerConfig>,
     #[serde(default)]
     pub params: BTreeMap<String, Param>,
 }
 
-/// La forma del álabe y en cuántas líneas de corriente se reparte el canal.
-/// No va en `[params]`: no es una entrada del 1D ni mueve ningún número del
-/// diseño.
-///
-/// Al leer, además de cada campo se comprueba el conjunto (ver
-/// [`Blade::thickness_layout_problem`]); lo escrito a mano que no cumpla es un
-/// error de carga, no se arregla.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(try_from = "BladeFile")]
-pub struct Blade {
-    /// Una de [`BLADE_SHAPES`].
-    pub shape: String,
-    /// Uno de [`STREAMLINE_COUNTS`].
-    pub streamlines: u8,
-    /// Manijas de la ley de β del cubo a 1/3 y 2/3 de la longitud meridional,
-    /// en grados (esquema 6). Cero: no se escriben.
-    #[serde(skip_serializing_if = "bows_are_zero")]
-    pub bow_hub: [f64; 2],
-    /// Ídem para la tapa (esquema 6).
-    #[serde(skip_serializing_if = "bows_are_zero")]
-    pub bow_shroud: [f64; 2],
-    /// «Cubo = tapa» (esquema 7): se edita y se guarda una sola curva de
-    /// espesor. Por defecto, sí; encendido no se escribe.
-    #[serde(skip_serializing_if = "is_true")]
-    pub thickness_same: bool,
-    /// Nodos de la curva de espesor del cubo, `[x, e en mm]` (esquema 7).
-    /// Vacío es «Gülich»: la curva sigue al diseño. Vacío no se escribe.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub thickness_hub: Vec<[f64; 2]>,
-    /// Ídem para la tapa. Solo con `thickness_same = false` (esquema 7).
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub thickness_shroud: Vec<[f64; 2]>,
-    /// El tipo del borde de entrada (esquema 8): una de
-    /// [`BLADE_LEADING_KINDS`]. Romo, el de por defecto, no se escribe.
-    #[serde(skip_serializing_if = "leading_is_blunt")]
-    pub leading_edge: String,
-    /// Las cotas de la entrada en el cubo, en mm (esquema 8). Solo los campos
-    /// del tipo; con romo no hay cotas y no se escriben.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub leading_hub: Option<LeadingDimsFile>,
-    /// Ídem para la tapa. Solo con `thickness_same = false` (esquema 8).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub leading_shroud: Option<LeadingDimsFile>,
-    /// El tipo del borde de salida (esquema 8): uno de
-    /// [`BLADE_TRAILING_KINDS`]. Recortada, la de por defecto, no se escribe.
-    #[serde(skip_serializing_if = "trailing_is_cut")]
-    pub trailing_edge: String,
-    /// Las cotas de la salida en el cubo, en mm (esquema 8). Solo los campos
-    /// del tipo; recortada no lleva cotas.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub trailing_hub: Option<TrailingDimsFile>,
-    /// Ídem para la tapa. Solo con `thickness_same = false` (esquema 8).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub trailing_shroud: Option<TrailingDimsFile>,
-}
-
-/// Las cotas del borde de salida de una pared, como van en el archivo, en mm:
-/// `length` medida sobre la línea media hasta D2 y, en el limado, `end`, el
-/// espesor total en D2. La elipse solo lleva `length`.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+/// Configuración y estados de vista persistidos del visor 3D en el `.hmf`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct TrailingDimsFile {
-    pub length: f64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub end: Option<f64>,
+pub struct ViewerConfig {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub active_state: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub states: Vec<ViewStateRecord>,
 }
 
-/// Las cotas del borde de entrada de una pared, como van en el archivo: `lp`
-/// y `tip` en mm, `asymmetry` sin unidad de 0 a 1. Una elipse solo lleva
-/// `lp`; un afilado, las tres.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct LeadingDimsFile {
-    pub lp: f64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tip: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub asymmetry: Option<f64>,
-}
-
-/// Lo que se lee de `[blade]`: cada campo con su comprobación. Después,
-/// [`Blade`] comprueba el conjunto.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct BladeFile {
-    #[serde(default = "default_blade_shape", deserialize_with = "blade_shape")]
-    shape: String,
-    #[serde(default = "default_streamlines", deserialize_with = "streamline_count")]
-    streamlines: u8,
-    #[serde(default, deserialize_with = "bow_pair::<_, 0>")]
-    bow_hub: [f64; 2],
-    #[serde(default, deserialize_with = "bow_pair::<_, 1>")]
-    bow_shroud: [f64; 2],
-    #[serde(default = "default_true")]
-    thickness_same: bool,
-    #[serde(default, deserialize_with = "thickness_nodes::<_, 0>")]
-    thickness_hub: Vec<[f64; 2]>,
-    #[serde(default, deserialize_with = "thickness_nodes::<_, 1>")]
-    thickness_shroud: Vec<[f64; 2]>,
-    #[serde(default = "default_leading_edge")]
-    leading_edge: String,
-    #[serde(default)]
-    leading_hub: Option<LeadingDimsFile>,
-    #[serde(default)]
-    leading_shroud: Option<LeadingDimsFile>,
-    #[serde(default = "default_trailing_edge")]
-    trailing_edge: String,
-    #[serde(default)]
-    trailing_hub: Option<TrailingDimsFile>,
-    #[serde(default)]
-    trailing_shroud: Option<TrailingDimsFile>,
-}
-
-impl TryFrom<BladeFile> for Blade {
-    type Error = String;
-
-    fn try_from(file: BladeFile) -> Result<Self, String> {
-        let blade = Self {
-            shape: file.shape,
-            streamlines: file.streamlines,
-            bow_hub: file.bow_hub,
-            bow_shroud: file.bow_shroud,
-            thickness_same: file.thickness_same,
-            thickness_hub: file.thickness_hub,
-            thickness_shroud: file.thickness_shroud,
-            leading_edge: file.leading_edge,
-            leading_hub: file.leading_hub,
-            leading_shroud: file.leading_shroud,
-            trailing_edge: file.trailing_edge,
-            trailing_hub: file.trailing_hub,
-            trailing_shroud: file.trailing_shroud,
-        };
-        match blade
-            .thickness_layout_problem()
-            .or_else(|| blade.leading_layout_problem())
-            .or_else(|| blade.trailing_layout_problem())
-        {
-            Some(problem) => Err(problem),
-            None => Ok(blade),
-        }
+impl ViewerConfig {
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.active_state.is_empty() && self.states.is_empty()
     }
 }
 
-impl Default for Blade {
+/// Estado de vista personalizado del visor 3D.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ViewStateRecord {
+    pub name: String,
+    #[serde(default = "default_view_mode")]
+    pub view_mode: String,
+    #[serde(default = "default_shading")]
+    pub shading: String,
+    #[serde(default = "default_quality")]
+    pub quality: String,
+    #[serde(default = "default_one")]
+    pub shroud_opacity: f32,
+    #[serde(default)]
+    pub show_fibers: bool,
+    #[serde(default)]
+    pub show_meridian: bool,
+    #[serde(default)]
+    pub show_isocurves: bool,
+    #[serde(default)]
+    pub show_triangulation: bool,
+    #[serde(default)]
+    pub show_bbox: bool,
+    #[serde(default = "default_true")]
+    pub show_axes: bool,
+    #[serde(default = "default_one")]
+    pub edge_width: f32,
+    #[serde(default = "default_point_size")]
+    pub point_size: f32,
+    #[serde(default = "default_projection")]
+    pub projection: String,
+    #[serde(default)]
+    pub type_filters: TypeFiltersRecord,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden_tokens: Vec<String>,
+    #[serde(default)]
+    pub clip: ClipPlaneRecord,
+}
+
+/// Filtros globales por tipo de entidad guardados en un estado de vista.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TypeFiltersRecord {
+    #[serde(default = "default_true")]
+    pub points: bool,
+    #[serde(default = "default_true")]
+    pub curves: bool,
+    #[serde(default = "default_true")]
+    pub surfaces: bool,
+    #[serde(default = "default_true")]
+    pub solid_faces: bool,
+    #[serde(default = "default_true")]
+    pub solids: bool,
+}
+
+impl Default for TypeFiltersRecord {
     fn default() -> Self {
         Self {
-            shape: default_blade_shape(),
-            streamlines: default_streamlines(),
-            bow_hub: [0.0, 0.0],
-            bow_shroud: [0.0, 0.0],
-            thickness_same: true,
-            thickness_hub: Vec::new(),
-            thickness_shroud: Vec::new(),
-            leading_edge: default_leading_edge(),
-            leading_hub: None,
-            leading_shroud: None,
-            trailing_edge: default_trailing_edge(),
-            trailing_hub: None,
-            trailing_shroud: None,
+            points: true,
+            curves: true,
+            surfaces: true,
+            solid_faces: true,
+            solids: true,
         }
     }
 }
 
-impl Blade {
-    /// Si es la de un proyecto sin `[blade]`.
-    pub fn is_default(&self) -> bool {
-        self.shape == DEFAULT_BLADE_SHAPE
-            && self.streamlines == DEFAULT_STREAMLINES
-            && bows_are_zero(&self.bow_hub)
-            && bows_are_zero(&self.bow_shroud)
-            && self.thickness_same
-            && self.thickness_hub.is_empty()
-            && self.thickness_shroud.is_empty()
-            && leading_is_blunt(&self.leading_edge)
-            && self.leading_hub.is_none()
-            && self.leading_shroud.is_none()
-            && trailing_is_cut(&self.trailing_edge)
-            && self.trailing_hub.is_none()
-            && self.trailing_shroud.is_none()
-    }
+/// Plano de corte guardado en un estado de vista.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClipPlaneRecord {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_clip_axis")]
+    pub axis: String,
+    #[serde(default = "default_half")]
+    pub fraction: f32,
+    #[serde(default)]
+    pub inverted: bool,
+    #[serde(default = "default_true")]
+    pub show_plane: bool,
+    #[serde(default = "default_clip_normal")]
+    pub free_normal: [f32; 3],
+}
 
-    /// Por qué las tres listas de espesor no pueden ir juntas, si no pueden:
-    /// la tapa exige el cubo y `thickness_same = false`; con las paredes
-    /// separadas y la curva editada hacen falta las dos. Lo de cada nodo lo
-    /// comprueba la lectura de cada lista (y `ThicknessCurve::new` en el
-    /// motor).
-    #[must_use]
-    pub fn thickness_layout_problem(&self) -> Option<String> {
-        if !self.thickness_shroud.is_empty() && self.thickness_hub.is_empty() {
-            return Some(
-                "«thickness_shroud» exige «thickness_hub»: la tapa no se edita sin el cubo".into(),
-            );
+impl Default for ClipPlaneRecord {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            axis: default_clip_axis(),
+            fraction: 0.5,
+            inverted: false,
+            show_plane: true,
+            free_normal: default_clip_normal(),
         }
-        if self.thickness_same && !self.thickness_shroud.is_empty() {
-            return Some(
-                "«thickness_shroud» exige «thickness_same» = false: con «cubo = tapa» solo se escribe «thickness_hub»"
-                    .into(),
-            );
-        }
-        if !self.thickness_same
-            && !self.thickness_hub.is_empty()
-            && self.thickness_shroud.is_empty()
-        {
-            return Some(
-                "con «thickness_same» = false y la curva editada hacen falta «thickness_hub» y «thickness_shroud»"
-                    .into(),
-            );
-        }
-        None
-    }
-
-    /// Por qué el borde de entrada no puede ir así, si no puede: tipo
-    /// conocido; romo no lleva cotas; elipse solo `lp`; afilado `lp`, `tip` y
-    /// `asymmetry`; la tapa exige el cubo y `thickness_same = false`; con las
-    /// paredes separadas y un borde con forma hacen falta las dos; y cada cota
-    /// finita y en su rango absoluto (lp > 0, tip ≥ 0, asimetría de 0 a 1).
-    /// Los topes que dependen de e y de L (Lp ≥ e/2, Lp ≤ 0,3·L) no se pueden
-    /// comprobar aquí: los acota el diseño al construir el álabe.
-    #[must_use]
-    pub fn leading_layout_problem(&self) -> Option<String> {
-        edge_layout_problem(
-            &LEADING_FIELDS,
-            &self.leading_edge,
-            &self.leading_hub,
-            &self.leading_shroud,
-            self.thickness_same,
-            leading_dims_problem,
-        )
-    }
-
-    /// Por qué el borde de salida no puede ir así, si no puede: tipo conocido;
-    /// recortada no lleva cotas; elipse solo `length`; limado `length` y
-    /// `end`; la tapa exige el cubo y `thickness_same = false`; con las
-    /// paredes separadas y un borde con forma hacen falta las dos; y cada cota
-    /// finita y mayor que cero. Los topes que dependen de e(1) y de L los
-    /// acota el diseño al construir el álabe.
-    #[must_use]
-    pub fn trailing_layout_problem(&self) -> Option<String> {
-        edge_layout_problem(
-            &TRAILING_FIELDS,
-            &self.trailing_edge,
-            &self.trailing_hub,
-            &self.trailing_shroud,
-            self.thickness_same,
-            trailing_dims_problem,
-        )
     }
 }
 
-/// Los nombres que distinguen a un borde de otro en `[blade]`: lo único que
-/// cambia entre la entrada y la salida al comprobar su disposición.
-struct EdgeFields {
-    /// «borde de entrada» o «borde de salida», para el mensaje del tipo.
-    what: &'static str,
-    kind: &'static str,
-    hub: &'static str,
-    shroud: &'static str,
-    kinds: &'static [&'static str],
-    default: &'static str,
+fn default_view_mode() -> String {
+    "full".to_string()
 }
-
-const LEADING_FIELDS: EdgeFields = EdgeFields {
-    what: "borde de entrada",
-    kind: "leading_edge",
-    hub: "leading_hub",
-    shroud: "leading_shroud",
-    kinds: &BLADE_LEADING_KINDS,
-    default: DEFAULT_LEADING_EDGE,
-};
-
-const TRAILING_FIELDS: EdgeFields = EdgeFields {
-    what: "borde de salida",
-    kind: "trailing_edge",
-    hub: "trailing_hub",
-    shroud: "trailing_shroud",
-    kinds: &BLADE_TRAILING_KINDS,
-    default: DEFAULT_TRAILING_EDGE,
-};
-
-/// La disposición de un borde en `[blade]`, igual para la entrada y la salida:
-/// tipo conocido; el tipo por defecto no lleva cotas; las cotas con forma
-/// exigen el cubo, la tapa solo con `thickness_same = false`, y con las
-/// paredes separadas las dos; y, al final, las cotas de cada pared según su
-/// tipo (`dims_problem(campo, tipo, cotas)`).
-fn edge_layout_problem<D>(
-    fields: &EdgeFields,
-    kind: &str,
-    hub: &Option<D>,
-    shroud: &Option<D>,
-    same: bool,
-    dims_problem: fn(&str, &str, &D) -> Option<String>,
-) -> Option<String> {
-    let EdgeFields {
-        what,
-        kind: kind_field,
-        hub: hub_field,
-        shroud: shroud_field,
-        kinds,
-        default,
-    } = fields;
-    if !kinds.contains(&kind) {
-        return Some(format!(
-            "{what} desconocido «{kind}» en «{kind_field}»; los válidos son: {}",
-            kinds.join(", ")
-        ));
-    }
-    if kind == *default {
-        return [(hub_field, hub), (shroud_field, shroud)]
-            .iter()
-            .find(|(_, dims)| dims.is_some())
-            .map(|(field, _)| {
-                format!("con «{kind_field}» = \"{kind}\" no hay cotas: sobra «{field}»")
-            });
-    }
-    if hub.is_none() {
-        return Some(if shroud.is_some() {
-            format!("«{shroud_field}» exige «{hub_field}»: la tapa no se acota sin el cubo")
-        } else {
-            format!("con «{kind_field}» = \"{kind}\" hace falta «{hub_field}»")
-        });
-    }
-    if same && shroud.is_some() {
-        return Some(format!(
-            "«{shroud_field}» exige «thickness_same» = false: con «cubo = tapa» solo se escribe «{hub_field}»"
-        ));
-    }
-    if !same && shroud.is_none() {
-        return Some(format!(
-            "con «thickness_same» = false y «{kind_field}» = \"{kind}\" hacen falta «{hub_field}» y «{shroud_field}»"
-        ));
-    }
-    [(hub_field, hub), (shroud_field, shroud)]
-        .iter()
-        .filter_map(|(field, dims)| dims.as_ref().map(|dims| (field, dims)))
-        .find_map(|(field, dims)| dims_problem(field, kind, dims))
+fn default_shading() -> String {
+    "shaded_edges".to_string()
 }
-
-/// Por qué las cotas de una pared de la salida no valen para ese tipo, si no
-/// valen.
-fn trailing_dims_problem(field: &str, kind: &str, dims: &TrailingDimsFile) -> Option<String> {
-    if !dims.length.is_finite() {
-        return Some(format!("«{field}»: «length» no es un número finito"));
-    }
-    if dims.length <= 0.0 {
-        return Some(format!(
-            "«{field}»: «length» = {} mm no es válido; debe ser mayor que cero",
-            dims.length
-        ));
-    }
-    if kind == "ellipse" {
-        return dims
-            .end
-            .is_some()
-            .then(|| format!("«{field}»: con una elipse solo vale «length»; sobra «end»"));
-    }
-    let Some(end) = dims.end else {
-        return Some(format!(
-            "«{field}»: con un limado hacen falta «length» y «end»"
-        ));
-    };
-    if !end.is_finite() {
-        return Some(format!("«{field}»: «end» no es un número finito"));
-    }
-    if end <= 0.0 {
-        return Some(format!(
-            "«{field}»: «end» = {end} mm no es válido; debe ser mayor que cero"
-        ));
-    }
-    None
+fn default_quality() -> String {
+    "normal".to_string()
 }
-
-/// Por qué las cotas de una pared no valen para ese tipo, si no valen.
-fn leading_dims_problem(field: &str, kind: &str, dims: &LeadingDimsFile) -> Option<String> {
-    if !dims.lp.is_finite() {
-        return Some(format!("«{field}»: «lp» no es un número finito"));
-    }
-    if dims.lp <= 0.0 {
-        return Some(format!(
-            "«{field}»: «lp» = {} mm no es válido; debe ser mayor que cero",
-            dims.lp
-        ));
-    }
-    if kind == "ellipse" {
-        for (name, value) in [("tip", dims.tip), ("asymmetry", dims.asymmetry)] {
-            if value.is_some() {
-                return Some(format!(
-                    "«{field}»: con una elipse solo vale «lp»; sobra «{name}»"
-                ));
-            }
-        }
-        return None;
-    }
-    let (Some(tip), Some(asymmetry)) = (dims.tip, dims.asymmetry) else {
-        return Some(format!(
-            "«{field}»: con un afilado (wedge) hacen falta «lp», «tip» y «asymmetry»"
-        ));
-    };
-    if !tip.is_finite() {
-        return Some(format!("«{field}»: «tip» no es un número finito"));
-    }
-    if tip < 0.0 {
-        return Some(format!(
-            "«{field}»: «tip» = {tip} mm no es válido; no puede ser negativo"
-        ));
-    }
-    let (low, high) = BLADE_ASYMMETRY_RANGE;
-    if !asymmetry.is_finite() {
-        return Some(format!("«{field}»: «asymmetry» no es un número finito"));
-    }
-    if !(low..=high).contains(&asymmetry) {
-        return Some(format!(
-            "«{field}»: «asymmetry» = {asymmetry} no es válido; debe ser un número de {low} a {high}"
-        ));
-    }
-    None
+fn default_projection() -> String {
+    "perspective".to_string()
 }
-
-fn default_leading_edge() -> String {
-    DEFAULT_LEADING_EDGE.to_string()
+fn default_clip_axis() -> String {
+    "z".to_string()
 }
-
-fn default_trailing_edge() -> String {
-    DEFAULT_TRAILING_EDGE.to_string()
-}
-
-fn trailing_is_cut(kind: &String) -> bool {
-    kind == DEFAULT_TRAILING_EDGE
-}
-
-fn leading_is_blunt(kind: &String) -> bool {
-    kind == DEFAULT_LEADING_EDGE
-}
-
-fn default_blade_shape() -> String {
-    DEFAULT_BLADE_SHAPE.to_string()
-}
-
-fn default_streamlines() -> u8 {
-    DEFAULT_STREAMLINES
-}
-
 fn default_true() -> bool {
     true
 }
-
-fn is_true(value: &bool) -> bool {
-    *value
+fn default_one() -> f32 {
+    1.0
+}
+fn default_half() -> f32 {
+    0.5
+}
+fn default_point_size() -> f32 {
+    4.0
+}
+fn default_clip_normal() -> [f32; 3] {
+    [1.0, 0.0, 0.0]
 }
 
-fn bows_are_zero(bows: &[f64; 2]) -> bool {
-    *bows == [0.0, 0.0]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImpellerMaterial {
+    pub hub_thickness: f64,
+    pub shroud_thickness: f64,
+    pub bore_diameter: f64,
+    pub boss_diameter: f64,
+    pub boss_length: f64,
+    #[serde(default)]
+    pub hub_back: hm_geometry::material_profile::HubBackProfile,
 }
 
-fn blade_is_default(blade: &Option<Blade>) -> bool {
-    blade.as_ref().is_none_or(Blade::is_default)
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BladeSections {
+    /// Cubo, 25 %, media, 75 % y tapa.
+    #[serde(default)]
+    pub angles: [BladeSection; 5],
 }
 
-/// Una forma que no está en [`BLADE_SHAPES`] es un error de carga: no se
-/// cambia por la de por defecto sin avisar.
-fn blade_shape<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
-    let text = String::deserialize(deserializer)?;
-    if BLADE_SHAPES.contains(&text.as_str()) {
-        Ok(text)
-    } else {
-        Err(serde::de::Error::custom(format!(
-            "forma de álabe desconocida «{text}»; las válidas son: {}",
-            BLADE_SHAPES.join(", ")
-        )))
-    }
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BladeSection {
+    /// Ángulo de ataque. Vacío: automático.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub leading: String,
+    /// Envolvimiento. Vacío: automático.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub wrap: String,
 }
 
-/// Un número de líneas que no está en [`STREAMLINE_COUNTS`] es un error de
-/// carga.
-fn streamline_count<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u8, D::Error> {
-    let count = i64::deserialize(deserializer)?;
-    match u8::try_from(count) {
-        Ok(count) if STREAMLINE_COUNTS.contains(&count) => Ok(count),
-        _ => Err(serde::de::Error::custom(format!(
-            "«streamlines» = {count} no es válido; debe ser 3, 5, 7 o 9"
-        ))),
-    }
-}
-
-/// Las dos manijas de cubo (`WALL` = 0) o de tapa (`WALL` = 1): dos números
-/// finitos dentro de [`BLADE_BOW_RANGE_DEG`]. Cualquier otra cosa es un error de
-/// carga que nombra el campo y el rango.
-fn bow_pair<'de, D: serde::Deserializer<'de>, const WALL: usize>(
-    deserializer: D,
-) -> Result<[f64; 2], D::Error> {
-    let field = ["bow_hub", "bow_shroud"][WALL];
-    let (low, high) = BLADE_BOW_RANGE_DEG;
-    let values = Vec::<f64>::deserialize(deserializer)?;
-    let [first, second] = values[..] else {
-        return Err(serde::de::Error::custom(format!(
-            "«{field}» debe tener dos números (grados, de {low} a {high}), no {}",
-            values.len()
-        )));
-    };
-    for value in [first, second] {
-        if !(low..=high).contains(&value) {
-            return Err(serde::de::Error::custom(format!(
-                "«{field}» = {value} no es válido; debe ser un número de {low} a {high} grados"
-            )));
-        }
-    }
-    Ok([first, second])
-}
-
-/// Los nodos de la curva de espesor del cubo (`WALL` = 0) o de la tapa
-/// (`WALL` = 1): vacía, o de 2 a [`BLADE_THICKNESS_NODES`] pares `[x, e]` finitos,
-/// con x de 0 a 1 estrictamente creciente y e en mm no menor que
-/// [`BLADE_THICKNESS_FLOOR_MM`] ([`BLADE_THICKNESS_EXIT_FLOOR_MM`] en x = 1).
-/// Cualquier otra cosa es un error de carga que nombra el campo.
-fn thickness_nodes<'de, D: serde::Deserializer<'de>, const WALL: usize>(
-    deserializer: D,
-) -> Result<Vec<[f64; 2]>, D::Error> {
-    use serde::de::Error;
-    let field = ["thickness_hub", "thickness_shroud"][WALL];
-    let (min_nodes, max_nodes) = BLADE_THICKNESS_NODES;
-    let raw = Vec::<Vec<f64>>::deserialize(deserializer)?;
-    if raw.is_empty() {
-        return Ok(Vec::new());
-    }
-    if !(min_nodes..=max_nodes).contains(&raw.len()) {
-        return Err(D::Error::custom(format!(
-            "«{field}» debe tener de {min_nodes} a {max_nodes} nodos [x, e en mm], no {}",
-            raw.len()
-        )));
-    }
-    let mut nodes: Vec<[f64; 2]> = Vec::with_capacity(raw.len());
-    for (index, pair) in raw.iter().enumerate() {
-        let [x, e] = pair[..] else {
-            return Err(D::Error::custom(format!(
-                "«{field}»: el nodo {} debe ser un par [x, e en mm], no {} números",
-                index + 1,
-                pair.len()
-            )));
-        };
-        if !x.is_finite() || !e.is_finite() {
-            return Err(D::Error::custom(format!(
-                "«{field}»: el nodo {} no es un número finito",
-                index + 1
-            )));
-        }
-        if let Some(previous) = nodes.last()
-            && x <= previous[0]
-        {
-            return Err(D::Error::custom(format!(
-                "«{field}»: la x del nodo {} no está a la derecha de la del anterior",
-                index + 1
-            )));
-        }
-        let floor = if x >= 1.0 {
-            BLADE_THICKNESS_EXIT_FLOOR_MM
-        } else {
-            BLADE_THICKNESS_FLOOR_MM
-        };
-        if e < floor {
-            return Err(D::Error::custom(format!(
-                "«{field}»: el nodo {} tiene {e} mm de espesor, menos que su mínimo de {floor} mm",
-                index + 1
-            )));
-        }
-        nodes.push([x, e]);
-    }
-    if nodes[0][0] != 0.0 || nodes[nodes.len() - 1][0] != 1.0 {
-        return Err(D::Error::custom(format!(
-            "«{field}»: el primer nodo va en x = 0 y el último en x = 1"
-        )));
-    }
-    Ok(nodes)
-}
-
-/// Lo editado del corte meridional: cada tapa es una Bézier de 5 puntos. Lo
-/// que falta es lo del motor. Si algo no cabe en el corte, lo dice el motor
-/// al trazarlo.
+/// Lo editado del corte meridional. Los campos vacíos usan el diseño automático.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Meridian {
@@ -716,6 +259,10 @@ pub struct Meridian {
     /// cubo arranca en el eje) a menos que d1. Vacío: el del 1D.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub hub_diameter: String,
+    /// Longitud axial del rodete hasta la salida de la tapa delantera, zE, con
+    /// unidad (> 0). Vacío: la automática.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub axial_length: String,
     /// Posición del borde de ataque sobre la tapa delantera y sobre el cubo:
     /// fracción de la longitud de cada curva desde el plano de entrada, sin
     /// unidad, de 0 a 0,9. Vacío: en la tapa, 0 (el ojo); en el cubo, la que
@@ -724,6 +271,13 @@ pub struct Meridian {
     pub edge_shroud: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub edge_hub: String,
+    /// Relación de los extremos del borde de ataque: vacío o `independent`,
+    /// `delta_z` o `delta_r`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub edge_extent: String,
+    /// Diferencia fija tapa−cubo de la coordenada elegida, con unidad.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub edge_extent_delta: String,
     /// Forma automática del borde de ataque: vacío o `channel`, el que sigue el
     /// canal; `line`, la recta entre sus dos extremos. Lo escrito en `edge`
     /// manda sobre ella (la Bézier editada parte de la forma elegida).
@@ -738,6 +292,9 @@ pub struct Meridian {
     /// Tapa trasera (cubo).
     #[serde(default, skip_serializing_if = "MeridianWall::is_empty")]
     pub hub: MeridianWall,
+    /// Segundo modo de edición, por línea central y distribución de áreas.
+    #[serde(default, skip_serializing_if = "MeridianCenterline::is_empty")]
+    pub centerline: MeridianCenterline,
     /// Recorte mecánico del cubo (geometría de fabricación, no hidráulica).
     #[serde(default, skip_serializing_if = "MeridianHubCut::is_empty")]
     pub hub_cut: MeridianHubCut,
@@ -745,6 +302,31 @@ pub struct Meridian {
     /// de fabricación, no hidráulica).
     #[serde(default, skip_serializing_if = "MeridianSegments::is_empty")]
     pub segments: MeridianSegments,
+}
+
+/// Parámetros de la línea central y de su ley de áreas, respecto al canal automático.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MeridianCenterline {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub offset_z: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub offset_r: String,
+    /// Porcentaje del área de referencia al 25, 50 y 75 % del recorrido.
+    #[serde(default)]
+    pub area_percent: [String; 3],
+}
+
+impl MeridianCenterline {
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        !self.enabled
+            && self.offset_z.trim().is_empty()
+            && self.offset_r.trim().is_empty()
+            && self.area_percent.iter().all(|text| text.trim().is_empty())
+    }
 }
 
 /// Los cortes de las dos tapas. Vacío: cada tapa es su Bézier entera.
@@ -1132,8 +714,11 @@ impl Meridian {
     pub fn is_empty(&self) -> bool {
         [
             &self.hub_diameter,
+            &self.axial_length,
             &self.edge_shroud,
             &self.edge_hub,
+            &self.edge_extent,
+            &self.edge_extent_delta,
             &self.edge_shape,
         ]
         .iter()
@@ -1141,6 +726,7 @@ impl Meridian {
             && self.edge.is_empty()
             && self.shroud.is_empty()
             && self.hub.is_empty()
+            && self.centerline.is_empty()
             && self.hub_cut.is_empty()
     }
 }
@@ -1270,6 +856,19 @@ pub struct Design {
     pub standard: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub method: String,
+    /// Abscisa de β: vacío (la del motor: radio en el álabe cilíndrico y arco
+    /// en las fibras), `radius`, `arc` o `conformal`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub beta_abscissa: String,
+    /// Tipo de rodete: vacío o `radial` (el de siempre) y `semi_axial`
+    /// (Gülich 2020, §7.5).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub impeller: String,
+    #[serde(
+        default,
+        skip_serializing_if = "hm_geometry::blade_setup::BladeSetup::is_default"
+    )]
+    pub blade_setup: hm_geometry::blade_setup::BladeSetup,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1383,6 +982,9 @@ impl Project {
                 stages: 1,
                 standard: pump_type.default_standard().to_string(),
                 method: String::new(),
+                beta_abscissa: String::new(),
+                impeller: String::new(),
+                blade_setup: Default::default(),
             },
             operating: Operating {
                 q: "120 m3/h".to_string(),
@@ -1398,14 +1000,18 @@ impl Project {
             suction: None,
             casing: None,
             meridian: None,
-            blade: None,
+            blade_sections: None,
+            blade_edges: None,
+            impeller_material: None,
+            material_profiles: None,
+            viewer: None,
             params: BTreeMap::new(),
         }
     }
 
     /// Lleva un proyecto de un esquema anterior al actual.
     ///
-    /// Los esquemas 2 a 7 solo añaden campos opcionales, así que basta con
+    /// Los esquemas 2, 3 y 4 solo añaden campos opcionales, así que basta con
     /// cambiar el número. Un esquema desconocido se deja como está y lo
     /// señala `validate` con `HM-PROJ-001`.
     fn migrated(mut self) -> Self {
@@ -1480,6 +1086,34 @@ impl Project {
             diagnostics.push(
                 Diagnostic::error("HM-PROJ-022", "ISO 2858 es una norma de bombas end-suction")
                     .with_hint("Declara la norma correcta para este tipo o déjala vacía."),
+            );
+        }
+
+        let abscissa = self.design.beta_abscissa.trim();
+        if !matches!(abscissa, "" | "radius" | "arc" | "conformal") {
+            diagnostics.push(
+                Diagnostic::error(
+                    "HM-PROJ-033",
+                    format!(
+                        "[design] `beta_abscissa` debe ser radius, arc o conformal: {abscissa}"
+                    ),
+                )
+                .with_hint(
+                    "Vacío: la del motor, radio en el álabe cilíndrico y arco en las fibras.",
+                ),
+            );
+        }
+
+        let impeller = self.design.impeller.trim();
+        if !matches!(impeller, "" | "radial" | "semi_axial") {
+            diagnostics.push(
+                Diagnostic::error(
+                    "HM-PROJ-034",
+                    format!("[design] `impeller` debe ser radial o semi_axial: {impeller}"),
+                )
+                .with_hint(
+                    "Vacío: radial. Usa semi_axial para dimensionar un rodete de flujo mixto.",
+                ),
             );
         }
 
@@ -1711,6 +1345,40 @@ fn check_meridian(diagnostics: &mut Diagnostics, meridian: &Meridian) {
     {
         problem("hub_diameter".to_string(), text);
     }
+    let axial = meridian.axial_length.trim();
+    if !axial.is_empty()
+        && let Err(text) = positive_value(axial, "m")
+    {
+        problem("axial_length".to_string(), text);
+    }
+    if meridian.centerline.enabled {
+        for (field, value) in [
+            ("offset_z", &meridian.centerline.offset_z),
+            ("offset_r", &meridian.centerline.offset_r),
+        ] {
+            if !value.trim().is_empty()
+                && let Err(error) = length_value(value)
+            {
+                problem(format!("centerline.{field}"), error);
+            }
+        }
+        for (station, value) in [25, 50, 75]
+            .into_iter()
+            .zip(&meridian.centerline.area_percent)
+        {
+            let value = value.trim();
+            if !value.is_empty()
+                && !value
+                    .parse::<f64>()
+                    .is_ok_and(|value| value.is_finite() && value > 0.0)
+            {
+                problem(
+                    format!("centerline.area_percent ({station} %)"),
+                    "debe ser un porcentaje positivo y finito (100 = automático)".to_string(),
+                );
+            }
+        }
+    }
     for (name, text) in [
         ("edge_shroud", meridian.edge_shroud.trim()),
         ("edge_hub", meridian.edge_hub.trim()),
@@ -1731,6 +1399,25 @@ fn check_meridian(diagnostics: &mut Diagnostics, meridian: &Meridian) {
         problem(
             "edge_shape".to_string(),
             format!("debe ser channel o line: {shape}"),
+        );
+    }
+    let extent = meridian.edge_extent.trim();
+    if !matches!(extent, "" | "independent" | "delta_z" | "delta_r") {
+        problem(
+            "edge_extent".to_string(),
+            format!("debe ser independent, delta_z o delta_r: {extent}"),
+        );
+    }
+    let extent_delta = meridian.edge_extent_delta.trim();
+    if !extent_delta.is_empty()
+        && let Err(text) = length_value(extent_delta)
+    {
+        problem("edge_extent_delta".to_string(), text);
+    }
+    if matches!(extent, "" | "independent") && !extent_delta.is_empty() {
+        problem(
+            "edge_extent_delta".to_string(),
+            "solo se usa con edge_extent = delta_z o delta_r".to_string(),
         );
     }
     let edge = &meridian.edge;

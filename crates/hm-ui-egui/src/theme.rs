@@ -4,20 +4,11 @@
 
 use eframe::egui::{self, Color32};
 
-use crate::fonts::{self, Weight};
-use crate::settings::TextSize;
-
 /// Colores semánticos de la interfaz y de la máquina; iguales en todas las vistas.
 pub(crate) struct Palette {
     pub background: Color32,
     pub paper: Color32,
     pub grid: Color32,
-    /// Fondo del trazado de las gráficas: un tono propio, más sereno que el papel.
-    pub chart_bg: Color32,
-    /// Rejilla mayor de las gráficas: tenue, pero se ve sobre `chart_bg`.
-    pub chart_grid: Color32,
-    /// Marco y ejes de las gráficas, más firmes que la rejilla.
-    pub chart_axis: Color32,
     pub text: Color32,
     pub text_weak: Color32,
     pub accent: Color32,
@@ -26,26 +17,6 @@ pub(crate) struct Palette {
     pub ok: Color32,
     pub warn: Color32,
     pub error: Color32,
-    /// Barra superior: fondo, texto, texto tenue y fondo al pasar el ratón.
-    pub bar: Color32,
-    pub bar_text: Color32,
-    pub bar_text_weak: Color32,
-    pub bar_hover: Color32,
-    /// Relleno de la etiqueta de estado sobre la barra (los tonos del tema
-    /// oscuro en los dos temas) y su texto oscuro.
-    pub bar_ok: Color32,
-    pub bar_warn: Color32,
-    pub bar_error: Color32,
-    pub chip_text: Color32,
-    /// Texto sobre el relleno de `accent` (botón principal).
-    pub on_accent: Color32,
-    /// Carril de pasos: fondo, fila elegida y los cuatro estados de un paso.
-    pub rail_bg: Color32,
-    pub rail_selected_bg: Color32,
-    pub status_done: Color32,
-    pub status_review: Color32,
-    pub status_error: Color32,
-    pub status_pending: Color32,
     /// Tapa trasera.
     pub hub: Color32,
     /// Tapa delantera.
@@ -69,10 +40,6 @@ pub(crate) struct Palette {
     pub npsh_a: Color32,
     pub recirculation: Color32,
     pub motor_limit: Color32,
-    /// Ejes x, y, z del triedro del visor 3D: rojo, verde y azul.
-    pub axis_x: Color32,
-    pub axis_y: Color32,
-    pub axis_z: Color32,
 }
 
 const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
@@ -83,9 +50,6 @@ pub(crate) const LIGHT: Palette = Palette {
     background: rgb(244, 245, 246),
     paper: rgb(255, 255, 255),
     grid: rgb(228, 231, 234),
-    chart_bg: rgb(251, 252, 253),
-    chart_grid: rgb(228, 232, 236),
-    chart_axis: rgb(190, 198, 206),
     text: rgb(30, 35, 40),
     text_weak: rgb(92, 100, 108),
     accent: rgb(15, 94, 107),
@@ -94,21 +58,6 @@ pub(crate) const LIGHT: Palette = Palette {
     ok: rgb(30, 120, 70),
     warn: rgb(145, 96, 0),
     error: rgb(176, 42, 32),
-    bar: rgb(14, 58, 64),
-    bar_text: rgb(237, 245, 245),
-    bar_text_weak: rgb(156, 198, 201),
-    bar_hover: rgb(45, 84, 89),
-    bar_ok: rgb(95, 195, 130),
-    bar_warn: rgb(230, 180, 70),
-    bar_error: rgb(235, 110, 95),
-    chip_text: rgb(20, 26, 28),
-    on_accent: rgb(252, 252, 251),
-    rail_bg: rgb(236, 239, 241),
-    rail_selected_bg: rgb(200, 226, 230),
-    status_done: rgb(30, 120, 70),
-    status_review: rgb(145, 96, 0),
-    status_error: rgb(176, 42, 32),
-    status_pending: rgb(92, 100, 108),
     hub: rgb(37, 82, 150),
     shroud: rgb(46, 120, 50),
     leading_edge: rgb(30, 35, 40),
@@ -130,18 +79,12 @@ pub(crate) const LIGHT: Palette = Palette {
     npsh_a: rgb(30, 120, 70),
     recirculation: rgb(120, 70, 160),
     motor_limit: rgb(176, 42, 32),
-    axis_x: rgb(200, 40, 40),
-    axis_y: rgb(30, 140, 50),
-    axis_z: rgb(40, 80, 200),
 };
 
 pub(crate) const DARK: Palette = Palette {
     background: rgb(27, 31, 35),
     paper: rgb(21, 25, 29),
     grid: rgb(40, 46, 52),
-    chart_bg: rgb(17, 21, 25),
-    chart_grid: rgb(37, 44, 51),
-    chart_axis: rgb(70, 80, 90),
     text: rgb(230, 233, 236),
     text_weak: rgb(160, 168, 175),
     accent: rgb(70, 175, 190),
@@ -150,21 +93,6 @@ pub(crate) const DARK: Palette = Palette {
     ok: rgb(95, 195, 130),
     warn: rgb(230, 180, 70),
     error: rgb(235, 110, 95),
-    bar: rgb(10, 36, 40),
-    bar_text: rgb(237, 245, 245),
-    bar_text_weak: rgb(156, 198, 201),
-    bar_hover: rgb(42, 64, 68),
-    bar_ok: rgb(95, 195, 130),
-    bar_warn: rgb(230, 180, 70),
-    bar_error: rgb(235, 110, 95),
-    chip_text: rgb(20, 26, 28),
-    on_accent: rgb(20, 26, 28),
-    rail_bg: rgb(22, 27, 31),
-    rail_selected_bg: rgb(14, 56, 64),
-    status_done: rgb(95, 195, 130),
-    status_review: rgb(230, 180, 70),
-    status_error: rgb(235, 110, 95),
-    status_pending: rgb(160, 168, 175),
     hub: rgb(110, 160, 220),
     shroud: rgb(120, 195, 120),
     leading_edge: rgb(230, 233, 236),
@@ -186,9 +114,6 @@ pub(crate) const DARK: Palette = Palette {
     npsh_a: rgb(95, 195, 130),
     recirculation: rgb(185, 140, 225),
     motor_limit: rgb(235, 110, 95),
-    axis_x: rgb(240, 95, 85),
-    axis_y: rgb(110, 205, 120),
-    axis_z: rgb(110, 150, 240),
 };
 
 /// Paleta del tema activo de egui.
@@ -226,78 +151,8 @@ pub(crate) fn visuals(theme: egui::Theme) -> egui::Visuals {
     v
 }
 
-/// `Visuals` de la barra superior: los del tema con el texto claro de la barra,
-/// botones sin fondo ni borde y `bar_hover` al pasar el ratón o al abrir.
-pub(crate) fn bar_visuals(theme: egui::Theme) -> egui::Visuals {
-    let p = match theme {
-        egui::Theme::Dark => &DARK,
-        egui::Theme::Light => &LIGHT,
-    };
-    let mut v = visuals(theme);
-    v.override_text_color = Some(p.bar_text);
-    v.weak_text_color = Some(p.bar_text_weak);
-    v.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
-    v.widgets.inactive.bg_stroke = egui::Stroke::NONE;
-    for state in [
-        &mut v.widgets.hovered,
-        &mut v.widgets.active,
-        &mut v.widgets.open,
-    ] {
-        state.weak_bg_fill = p.bar_hover;
-        state.bg_fill = p.bar_hover;
-        state.bg_stroke = egui::Stroke::NONE;
-    }
-    v
-}
-
-/// Alto de la barra superior de una fila, en puntos.
-pub(crate) const BAR_HEIGHT: f32 = 40.0;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum BarState {
-    Ok,
-    Warn,
-    Error,
-}
-
-/// Etiqueta rellena con el estado de la barra: texto oscuro en semibold.
-pub(crate) fn bar_chip(ui: &mut egui::Ui, text: &str, state: BarState) -> egui::Response {
-    let p = palette(ui.ctx());
-    let fill = match state {
-        BarState::Ok => p.bar_ok,
-        BarState::Warn => p.bar_warn,
-        BarState::Error => p.bar_error,
-    };
-    egui::Frame::new()
-        .fill(fill)
-        .corner_radius(egui::CornerRadius::same(3))
-        .inner_margin(egui::Margin::symmetric(8, 3))
-        .show(ui, |ui| {
-            ui.label(
-                egui::RichText::new(text)
-                    .color(p.chip_text)
-                    .family(fonts::family(Weight::Semibold)),
-            );
-        })
-        .response
-}
-
-/// Botón principal relleno con `accent`. En E1 solo lo usa «Cerrar» del modal.
-pub(crate) fn primary_button<'a>(ctx: &egui::Context, text: &'a str) -> egui::Button<'a> {
-    let p = palette(ctx);
-    egui::Button::new(
-        egui::RichText::new(text)
-            .color(p.on_accent)
-            .family(fonts::family(Weight::Semibold)),
-    )
-    .fill(p.accent)
-}
-
-fn style(theme: egui::Theme, size: TextSize) -> egui::Style {
+fn style(theme: egui::Theme) -> egui::Style {
     use egui::{FontFamily, FontId, TextStyle};
-    let large = size == TextSize::Large;
-    // Tamaños derivados del cuerpo: (Normal, Grande).
-    let pick = |normal: f32, big: f32| if large { big } else { normal };
     let mut style = egui::Style {
         visuals: visuals(theme),
         ..egui::Style::default()
@@ -305,37 +160,34 @@ fn style(theme: egui::Theme, size: TextSize) -> egui::Style {
     style.text_styles = [
         (
             TextStyle::Heading,
-            FontId::new(pick(20.0, 22.0), fonts::family(Weight::Semibold)),
+            FontId::new(18.0, FontFamily::Proportional),
         ),
-        (
-            TextStyle::Body,
-            FontId::new(size.body(), FontFamily::Proportional),
-        ),
+        (TextStyle::Body, FontId::new(12.5, FontFamily::Proportional)),
         (
             TextStyle::Button,
-            FontId::new(size.body(), fonts::family(Weight::Medium)),
+            FontId::new(12.5, FontFamily::Proportional),
         ),
         (
             TextStyle::Monospace,
-            FontId::new(pick(13.0, 14.5), FontFamily::Monospace),
+            FontId::new(12.0, FontFamily::Monospace),
         ),
         (
             TextStyle::Small,
-            FontId::new(pick(11.5, 12.5), FontFamily::Proportional),
+            FontId::new(10.0, FontFamily::Proportional),
         ),
     ]
     .into();
-    style.spacing.item_spacing = egui::vec2(10.0, 6.0);
-    style.spacing.button_padding = egui::vec2(8.0, 5.0);
-    style.spacing.interact_size.y = pick(26.0, 28.0);
+    style.spacing.item_spacing = egui::vec2(8.0, 5.0);
+    style.spacing.button_padding = egui::vec2(6.0, 3.0);
     style
 }
 
-/// Registra los dos temas con el tamaño de letra elegido. La preferencia de
-/// tema (Sistema, Claro, Oscuro) la fija quien llama.
-pub(crate) fn install(ctx: &egui::Context, size: TextSize) {
-    ctx.set_style_of(egui::Theme::Light, style(egui::Theme::Light, size));
-    ctx.set_style_of(egui::Theme::Dark, style(egui::Theme::Dark, size));
+/// Registra los dos temas y deja que el sistema elija el activo.
+pub(crate) fn install(ctx: &egui::Context) {
+    crate::icons::install_fonts(ctx);
+    ctx.set_style_of(egui::Theme::Light, style(egui::Theme::Light));
+    ctx.set_style_of(egui::Theme::Dark, style(egui::Theme::Dark));
+    ctx.set_theme(egui::ThemePreference::System);
 }
 
 /// Tema pedido por `HMF_THEME` (solo para capturas). Un valor desconocido
@@ -351,6 +203,7 @@ pub(crate) fn theme_from_env(value: Option<&str>) -> Option<egui::ThemePreferenc
     }
 }
 
+#[cfg(test)]
 fn luminance(c: Color32) -> f32 {
     let channel = |v: u8| {
         let v = f32::from(v) / 255.0;
@@ -364,6 +217,7 @@ fn luminance(c: Color32) -> f32 {
 }
 
 /// Razón de contraste WCAG 2.1 entre dos colores opacos.
+#[cfg(test)]
 pub(crate) fn contrast_ratio(a: Color32, b: Color32) -> f32 {
     let (la, lb) = (luminance(a), luminance(b));
     let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
@@ -436,20 +290,6 @@ mod tests {
     }
 
     #[test]
-    fn chart_grid_is_faint_but_visible() {
-        for p in BOTH {
-            let grid = contrast_ratio(p.chart_grid, p.chart_bg);
-            assert!(
-                (1.05..=1.5).contains(&grid),
-                "rejilla de las gráficas: {grid}"
-            );
-            // El marco y los ejes se ven más que la rejilla, sin llegar a un trazo.
-            let axis = contrast_ratio(p.chart_axis, p.chart_bg);
-            assert!(axis > grid && axis < 3.0, "ejes de las gráficas: {axis}");
-        }
-    }
-
-    #[test]
     fn soft_strokes_stay_visible() {
         for p in BOTH {
             for (name, c) in [("reference", p.reference), ("construction", p.construction)] {
@@ -485,7 +325,7 @@ mod tests {
     #[test]
     fn palette_follows_context_theme() {
         let ctx = egui::Context::default();
-        install(&ctx, TextSize::Normal);
+        install(&ctx);
         ctx.set_theme(egui::Theme::Dark);
         assert_eq!(palette(&ctx).paper, DARK.paper);
         ctx.set_theme(egui::Theme::Light);
@@ -553,113 +393,5 @@ mod tests {
             let r = contrast_ratio(v.selection.stroke.color, v.selection.bg_fill);
             assert!(r >= 4.5, "{theme:?}: {r}");
         }
-    }
-
-    #[test]
-    fn body_size_follows_the_setting() {
-        use egui::TextStyle::Body;
-        assert_eq!(
-            style(egui::Theme::Light, TextSize::Normal).text_styles[&Body].size,
-            14.0
-        );
-        assert_eq!(
-            style(egui::Theme::Dark, TextSize::Large).text_styles[&Body].size,
-            15.5
-        );
-    }
-
-    #[test]
-    fn headings_and_buttons_use_heavier_weights() {
-        let s = style(egui::Theme::Light, TextSize::Normal);
-        assert_eq!(
-            s.text_styles[&egui::TextStyle::Heading].family,
-            fonts::family(Weight::Semibold)
-        );
-        assert_eq!(
-            s.text_styles[&egui::TextStyle::Button].family,
-            fonts::family(Weight::Medium)
-        );
-    }
-
-    #[test]
-    fn small_text_stays_readable() {
-        for size in [TextSize::Normal, TextSize::Large] {
-            let s = style(egui::Theme::Light, size);
-            assert!(
-                s.text_styles[&egui::TextStyle::Small].size >= 11.0,
-                "{size:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn bar_text_reaches_aa() {
-        for p in BOTH {
-            assert!(contrast_ratio(p.bar_text, p.bar) >= 4.5);
-            assert!(contrast_ratio(p.bar_text_weak, p.bar) >= 4.5);
-            assert!(contrast_ratio(p.bar_text, p.bar_hover) >= 4.5);
-        }
-    }
-
-    #[test]
-    fn rail_text_reaches_aa_and_status_colours_3_to_1() {
-        for p in BOTH {
-            assert!(contrast_ratio(p.text, p.rail_bg) >= 4.5);
-            assert!(contrast_ratio(p.text_weak, p.rail_bg) >= 4.5);
-            assert!(contrast_ratio(p.text, p.rail_selected_bg) >= 4.5);
-            for fill in [p.rail_bg, p.rail_selected_bg] {
-                for status in [
-                    p.status_done,
-                    p.status_review,
-                    p.status_error,
-                    p.status_pending,
-                ] {
-                    assert!(contrast_ratio(status, fill) >= 3.0);
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn bar_chips_reach_aa() {
-        for p in BOTH {
-            for fill in [p.bar_ok, p.bar_warn, p.bar_error] {
-                assert!(contrast_ratio(p.chip_text, fill) >= 4.5);
-                // La etiqueta se distingue de la barra.
-                assert!(contrast_ratio(fill, p.bar) >= 3.0);
-            }
-        }
-    }
-
-    /// Lo que pintan las fichas, el estado y la barra inferior sobre la barra.
-    #[test]
-    fn bar_texts_and_status_icons_reach_aa() {
-        for p in BOTH {
-            for text in [p.bar_text, p.bar_text_weak] {
-                assert!(contrast_ratio(text, p.bar) >= 4.5);
-            }
-            for status in [p.bar_ok, p.bar_warn, p.bar_error] {
-                assert!(contrast_ratio(status, p.bar) >= 3.0);
-            }
-        }
-    }
-
-    #[test]
-    fn primary_button_text_reaches_aa() {
-        for p in BOTH {
-            assert!(contrast_ratio(p.on_accent, p.accent) >= 4.5);
-        }
-    }
-
-    #[test]
-    fn bar_visuals_use_the_bar_tokens() {
-        assert_eq!(
-            bar_visuals(egui::Theme::Light).override_text_color,
-            Some(LIGHT.bar_text)
-        );
-        assert_eq!(
-            bar_visuals(egui::Theme::Dark).override_text_color,
-            Some(DARK.bar_text)
-        );
     }
 }

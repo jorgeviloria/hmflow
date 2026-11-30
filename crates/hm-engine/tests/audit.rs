@@ -591,14 +591,14 @@ fn locked_selections_are_not_flagged() {
 }
 
 /// Guarda de versionado: el `.hmf` de referencia se escribió con
-/// `end_suction_v0.9`. Si el motor cambia sus resultados sin cambiar
+/// `end_suction_v0.10`. Si el motor cambia sus resultados sin cambiar
 /// `METHOD`, sus valores `auto` dejan de cuadrar y este test falla. La
 /// salida correcta es subir `METHOD`, añadir el anterior a
 /// `LEGACY_METHODS` y regenerar el archivo con `design`.
 #[test]
 fn reference_project_of_the_current_method_audits_clean() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../hm-project/tests/fixtures/end_suction_v0.9.hmf");
+        .join("../hm-project/tests/fixtures/end_suction_v0.10.hmf");
     let project = Project::load(&path).unwrap();
     assert_eq!(
         project.design.method, METHOD,
@@ -615,7 +615,7 @@ fn reference_project_of_the_current_method_audits_clean() {
 #[test]
 fn audit_with_analysis_matches_audit_for_the_reference() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../hm-project/tests/fixtures/end_suction_v0.9.hmf");
+        .join("../hm-project/tests/fixtures/end_suction_v0.10.hmf");
     let project = Project::load(&path).unwrap();
     let case = case_from_project(&project).unwrap();
     let analysis = analyze(&case, CurvePoints::new(2).unwrap()).unwrap();

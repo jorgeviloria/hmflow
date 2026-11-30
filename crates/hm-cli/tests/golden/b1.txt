@@ -7,8 +7,8 @@ Diseño preliminar end-suction OH1/OH2
   D0 = 0.1519 m   D1 = 0.1624 m   B1 = 0.0355 m
   D2 = 0.4265 m   B2 = 0.0247 m   u2 = 39.08 m/s
   eta_h = 0.871   eta_v = 0.956   eta = 0.763
-  P_hyd = 54336 W   P_eje = 71237 W   P_max = 84247 W
-  T = 388.72 N*m   T_max = 459.71 N*m
+  P_hyd = 54336 W   P_eje = 71237 W   P_max = 91072 W
+  T = 388.72 N*m   T_max = 496.96 N*m
   NPSHr_d = 3.25 m   H0 = 92.64 m   Hth = 0 en 4.01·Qd   pendiente H/Hd en Qd -0.332
   Voluta: R3 = 0.2296 m   B3 = 0.0461 m   C3 = 24.00 m/s
   A360 = 0.003483 m2   D360 = 0.0733 m   R4 = 0.2663 m
@@ -18,10 +18,10 @@ Diseño preliminar end-suction OH1/OH2
   Pérdidas Gülich: discos PRR/Pu 0.093   ηh estadístico 0.871 (dimensionado 0.871)   ηv 0.956   ηm 0.987   → η 0.763
   Álabe: β1B = 20.3 deg   envolvimiento = 167.4 deg
   Salida: lengua dz/d2 = 1.077   DN 80   difusor ≥ 0.037 m (5.3 deg)
-  Eje: ds ≥ 47.0 mm (torsión, τ = 22.5 MPa)   cubo ≈ 58.8 mm
-  Empuje radial (voluta simple): 2401 N cerrada   1219 N diseño   1624 N a 1.2·Qd   axial ≈ 10236..13161 N
+  Eje: ds ≥ 48.3 mm (torsión, τ = 22.5 MPa)   cubo ≈ 60.3 mm
+  Empuje radial (voluta simple): 2401 N cerrada   1219 N diseño   1624 N a 1.2·Qd   axial ≈ 10154..13055 N
   Espesores: álabe e = 7.7 mm   salida 3.9 mm   tapas 9.6 mm   holgura anillo Δd = 0.50 mm
-  Motor: 71.24 kW × 1.10 (API 610) = 78.36 kW → 90 kW (IEC)   máx. curva 84.25 kW
+  Motor: 71.24 kW × 1.10 (API 610) = 78.36 kW → 90 kW (IEC)   máx. curva 91.07 kW
   Viscosidad: ν = 1.003 cSt   fQ = 1.000   fH = 1.000   fη = 1.000
 [Info] HM-DES-017: H0/Hd = 1.12, por debajo del 1.2 que Gülich recomienda con nq < 40 (p. 403): curva Q-H plana
         sugerencia: Si hace falta una curva más estable, reduce ψ o estrecha la voluta.
@@ -30,6 +30,8 @@ Diseño preliminar end-suction OH1/OH2
 [Info] HM-DES-035: w1q/w1m = 0.92 en el punto de diseño, fuera de 0.75..0.85 (Gülich 2020, p. 415): garganta estrecha. Depende de la incidencia i1 (por defecto 2°) y se calcula con el borde de ataque 2D, que no distingue líneas de corriente
         sugerencia: Riesgo de cavitación a caudal alto: sube β1B o el área de entrada. Si conoces la incidencia real, fíjala con `incidence_deg` (0..4°, p. 411).
 [Info] HM-DES-006: NPSHa supera el necesario (Gülich 2020, tabla 6.2) en al menos 4.22 m en la región preferente (0.7..1.2 Qd)
+[Warning] HM-DES-029: la potencia en el eje llega a 91.1 kW en la curva y el motor de 90.0 kW no la cubre: la bomba sobrecarga el motor por encima del punto nominal
+        sugerencia: Elige el motor siguiente de la serie o limita el caudal máximo de la instalación.
 escrito b1.hmf
 # stderr
 # status

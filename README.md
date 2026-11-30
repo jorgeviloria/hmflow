@@ -3,7 +3,7 @@
 Suite open source de diseño de bombas centrífugas, escrita en Rust.
 
 > Estado: **Parte 0 — cimientos** y motor de diseño end-suction
-> (`end_suction_v0.9`). El repositorio compila, hay 89 fórmulas auditadas
+> (`end_suction_v0.10`). El repositorio compila, hay 89 fórmulas auditadas
 > (58 piloto, 31 con referencia de ejemplo resuelto, 0 de banco) y `design`
 > genera geometría, voluta, pérdidas y curvas preliminares. El cálculo lo
 > comparte `hm-engine`. La ventana egui abre un `.hmf`, edita el punto y la

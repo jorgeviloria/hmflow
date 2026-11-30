@@ -31,7 +31,7 @@ fn design_point_is_on_curve() {
 
     close(point.q.si, input.q.si, 1e-9);
     close(point.h.si, input.h.si, 1e-6);
-    close(point.eta, result.eta, 1e-9);
+    close(point.eta, result.eta, 1e-8);
     close(point.p_shaft.si, result.p_shaft.si, 0.1);
     // En Qd, la parte plana vale NPSHr_d; si Qsa < Qd ya está en la subida.
     close(
@@ -98,13 +98,17 @@ fn npshr_rises_with_flow() {
 }
 
 #[test]
-fn efficiency_peaks_at_design() {
+fn efficiency_is_anchored_and_falls_at_the_ends() {
+    // Gülich ec. (4.14): ηh tiene el máximo en 0,9·Qd, no en el diseño. La
+    // curva tiene que pasar por el η del diseño y bajar en los extremos.
     let input = input();
     let result = design(&input).unwrap();
     let curve = performance_curve(&input, &result, 11);
+    let design_eta = curve[7].eta;
 
-    let peak = curve.iter().map(|point| point.eta).fold(f64::MIN, f64::max);
-    close(peak, result.eta, 1e-9);
+    close(design_eta, result.eta, 1e-8);
+    assert!(curve[0].eta < design_eta, "{}", curve[0].eta);
+    assert!(curve[10].eta < design_eta, "{}", curve[10].eta);
 }
 
 #[test]

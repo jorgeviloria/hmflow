@@ -3,11 +3,11 @@
 
 use std::collections::BTreeMap;
 
-use hm_design::geometry::DEFAULT_INCIDENCE_DEG;
+use hm_design::geometry::{BladeAbscissa, BladeSectionAngles, DEFAULT_INCIDENCE_DEG, Fiber};
 use hm_design::{
     CasingFit, CasingLeakage, DEFAULT_K_EFF, DEFAULT_VOLUTE_C, DEFAULT_VOLUTE_RATIO, DesignError,
-    DesignOptions, DesignResult, MODEL_VOLUTE_PARAMS, OPTIONAL_PARAMS, PARAM_SPECS, ParamSpec,
-    designed_si, water_density,
+    DesignOptions, DesignResult, ImpellerKind, MODEL_VOLUTE_PARAMS, OPTIONAL_PARAMS, PARAM_SPECS,
+    ParamSpec, designed_si, water_density,
 };
 use hm_project::{Casing, Param, Project};
 use hm_units::{Quantity, parse_quantity, parse_unit};
@@ -17,7 +17,6 @@ use crate::case::{
 };
 use crate::error::{CaseField, EngineError, input_error};
 use crate::fluid::{self, viscosity_from_text};
-use crate::project_ops::blade_setup_of;
 
 /// Mayor conteo entero aceptado (álabes, canales de voluta). Lo usan la
 /// lectura del caso y la auditoría.
@@ -78,6 +77,7 @@ direct_param!(get_psi, set_psi, psi);
 direct_param!(get_phi, set_phi, phi);
 direct_param!(get_c0, set_c0, c0);
 direct_param!(get_cm0, set_cm0, cm0);
+direct_param!(get_eye_diameter, set_eye_diameter, eye_diameter);
 direct_param!(get_a, set_a, a);
 direct_param!(get_j, set_j, j);
 direct_param!(get_margin, set_margin, margin);
@@ -95,6 +95,55 @@ direct_param!(get_volute_wrap_deg, set_volute_wrap_deg, volute_wrap_deg);
 direct_param!(get_incidence_deg, set_incidence_deg, incidence_deg);
 direct_param!(get_beta_bow1_deg, set_beta_bow1_deg, beta_bow1_deg);
 direct_param!(get_beta_bow2_deg, set_beta_bow2_deg, beta_bow2_deg);
+direct_param!(
+    get_beta_bow1_hub_deg,
+    set_beta_bow1_hub_deg,
+    beta_bow1_hub_deg
+);
+direct_param!(
+    get_beta_bow2_hub_deg,
+    set_beta_bow2_hub_deg,
+    beta_bow2_hub_deg
+);
+direct_param!(
+    get_beta_bow1_shroud_deg,
+    set_beta_bow1_shroud_deg,
+    beta_bow1_shroud_deg
+);
+direct_param!(
+    get_beta_bow2_shroud_deg,
+    set_beta_bow2_shroud_deg,
+    beta_bow2_shroud_deg
+);
+direct_param!(get_beta_hold1, set_beta_hold1, beta_hold1);
+direct_param!(get_beta_hold2, set_beta_hold2, beta_hold2);
+direct_param!(
+    get_blade_thickness_hub,
+    set_blade_thickness_hub,
+    blade_thickness_hub
+);
+direct_param!(
+    get_blade_thickness_shroud,
+    set_blade_thickness_shroud,
+    blade_thickness_shroud
+);
+direct_param!(get_draft_angle_deg, set_draft_angle_deg, draft_angle_deg);
+direct_param!(
+    get_outlet_hub_radius,
+    set_outlet_hub_radius,
+    outlet_hub_radius
+);
+direct_param!(get_outlet_width, set_outlet_width, outlet_width);
+direct_param!(get_nss, set_nss, suction_specific_speed);
+direct_param!(get_cm_ratio, set_cm_ratio, meridional_ratio);
+
+fn get_radial_inlet(options: &DesignOptions) -> Option<f64> {
+    Some(if options.radial_inlet { 1.0 } else { 0.0 })
+}
+
+fn set_radial_inlet(options: &mut DesignOptions, value: Option<f64>) {
+    options.radial_inlet = value == Some(1.0);
+}
 
 fn get_beta2(options: &DesignOptions) -> Option<f64> {
     options.beta2_rad.map(f64::to_degrees)
@@ -304,6 +353,125 @@ pub const MANUAL_PARAMS: &[ManualParam] = &[
         get: get_beta_bow2_deg,
         set: set_beta_bow2_deg,
     },
+    ManualParam {
+        name: "beta_bow1_hub_deg",
+        unit: "deg",
+        decode: Decode::Degrees {
+            zero_is_none: false,
+        },
+        get: get_beta_bow1_hub_deg,
+        set: set_beta_bow1_hub_deg,
+    },
+    ManualParam {
+        name: "beta_bow2_hub_deg",
+        unit: "deg",
+        decode: Decode::Degrees {
+            zero_is_none: false,
+        },
+        get: get_beta_bow2_hub_deg,
+        set: set_beta_bow2_hub_deg,
+    },
+    ManualParam {
+        name: "beta_bow1_shroud_deg",
+        unit: "deg",
+        decode: Decode::Degrees {
+            zero_is_none: false,
+        },
+        get: get_beta_bow1_shroud_deg,
+        set: set_beta_bow1_shroud_deg,
+    },
+    ManualParam {
+        name: "beta_bow2_shroud_deg",
+        unit: "deg",
+        decode: Decode::Degrees {
+            zero_is_none: false,
+        },
+        get: get_beta_bow2_shroud_deg,
+        set: set_beta_bow2_shroud_deg,
+    },
+    ManualParam {
+        name: "beta_hold1",
+        unit: "1",
+        decode: Decode::Float { zero_is_none: true },
+        get: get_beta_hold1,
+        set: set_beta_hold1,
+    },
+    ManualParam {
+        name: "beta_hold2",
+        unit: "1",
+        decode: Decode::Float { zero_is_none: true },
+        get: get_beta_hold2,
+        set: set_beta_hold2,
+    },
+    ManualParam {
+        name: "blade_thickness_hub",
+        unit: "m",
+        decode: Decode::Float { zero_is_none: true },
+        get: get_blade_thickness_hub,
+        set: set_blade_thickness_hub,
+    },
+    ManualParam {
+        name: "blade_thickness_shroud",
+        unit: "m",
+        decode: Decode::Float { zero_is_none: true },
+        get: get_blade_thickness_shroud,
+        set: set_blade_thickness_shroud,
+    },
+    ManualParam {
+        name: "draft_angle_deg",
+        unit: "deg",
+        decode: Decode::Degrees {
+            zero_is_none: false,
+        },
+        get: get_draft_angle_deg,
+        set: set_draft_angle_deg,
+    },
+    ManualParam {
+        name: "outlet_width",
+        unit: "m",
+        decode: Decode::Float {
+            zero_is_none: false,
+        },
+        get: get_outlet_width,
+        set: set_outlet_width,
+    },
+    ManualParam {
+        name: "outlet_hub_radius",
+        unit: "m",
+        decode: Decode::Float { zero_is_none: true },
+        get: get_outlet_hub_radius,
+        set: set_outlet_hub_radius,
+    },
+    ManualParam {
+        name: "eye_diameter",
+        unit: "m",
+        decode: Decode::Float {
+            zero_is_none: false,
+        },
+        get: get_eye_diameter,
+        set: set_eye_diameter,
+    },
+    ManualParam {
+        name: "radial_inlet",
+        unit: "1",
+        decode: Decode::Flag,
+        get: get_radial_inlet,
+        set: set_radial_inlet,
+    },
+    ManualParam {
+        name: "nss",
+        unit: "1",
+        decode: Decode::Float { zero_is_none: true },
+        get: get_nss,
+        set: set_nss,
+    },
+    ManualParam {
+        name: "cm_ratio",
+        unit: "1",
+        decode: Decode::Float { zero_is_none: true },
+        get: get_cm_ratio,
+        set: set_cm_ratio,
+    },
 ];
 
 /// Convierte un proyecto en el modelo de entradas del caso.
@@ -449,31 +617,32 @@ const EYE_SELECTIONS: [&str; 3] = ["c0", "cm0", "J"];
 
 /// Con carcasa, un valor del ojo en `locked` fija el ojo entero.
 pub(crate) fn eye_is_fixed(project: &Project) -> bool {
-    project.casing.is_some()
-        && EYE_SELECTIONS
-            .iter()
-            .any(|name| matches!(project.params.get(*name), Some(Param::Locked { .. })))
+    project.params.contains_key("eye_diameter")
+        || (project.casing.is_some()
+            && EYE_SELECTIONS
+                .iter()
+                .any(|name| matches!(project.params.get(*name), Some(Param::Locked { .. }))))
 }
 
 pub(crate) fn is_eye_selection(name: &str) -> bool {
     EYE_SELECTIONS.contains(&name)
 }
 
-/// Selecciones que, en este proyecto, son resultado y no decisión: ψ sale de
-/// D2 y el ojo del cuello. Las que `design` dejó como `manual` quedan viejas
-/// al cambiar el punto. `locked` es la decisión: ψ se fija solo, y un valor
-/// del ojo en `locked` conserva los otros dos, porque c0 sin J no es un ojo.
-pub(crate) fn casing_results(project: &Project) -> Vec<&'static str> {
-    if project.casing.is_none() {
-        return Vec::new();
-    }
-    let locked = |name: &str| matches!(project.params.get(name), Some(Param::Locked { .. }));
+/// Selecciones que se recalculan a partir de cotas fijas.
+pub(crate) fn derived_selections(project: &Project) -> Vec<&'static str> {
     let mut names = Vec::new();
-    if !locked("psi") {
+    let locked = |name: &str| matches!(project.params.get(name), Some(Param::Locked { .. }));
+    if project.casing.is_some() && !locked("psi") {
         names.push("psi");
     }
-    if !EYE_SELECTIONS.iter().any(|name| locked(name)) {
+    if project.params.contains_key("eye_diameter")
+        || (project.casing.is_some() && !eye_is_fixed(project))
+    {
         names.extend(EYE_SELECTIONS);
+    }
+    if project.design.impeller.trim() == "semi_axial" || project.params.contains_key("outlet_width")
+    {
+        names.extend(["phi", "beta2"].into_iter().filter(|name| !locked(name)));
     }
     names
 }
@@ -502,7 +671,7 @@ pub(crate) fn casing_volute(project: &Project) -> Vec<&'static str> {
 pub(crate) fn design_options(project: &Project) -> Result<DesignOptions, EngineError> {
     let mut options = DesignOptions::default();
 
-    let from_casing = [casing_results(project), casing_volute(project)].concat();
+    let from_casing = [derived_selections(project), casing_volute(project)].concat();
     for param in MANUAL_PARAMS {
         let value = decode(project, param)?;
         if !from_casing.contains(&param.name) {
@@ -513,15 +682,120 @@ pub(crate) fn design_options(project: &Project) -> Result<DesignOptions, EngineE
     if let Some(casing) = &project.casing {
         options.casing = Some(casing_fit(casing)?);
     }
-
-    // La curva de espesor editada manda en el bloqueo del 1D. Una sección
-    // hecha a mano que no se sostiene es un error con el texto de la carga.
-    options.blade_edge_thickness = blade_setup_of(project.blade.as_ref())
-        .map_err(|message| EngineError::Design(hm_design::DesignError::Input(message)))?
-        .thickness
-        .edges();
+    options.beta_abscissa = beta_abscissa(&project.design.beta_abscissa)?;
+    options.impeller = impeller_kind(&project.design.impeller)?;
+    let setup = &project.design.blade_setup;
+    options.blade_shape = setup.shape;
+    options.mean_line = setup.mean_line.clone();
+    options.thickness_law = setup.thickness_law;
+    options.thickness_direction = setup.thickness_direction;
+    options.blockage_mode = setup.blockage;
+    options.shockless_ratio = setup.shockless_ratio;
+    options.pre_swirl = setup.pre_swirl;
+    options.draft_anchor = setup.draft_anchor;
+    options.trailing_hub = setup.trailing_hub;
+    options.trailing_shroud = setup.trailing_shroud;
+    options.slip_model = setup.slip_model;
+    options.slip_user = setup.slip_user;
+    options.pfleiderer_a = setup.pfleiderer_a;
+    if let Some(edges) = project.blade_edges {
+        if edges.leading.shape.filed() {
+            return Err(input_error(
+                CaseField::Param("blade_edges"),
+                "HM-PROJ-020",
+                "El limado por presión o succión se define en el borde de salida.",
+            ));
+        }
+        for (name, edge) in [("ataque", edges.leading), ("salida", edges.trailing)] {
+            if !edge.valid() {
+                return Err(input_error(
+                    CaseField::Param("blade_edges"),
+                    "HM-PROJ-020",
+                    format!(
+                        "Borde de {name}: longitud 2–20 %, asimetría −80–80 %, curvatura 10–85 % y espesor final 10–100 %."
+                    ),
+                ));
+            }
+        }
+        options.blade_edges = edges;
+    }
+    if let Some(sections) = &project.blade_sections {
+        let mut angles = [BladeSectionAngles::default(); 5];
+        for (fiber, section) in Fiber::SECTIONS.into_iter().zip(&sections.angles) {
+            angles[fiber.section_index()] = BladeSectionAngles {
+                leading_deg: blade_section_angle(fiber, "φ₀", &section.leading)?,
+                wrap_deg: blade_section_angle(fiber, "Δφ", &section.wrap)?,
+            };
+        }
+        options.blade_sections = Some(angles);
+    }
 
     Ok(options)
+}
+
+fn blade_section_angle(fiber: Fiber, label: &str, text: &str) -> Result<Option<f64>, EngineError> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let error = || {
+        input_error(
+            CaseField::Param("blade_sections"),
+            "HM-PROJ-020",
+            format!(
+                "el ángulo {label} de la sección {} debe escribirse en grados o radianes: {text}",
+                fiber.name()
+            ),
+        )
+    };
+    let quantity = parse_quantity(text).map_err(|_| error())?;
+    let value = match quantity.unit.symbol.as_str() {
+        "1" => quantity.si,
+        "deg" => leading_number(text).unwrap_or_else(|| quantity.si.to_degrees()),
+        "rad" => quantity.si.to_degrees(),
+        _ => return Err(error()),
+    };
+    if !value.is_finite() {
+        return Err(error());
+    }
+    Ok(Some(value))
+}
+
+/// El tipo de rodete de `[design]`. Vacío: radial.
+fn impeller_kind(text: &str) -> Result<Option<ImpellerKind>, EngineError> {
+    let text = text.trim();
+    let value = match text {
+        "" => return Ok(None),
+        "radial" => ImpellerKind::Radial,
+        "semi_axial" => ImpellerKind::SemiAxial,
+        other => {
+            return Err(input_error(
+                CaseField::Param("impeller"),
+                "HM-PROJ-034",
+                format!("`impeller` debe ser radial o semi_axial: {other}"),
+            ));
+        }
+    };
+    Ok(Some(value))
+}
+
+/// La abscisa de β de `[design]`. Vacío: la del motor.
+fn beta_abscissa(text: &str) -> Result<Option<BladeAbscissa>, EngineError> {
+    let text = text.trim();
+    let value = match text {
+        "" => return Ok(None),
+        "radius" => BladeAbscissa::Radius,
+        "arc" => BladeAbscissa::Arc,
+        "conformal" => BladeAbscissa::Conformal,
+        other => {
+            return Err(input_error(
+                CaseField::Param("beta_abscissa"),
+                "HM-PROJ-033",
+                format!("`beta_abscissa` debe ser radius, arc o conformal: {other}"),
+            ));
+        }
+    };
+    Ok(Some(value))
 }
 
 /// `[casing]` en SI. `validate` ya habla de cada cota, pero este camino

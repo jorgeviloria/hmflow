@@ -291,8 +291,10 @@ fn in_preferred_region(q_gpm: f64) -> bool {
 }
 
 #[test]
-#[ignore = "no cumple: a 838 gpm el modelo da +5,3 %. Ver el caso B1 en docs/validation/matrix.md"]
 fn b1_efficiency_inside_grade_2b_in_preferred_region() {
+    // La parábola 0,60/0,35 daba +5,3 % a 838 gpm. Con la ec. (4.14), la
+    // fuga fija y la deceleración de la voluta, la región preferente entra
+    // en el grado 2B.
     let mut failures = Vec::new();
     for &(q_gpm, eta) in CATALOG_EFFICIENCY
         .iter()

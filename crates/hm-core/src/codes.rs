@@ -179,11 +179,21 @@ pub const CODES: &[CodeInfo] = &[
         Error,
         "Una cota que manda de [meridian.segments] no se entiende, no tiene sus nodos, choca con otra o forma un ciclo.",
     ),
+    active(
+        "HM-PROJ-033",
+        Error,
+        "La abscisa de β de [design] no es radius, arc ni conformal.",
+    ),
+    active(
+        "HM-PROJ-034",
+        Error,
+        "El tipo de rodete de [design] no es radial ni semi_axial.",
+    ),
     // Diseño
     active(
         "HM-DES-001",
         Warning,
-        "nq fuera del rango calibrado 10..100.",
+        "nq fuera del rango de diseño del tipo de rodete.",
     ),
     active(
         "HM-DES-002",
@@ -240,7 +250,7 @@ pub const CODES: &[CodeInfo] = &[
     active(
         "HM-DES-014",
         Warning,
-        "w2/w1 por debajo de 0,7 (de Haller).",
+        "w2/w1 de alguna fibra por debajo de 0,7 (de Haller).",
     ),
     active(
         "HM-DES-015",
@@ -365,6 +375,56 @@ pub const CODES: &[CodeInfo] = &[
         "El borde de ataque automático no iguala el momento estático de cubo y tapa: se queda en el límite.",
     ),
     active(
+        "HM-DES-052",
+        Info,
+        "El ángulo de flujo a la entrada, atan(cm0/u1), queda fuera de 12..17°.",
+    ),
+    active(
+        "HM-DES-053",
+        Info,
+        "cm2/cm1 no se aplicó: φ está fijado y manda.",
+    ),
+    active(
+        "HM-DES-054",
+        Info,
+        "nss no dimensiona el ojo: c0, cm0 o J están fijados y mandan.",
+    ),
+    active(
+        "HM-DES-055",
+        Warning,
+        "Solape Z·Δθ/(2π) fuera de la banda recomendada para la velocidad específica nq.",
+    ),
+    active(
+        "HM-DES-056",
+        Warning,
+        "Bloqueo de álabes elevado (> 25 %) o saturado en el tope geométrico (60 %).",
+    ),
+    active(
+        "HM-DES-057",
+        Warning,
+        "Geometría 3D del álabe con forma en S, β no monótono o curvatura conforme excesiva.",
+    ),
+    active(
+        "HM-DES-058",
+        Warning,
+        "Ángulo de inclinación (blade lean angle λ) elevado o espesor estructural efectivo e·cos λ bajo.",
+    ),
+    active(
+        "HM-DES-059",
+        Info,
+        "Garganta geométrica real de entrada 3D A1q con w1q/w1m fuera de la banda óptima 0,75..0,85.",
+    ),
+    active(
+        "HM-DES-060",
+        Warning,
+        "Distribución de carga B'(M) con inversión negativa o deceleración severa en cara de succión.",
+    ),
+    active(
+        "HM-DES-061",
+        Warning,
+        "Contrasalida geométrica en el perfil de span del álabe (riesgo de atrapamiento al desmoldear en arena / undercut CNC).",
+    ),
+    active(
         "HM-DES-046",
         Warning,
         "Los agujeros de equilibrio suman poca área frente al anillo trasero gastado.",
@@ -456,6 +516,7 @@ mod tests {
     #[test]
     fn lookup_finds_registered_codes() {
         assert_eq!(code_info("HM-DES-007").map(|i| i.severity), Some(Error));
+        assert_eq!(code_info("HM-DES-061").map(|i| i.severity), Some(Warning));
         assert!(code_info("HM-XXX-999").is_none());
     }
 }

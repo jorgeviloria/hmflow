@@ -7,8 +7,8 @@ Diseño preliminar end-suction OH1/OH2
   D0 = 0.1009 m   D1 = 0.1055 m   B1 = 0.0241 m
   D2 = 0.2000 m   B2 = 0.0179 m   u2 = 30.37 m/s
   eta_h = 0.904   eta_v = 0.981   eta = 0.809
-  P_hyd = 14684 W   P_eje = 18157 W   P_max = 19973 W
-  T = 59.79 N*m   T_max = 65.77 N*m
+  P_hyd = 14684 W   P_eje = 18157 W   P_max = 21273 W
+  T = 59.79 N*m   T_max = 70.05 N*m
   NPSHr_d = 3.81 m   H0 = 53.65 m   Hth = 0 en 2.72·Qd   pendiente H/Hd en Qd -0.582
   Voluta: R3 = 0.1109 m   B3 = 0.0279 m   C3 = 16.35 m/s
   A360 = 0.002548 m2   D360 = 0.0627 m   R4 = 0.1423 m
@@ -18,10 +18,10 @@ Diseño preliminar end-suction OH1/OH2
   Pérdidas Gülich: discos PRR/Pu 0.091   ηh estadístico 0.904 (dimensionado 0.904)   ηv 0.981   ηm 0.986   → η 0.809
   Álabe: β1B = 20.3 deg   envolvimiento = 102.9 deg
   Salida: lengua dz/d2 = 1.109   DN 65   difusor ≥ 0.031 m (2.1 deg)
-  Eje: ds ≥ 24.6 mm (torsión, τ = 22.5 MPa)   cubo ≈ 30.7 mm
-  Empuje radial (voluta simple): 718 N cerrada   183 N diseño   229 N a 1.2·Qd   axial ≈ 2466..3170 N
+  Eje: ds ≥ 25.1 mm (torsión, τ = 22.5 MPa)   cubo ≈ 31.4 mm
+  Empuje radial (voluta simple): 718 N cerrada   183 N diseño   229 N a 1.2·Qd   axial ≈ 2456..3157 N
   Espesores: álabe e = 3.2 mm   salida 1.6 mm   tapas 4.0 mm   holgura anillo Δd = 0.41 mm
-  Motor: 18.16 kW × 1.25 (API 610) = 22.70 kW → 30 kW (IEC)   máx. curva 19.27 kW
+  Motor: 18.16 kW × 1.25 (API 610) = 22.70 kW → 30 kW (IEC)   máx. curva 21.27 kW
   Viscosidad: ν = 40.000 cSt   fQ = 0.970   fH = 0.970   fη = 0.891
 [Info] HM-DES-017: H0/Hd = 1.19, por debajo del 1.2 que Gülich recomienda con nq < 40 (p. 403): curva Q-H plana
         sugerencia: Si hace falta una curva más estable, reduce ψ o estrecha la voluta.
@@ -38,7 +38,7 @@ escrito sweep-mid.hmf
 # status
 0
 # file sweep-mid.hmf
-schema = 8
+schema = 4
 
 [project]
 name = "sweep-mid"
@@ -47,7 +47,7 @@ name = "sweep-mid"
 pump_type = "end_suction"
 stages = 1
 standard = "ISO 2858"
-method = "end_suction_v0.9"
+method = "end_suction_v0.10"
 
 [operating]
 Q = "120 m3/h"
@@ -225,7 +225,7 @@ value = "1558.88573995 W"
 [params.p_max]
 mode = "auto"
 formula = "design.max_power"
-value = "19972.5081942 W"
+value = "21272.7323403 W"
 
 [params.p_mech_loss]
 mode = "auto"
@@ -310,7 +310,7 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
 {
   "format": "hmflow.design-report",
   "version": 2,
-  "method": "end_suction_v0.9",
+  "method": "end_suction_v0.10",
   "input": {
     "H": {
       "value": 45.0,
@@ -388,6 +388,26 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
       "value": 0.0279361142505,
       "unit": "m"
     },
+    "beta1_hub": {
+      "value": 0.941702165771,
+      "unit": "rad"
+    },
+    "beta1_mean": {
+      "value": 0.461253532309,
+      "unit": "rad"
+    },
+    "beta1_shroud": {
+      "value": 0.353607622881,
+      "unit": "rad"
+    },
+    "beta2_hub": {
+      "value": 0.328698540245,
+      "unit": "rad"
+    },
+    "beta2_shroud": {
+      "value": 0.328698540245,
+      "unit": "rad"
+    },
     "c3": {
       "value": 16.3538214362,
       "unit": "m/s"
@@ -416,9 +436,45 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
       "value": 0.0626516478042,
       "unit": "m"
     },
+    "de_haller_hub": {
+      "value": 2.31429347308,
+      "unit": "1"
+    },
+    "de_haller_mean": {
+      "value": 1.16523546326,
+      "unit": "1"
+    },
+    "de_haller_shroud": {
+      "value": 0.881719225302,
+      "unit": "1"
+    },
     "dn": {
       "value": 101.556119099,
       "unit": "1"
+    },
+    "e1_hub": {
+      "value": 0.00321180111597,
+      "unit": "m"
+    },
+    "e1_mean": {
+      "value": 0.00321180111597,
+      "unit": "m"
+    },
+    "e1_shroud": {
+      "value": 0.00321180111597,
+      "unit": "m"
+    },
+    "e2_hub": {
+      "value": 0.00160590055798,
+      "unit": "m"
+    },
+    "e2_mean": {
+      "value": 0.00160590055798,
+      "unit": "m"
+    },
+    "e2_shroud": {
+      "value": 0.00160590055798,
+      "unit": "m"
     },
     "eta": {
       "value": 0.808707214753,
@@ -457,7 +513,7 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
       "unit": "W"
     },
     "p_max": {
-      "value": 19972.5081942,
+      "value": 21272.7323403,
       "unit": "W"
     },
     "p_mech_loss": {
@@ -475,6 +531,18 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
     "qth": {
       "value": 0.033976929151,
       "unit": "m3/s"
+    },
+    "r2_hub": {
+      "value": 0.100003609305,
+      "unit": "m"
+    },
+    "r2_mean": {
+      "value": 0.100003609305,
+      "unit": "m"
+    },
+    "r2_shroud": {
+      "value": 0.100003609305,
+      "unit": "m"
     },
     "r3": {
       "value": 0.11093691224,
@@ -497,7 +565,7 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
       "unit": "N*m"
     },
     "torque_max": {
-      "value": 65.7666911391,
+      "value": 70.0481483799,
       "unit": "N*m"
     },
     "u1": {
@@ -692,11 +760,11 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
         "unit": "m"
       },
       "eta": {
-        "value": 0.570947293616,
+        "value": 0.527995109189,
         "unit": "1"
       },
       "p_shaft": {
-        "value": 9385.0585739,
+        "value": 10148.5292192,
         "unit": "W"
       },
       "npshr": {
@@ -714,11 +782,11 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
         "unit": "m"
       },
       "eta": {
-        "value": 0.634026456366,
+        "value": 0.59387939331,
         "unit": "1"
       },
       "p_shaft": {
-        "value": 11198.864095,
+        "value": 11955.9226966,
         "unit": "W"
       },
       "npshr": {
@@ -736,11 +804,11 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
         "unit": "m"
       },
       "eta": {
-        "value": 0.68740113254,
+        "value": 0.648217027356,
         "unit": "1"
       },
       "p_shaft": {
-        "value": 12748.0766076,
+        "value": 13518.6857611,
         "unit": "W"
       },
       "npshr": {
@@ -758,11 +826,11 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
         "unit": "m"
       },
       "eta": {
-        "value": 0.731071322137,
+        "value": 0.702255102649,
         "unit": "1"
       },
       "p_shaft": {
-        "value": 14105.3369451,
+        "value": 14684.1330034,
         "unit": "W"
       },
       "npshr": {
@@ -780,11 +848,11 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
         "unit": "m"
       },
       "eta": {
-        "value": 0.765037025156,
+        "value": 0.749068490822,
         "unit": "1"
       },
       "p_shaft": {
-        "value": 15310.247509,
+        "value": 15636.629163,
         "unit": "W"
       },
       "npshr": {
@@ -802,11 +870,11 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
         "unit": "m"
       },
       "eta": {
-        "value": 0.789298241599,
+        "value": 0.784371696676,
         "unit": "1"
       },
       "p_shaft": {
-        "value": 16383.3811467,
+        "value": 16486.2832064,
         "unit": "W"
       },
       "npshr": {
@@ -824,11 +892,11 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
         "unit": "m"
       },
       "eta": {
-        "value": 0.803854971464,
+        "value": 0.805096649445,
         "unit": "1"
       },
       "p_shaft": {
-        "value": 17332.7851233,
+        "value": 17306.053255,
         "unit": "W"
       },
       "npshr": {
@@ -868,11 +936,11 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
         "unit": "m"
       },
       "eta": {
-        "value": 0.805876739501,
+        "value": 0.793747859167,
         "unit": "1"
       },
       "p_shaft": {
-        "value": 18797.5894652,
+        "value": 19084.826414,
         "unit": "W"
       },
       "npshr": {
@@ -890,11 +958,11 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
         "unit": "m"
       },
       "eta": {
-        "value": 0.797385313746,
+        "value": 0.760137559571,
         "unit": "1"
       },
       "p_shaft": {
-        "value": 19179.7276599,
+        "value": 20119.5598943,
         "unit": "W"
       },
       "npshr": {
@@ -912,11 +980,11 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
         "unit": "m"
       },
       "eta": {
-        "value": 0.783232937488,
+        "value": 0.709098849466,
         "unit": "1"
       },
       "p_shaft": {
-        "value": 19259.2386064,
+        "value": 21272.7323403,
         "unit": "W"
       },
       "npshr": {
@@ -1068,6 +1136,10 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
           "width": {
             "value": 0.0241292796798,
             "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00321180111597,
+            "unit": "m"
           }
         },
         {
@@ -1085,6 +1157,10 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
           },
           "width": {
             "value": 0.0234348726575,
+            "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00317247408906,
             "unit": "m"
           }
         },
@@ -1104,6 +1180,10 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
           "width": {
             "value": 0.0228073415565,
             "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00313199671513,
+            "unit": "m"
           }
         },
         {
@@ -1121,6 +1201,10 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
           },
           "width": {
             "value": 0.0222391893712,
+            "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00309027369651,
             "unit": "m"
           }
         },
@@ -1140,6 +1224,10 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
           "width": {
             "value": 0.0217240839056,
             "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00304719564284,
+            "unit": "m"
           }
         },
         {
@@ -1157,6 +1245,10 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
           },
           "width": {
             "value": 0.0212566464914,
+            "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00300263593746,
             "unit": "m"
           }
         },
@@ -1176,6 +1268,10 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
           "width": {
             "value": 0.0208322856481,
             "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00295644664833,
+            "unit": "m"
           }
         },
         {
@@ -1193,6 +1289,10 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
           },
           "width": {
             "value": 0.0204470649757,
+            "unit": "m"
+          },
+          "thickness": {
+            "value": 0.0029084530999,
             "unit": "m"
           }
         },
@@ -1212,6 +1312,10 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
           "width": {
             "value": 0.0200975973949,
             "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00285844652631,
+            "unit": "m"
           }
         },
         {
@@ -1229,6 +1333,10 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
           },
           "width": {
             "value": 0.0197809598705,
+            "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00280617390409,
             "unit": "m"
           }
         },
@@ -1248,6 +1356,10 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
           "width": {
             "value": 0.0194946242064,
             "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00275132351402,
+            "unit": "m"
           }
         },
         {
@@ -1265,6 +1377,10 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
           },
           "width": {
             "value": 0.0192364005639,
+            "unit": "m"
+          },
+          "thickness": {
+            "value": 0.0026935038087,
             "unit": "m"
           }
         },
@@ -1284,6 +1400,10 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
           "width": {
             "value": 0.019004391138,
             "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00263221134599,
+            "unit": "m"
           }
         },
         {
@@ -1301,6 +1421,10 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
           },
           "width": {
             "value": 0.0187969520154,
+            "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00256677995377,
             "unit": "m"
           }
         },
@@ -1320,6 +1444,10 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
           "width": {
             "value": 0.0186126616731,
             "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00249629563989,
+            "unit": "m"
           }
         },
         {
@@ -1337,6 +1465,10 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
           },
           "width": {
             "value": 0.018450294917,
+            "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00241944392121,
             "unit": "m"
           }
         },
@@ -1356,6 +1488,10 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
           "width": {
             "value": 0.018308801314,
             "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00233420941687,
+            "unit": "m"
           }
         },
         {
@@ -1373,6 +1509,10 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
           },
           "width": {
             "value": 0.0181872873722,
+            "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00223720295425,
             "unit": "m"
           }
         },
@@ -1392,6 +1532,10 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
           "width": {
             "value": 0.0180850018803,
             "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00212182291561,
+            "unit": "m"
           }
         },
         {
@@ -1410,6 +1554,10 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
           "width": {
             "value": 0.0180013239389,
             "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00197104376354,
+            "unit": "m"
           }
         },
         {
@@ -1427,6 +1575,10 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
           },
           "width": {
             "value": 0.01793575332,
+            "unit": "m"
+          },
+          "thickness": {
+            "value": 0.00160590055798,
             "unit": "m"
           }
         }
@@ -1461,7 +1613,7 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
   },
   "mechanics": {
     "shaft_torque": {
-      "value": 65.7666911391,
+      "value": 70.0481483799,
       "unit": "N*m"
     },
     "shaft_shear_stress": {
@@ -1469,11 +1621,11 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
       "unit": "Pa"
     },
     "shaft_min_diameter": {
-      "value": 0.0245997783863,
+      "value": 0.0251224168358,
       "unit": "m"
     },
     "hub_diameter": {
-      "value": 0.0307497229829,
+      "value": 0.0314030210447,
       "unit": "m"
     },
     "radial_volute": "simple",
@@ -1506,15 +1658,15 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
       "unit": "m"
     },
     "shaft_seal_diameter": {
-      "value": 0.0307497229829,
+      "value": 0.0314030210447,
       "unit": "m"
     },
     "axial_thrust_low": {
-      "value": 2465.58483325,
+      "value": 2455.75124332,
       "unit": "N"
     },
     "axial_thrust_high": {
-      "value": 3170.03764274,
+      "value": 3157.3944557,
       "unit": "N"
     },
     "blade_thickness_ratio": {
@@ -1554,7 +1706,7 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
       "unit": "W"
     },
     "curve_max_power": {
-      "value": 19270.3716742,
+      "value": 21272.7323403,
       "unit": "W"
     }
   },

@@ -1,21 +1,18 @@
 //! Pestaña Resumen: las filas de resultados y su formato.
 
-use std::borrow::Cow;
-
 use eframe::egui;
 use egui::RichText;
 use hm_engine::PARAM_SPECS;
 
 use crate::model;
 use crate::model::Outcome;
-use crate::symbols::symbol;
 
 /// Fila del resumen: clave para el inspector, etiqueta, valor y fórmula.
-pub(crate) struct Row {
-    pub(crate) key: &'static str,
-    pub(crate) label: Cow<'static, str>,
-    pub(crate) value: String,
-    pub(crate) formula: Option<&'static str>,
+pub(super) struct Row {
+    pub(super) key: &'static str,
+    pub(super) label: &'static str,
+    pub(super) value: String,
+    pub(super) formula: Option<&'static str>,
 }
 
 fn format_si(value: f64, unit: &str) -> String {
@@ -35,31 +32,31 @@ fn format_si(value: f64, unit: &str) -> String {
     }
 }
 
-pub(crate) fn rows(outcome: &Outcome) -> Vec<(&'static str, Vec<Row>)> {
+pub(super) fn rows(outcome: &Outcome) -> Vec<(&'static str, Vec<Row>)> {
     let result = &outcome.result;
     let selection = &result.selection;
     let mut design = vec![
         Row {
             key: "psi",
-            label: "ψ".into(),
+            label: "ψ",
             value: format!("{:.3}", selection.psi),
             formula: Some("design.head_coefficient"),
         },
         Row {
             key: "phi",
-            label: "φ".into(),
+            label: "φ",
             value: format!("{:.3}", selection.phi),
             formula: Some("design.flow_coefficient"),
         },
         Row {
             key: "beta2",
-            label: "β₂".into(),
+            label: "β2",
             value: format!("{:.1}°", selection.beta2_deg),
             formula: Some("design.euler_cu2"),
         },
         Row {
             key: "blade_count",
-            label: "Z".into(),
+            label: "Z",
             value: selection.blade_count.to_string(),
             formula: None,
         },
@@ -68,7 +65,7 @@ pub(crate) fn rows(outcome: &Outcome) -> Vec<(&'static str, Vec<Row>)> {
         if let Some(value) = hm_design::designed_si(result, spec.name) {
             design.push(Row {
                 key: spec.name,
-                label: symbol(spec.name),
+                label: spec.name,
                 value: format_si(value, spec.unit),
                 formula: spec.formula,
             });
@@ -78,19 +75,19 @@ pub(crate) fn rows(outcome: &Outcome) -> Vec<(&'static str, Vec<Row>)> {
     let hydraulics = vec![
         Row {
             key: "beta1b",
-            label: "β₁B".into(),
+            label: "β1B",
             value: format_si(result.beta1b, "rad"),
             formula: Some("design.blade_inlet_angle"),
         },
         Row {
             key: "transition",
-            label: "Subida NPSH3 Qsa/Qd".into(),
+            label: "Subida NPSH3 Qsa/Qd",
             value: format!("{:.2}", result.transition_ratio),
             formula: Some("design.volute_matching_flow_cm"),
         },
         Row {
             key: "recirculation",
-            label: "Recirculación q*RB".into(),
+            label: "Recirculación q*RB",
             value: format!("{:.2}", result.recirculation_onset),
             formula: Some("design.recirculation_onset"),
         },
@@ -180,7 +177,7 @@ pub(crate) fn rows(outcome: &Outcome) -> Vec<(&'static str, Vec<Row>)> {
         ];
         mechanics.extend(items.into_iter().map(|(key, label, value, formula)| Row {
             key,
-            label: label.into(),
+            label,
             value,
             formula,
         }));
@@ -190,7 +187,7 @@ pub(crate) fn rows(outcome: &Outcome) -> Vec<(&'static str, Vec<Row>)> {
         .into_iter()
         .map(|row| Row {
             key: row.key,
-            label: row.label.into(),
+            label: row.label,
             value: row.value,
             formula: row.formula,
         })
@@ -216,15 +213,7 @@ pub(super) fn summary(ui: &mut egui::Ui, outcome: &Outcome, selected: &mut &'sta
         }
         // Los valores de diseño son cortos; los de mecánica llevan etiquetas
         // largas y van en dos columnas.
-        // Con el centro estrecho (ventana mínima, letra Grande) bajan para no
-        // cortarse por la derecha.
-        let width = ui.available_width();
-        let columns = match (title == "Diseño", width) {
-            (true, w) if w >= 640.0 => 4,
-            (true, w) if w >= 340.0 => 2,
-            (false, w) if w >= 640.0 => 2,
-            _ => 1,
-        };
+        let columns = if title == "Diseño" { 4 } else { 2 };
         egui::CollapsingHeader::new(RichText::new(title).strong())
             .default_open(true)
             .show(ui, |ui| {

@@ -26,13 +26,16 @@ Este archivo declara el origen de todo lo que no es código propio.
 | OpenCASCADE 7.9 | LGPL-2.1 con excepción | Kernel CAD, biblioteca del sistema, no vendida en el repo. Hoy: cilindro a STL |
 | netgen | LGPL-2.1 | Mallado (a partir de CFD-0) |
 | CoolProp | MIT | Propiedades de fluidos (a partir de la Parte 1) |
-| iced / iced_aw | MIT | Interfaz (a partir de la Parte 1) |
+| egui / eframe / egui_plot / egui-phosphor | MIT OR Apache-2.0 | Interfaz (ADR 0004 y ADR 0008) |
 | wgpu | MIT OR Apache-2.0 | Render |
 | Typst | Apache-2.0 | Informes |
-| IBM Plex Sans 1.1.0 | SIL OFL 1.1 | Tipografía de la interfaz, incrustada |
-| Inter 4.1 (con `tnum` fijado en el archivo) | SIL OFL 1.1 | Tipografía de la interfaz, incrustada |
-| Source Sans 3 3.052R | SIL OFL 1.1 | Tipografía de la interfaz, incrustada |
-| egui-pop-phosphor / Phosphor Icons | MIT OR Apache-2.0 / MIT | Iconos de la interfaz |
+
+## Referencias de interfaz
+
+| Fuente | Licencia / condición | Uso |
+|---|---|---|
+| FieldCraft (`github.com/tangency-labs/fieldcraft`) | MIT OR Apache-2.0 | Referencia de estructura y flujo de la familia Craft: barra de aplicación, ribbon, árbol, tarjetas contextuales, timeline y catálogo de comandos. La implementación de HMFlow es propia; no se copiaron activos ni código. |
+| SolidCraft (`github.com/tangency-labs/solidcraft`) | MIT OR Apache-2.0; su kit de UI, tokens, iconos y look están bajo la SolidCraft Brand and Interface Licence | Referencia de comportamiento. HMFlow no usa ni copia el kit, los tokens, los iconos, los glyphs ni el look sin permiso escrito. |
 
 ## Assets
 

@@ -30,13 +30,16 @@ const FORCE_90_30: f64 = 1182.24;
 const FORCE_90_100: f64 = -331.08;
 
 #[test]
-fn pack_has_ninety_three_formulas() {
-    assert_eq!(Registry::from_toml(END_SUCTION_V01_PACK).unwrap().len(), 93);
+fn pack_formula_count() {
+    assert_eq!(
+        Registry::from_toml(END_SUCTION_V01_PACK).unwrap().len(),
+        105
+    );
 }
 
 #[test]
 fn all_merges_every_pack() {
-    assert_eq!(Registry::all().len(), 110);
+    assert_eq!(Registry::all().len(), 122);
 }
 
 #[test]
@@ -407,6 +410,169 @@ fn slip_factor() {
     let kw = 1.0 - ((0.9 - eps_lim) / (1.0 - eps_lim)).powi(3);
     close(limited, base * kw, 1e-4);
     assert!(limited < base);
+}
+
+#[test]
+fn slip_f1() {
+    // 1,02 + 1,2e-3·(30 − 50) = 0,996. En nq = 10 la expresión baja de 0,98.
+    close(
+        evaluate("design.slip_f1", &[("nq", "30")]),
+        1.02 + 1.2e-3 * (30.0 - 50.0),
+        1e-6,
+    );
+    close(
+        evaluate("design.slip_f1", &[("nq", "10")]),
+        1.02 + 1.2e-3 * (10.0 - 50.0),
+        1e-6,
+    );
+}
+
+#[test]
+fn slip_factor_wastewater() {
+    close(
+        evaluate("design.slip_factor_wastewater", &[("Z", "1")]),
+        0.54,
+        1e-6,
+    );
+    close(
+        evaluate("design.slip_factor_wastewater", &[("Z", "2")]),
+        0.59,
+        1e-6,
+    );
+    close(
+        evaluate("design.slip_factor_wastewater", &[("Z", "3")]),
+        0.71,
+        1e-6,
+    );
+}
+
+#[test]
+fn inducer_deviation() {
+    // δ = (2 + (15 − 8)/3) · 0,5^(1/3) grados.
+    let degrees = (2.0 + (15.0 - 8.0) / 3.0) * 0.5_f64.powf(1.0 / 3.0);
+    close(
+        evaluate(
+            "design.inducer_deviation",
+            &[("beta2", "15 deg"), ("beta1", "8 deg"), ("pitch", "0.5")],
+        ),
+        degrees,
+        1e-4,
+    );
+}
+
+#[test]
+fn slip_factor_aungier() {
+    // f1 = 1, eps = 0 no corrige. γ = 1 − √(sen 23,5°)/7^0,7 = 0,82151/0,98.
+    let open = evaluate(
+        "design.slip_factor_aungier",
+        &[("beta2", "23.5 deg"), ("Z", "7"), ("eps", "0")],
+    );
+    close(open, 0.82151 / 0.98, 1e-4);
+
+    let beta = 23.5_f64.to_radians();
+    let gamma = 1.0 - (beta.sin().sqrt()) / 7.0_f64.powf(0.7);
+    let angle = 19.0_f64.to_radians() + 0.2 * beta;
+    let eps_lim = (gamma - angle.sin()) / (1.0 - angle.sin());
+    let eps = 0.9;
+    let ratio = ((eps - eps_lim) / (1.0 - eps_lim)).max(0.0);
+    let corrected = gamma * (1.0 - ratio.powf((23.5_f64 / 10.0).sqrt()));
+    close(
+        evaluate(
+            "design.slip_factor_aungier",
+            &[("beta2", "23.5 deg"), ("Z", "7"), ("eps", "0.9")],
+        ),
+        corrected,
+        1e-4,
+    );
+    assert!(corrected < open);
+    assert!(eps > eps_lim);
+}
+
+#[test]
+fn slip_factor_backstrom() {
+    // ε queda en 0,5. sol = 7·(1−0,5)/(2π sen 30°). γ = 1 − 1/(1 + 5·sol·√sen 30°).
+    let sin_beta = 30.0_f64.to_radians().sin();
+    let solidity = 7.0 * (1.0 - 0.5) / (2.0 * std::f64::consts::PI * sin_beta);
+    let gamma = 1.0 - 1.0 / (1.0 + 5.0 * solidity * sin_beta.sqrt());
+    close(
+        evaluate(
+            "design.slip_factor_backstrom",
+            &[("beta2", "30 deg"), ("Z", "7"), ("eps", "0.2")],
+        ),
+        gamma,
+        1e-4,
+    );
+    let wider = evaluate(
+        "design.slip_factor_backstrom",
+        &[("beta2", "30 deg"), ("Z", "7"), ("eps", "0.8")],
+    );
+    assert!(wider < gamma);
+}
+
+#[test]
+fn slip_factor_pfleiderer() {
+    // a = 0,65, β2 = 30°, Z = 6, eps = 0,4, φ = 0,12, τ = 1,05.
+    let beta = 30.0_f64.to_radians();
+    let psi = 0.65 * (1.0 + 30.0 / 60.0);
+    let p = 2.0 * psi / (6.0 * (1.0 - 0.4 * 0.4));
+    let k = 1.0 / (1.0 + p);
+    let gamma = k + (1.0 - k) * 1.05 * 0.12 / beta.tan();
+    close(
+        evaluate(
+            "design.slip_factor_pfleiderer",
+            &[
+                ("beta2", "30 deg"),
+                ("Z", "6"),
+                ("eps", "0.4"),
+                ("phi", "0.12"),
+                ("tau", "1.05"),
+                ("a", "0.65"),
+            ],
+        ),
+        gamma,
+        1e-4,
+    );
+}
+
+#[test]
+fn slip_factor_pfleiderer_meridional() {
+    // En una línea radial plana S_star = 1 - eps^2 coincide con slip_factor_pfleiderer.
+    let radial = evaluate(
+        "design.slip_factor_pfleiderer",
+        &[
+            ("beta2", "30 deg"),
+            ("Z", "6"),
+            ("eps", "0.4"),
+            ("phi", "0.12"),
+            ("tau", "1.05"),
+            ("a", "0.65"),
+        ],
+    );
+    let flat = evaluate(
+        "design.slip_factor_pfleiderer_meridional",
+        &[
+            ("beta2", "30 deg"),
+            ("Z", "6"),
+            ("S_star", "0.84"),
+            ("phi", "0.12"),
+            ("tau", "1.05"),
+            ("a", "0.65"),
+        ],
+    );
+    close(flat, radial, 1e-12);
+    // Un momento estático mayor (línea de corriente curva / mixta, S_star > 1) sube γ.
+    let mixed = evaluate(
+        "design.slip_factor_pfleiderer_meridional",
+        &[
+            ("beta2", "30 deg"),
+            ("Z", "6"),
+            ("S_star", "1.15"),
+            ("phi", "0.12"),
+            ("tau", "1.05"),
+            ("a", "0.65"),
+        ],
+    );
+    assert!(mixed > flat);
 }
 
 #[test]
@@ -1445,6 +1611,94 @@ fn impeller_shock_loss() {
         ),
         // 0,3·(8/40)²
         0.012,
+        1e-9,
+    );
+}
+
+#[test]
+fn hydraulic_efficiency_ratio() {
+    // Máximo en q* = 0,9. En el diseño, 1 − 0,6·0,1² − 0,25·0,1³.
+    close(
+        evaluate("design.hydraulic_efficiency_ratio", &[("q", "0.9")]),
+        1.0,
+        1e-12,
+    );
+    close(
+        evaluate("design.hydraulic_efficiency_ratio", &[("q", "1")]),
+        0.99375,
+        1e-12,
+    );
+}
+
+#[test]
+fn volute_deceleration_loss() {
+    close(
+        evaluate("design.volute_deceleration_loss", &[("x", "0.87")]),
+        0.0,
+        1e-15,
+    );
+    close(
+        evaluate("design.volute_deceleration_loss", &[("x", "1")]),
+        0.63 * 0.13_f64.powi(2),
+        1e-12,
+    );
+}
+
+#[test]
+fn curve_volumetric_efficiency() {
+    close(
+        evaluate(
+            "design.curve_volumetric_efficiency",
+            &[("q", "1"), ("eta_v", "0.96")],
+        ),
+        0.96,
+        1e-12,
+    );
+    // Qsp/Qd = 1/0,96 − 1. A mitad de caudal, ηv = 0,5/(0,5 + Qsp/Qd).
+    close(
+        evaluate(
+            "design.curve_volumetric_efficiency",
+            &[("q", "0.5"), ("eta_v", "0.96")],
+        ),
+        0.5 / (0.5 + 1.0 / 0.96 - 1.0),
+        1e-12,
+    );
+}
+
+#[test]
+fn inlet_recirculation_coefficient() {
+    close(
+        evaluate(
+            "design.inlet_recirculation_coefficient",
+            &[("q", "0.6"), ("onset", "0.6")],
+        ),
+        0.0,
+        1e-15,
+    );
+    close(
+        evaluate(
+            "design.inlet_recirculation_coefficient",
+            &[("q", "0"), ("onset", "0.5")],
+        ),
+        0.21,
+        1e-12,
+    );
+}
+
+#[test]
+fn inlet_recirculation_power() {
+    // 0,21·1000·10³·0,05²/2
+    close(
+        evaluate(
+            "design.inlet_recirculation_power",
+            &[
+                ("k", "0.21"),
+                ("rho", "1000 kg/m3"),
+                ("u1", "10 m/s"),
+                ("r1", "0.05 m"),
+            ],
+        ),
+        262.5,
         1e-9,
     );
 }

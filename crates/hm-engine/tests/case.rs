@@ -1,3 +1,5 @@
+use hm_design::ImpellerKind;
+use hm_design::geometry::BladeAbscissa;
 use hm_engine::{
     CaseField, DensitySource, Entered, FluidKind, Intake, MANUAL_PARAMS, PARAM_SPECS,
     case_from_project,
@@ -41,6 +43,16 @@ fn case_from_project_reads_every_manual_option() {
         ("volute_channels", "2"),
         ("volute_wrap_deg", "150 deg"),
         ("incidence_deg", "3 deg"),
+        ("beta_bow1_hub_deg", "5 deg"),
+        ("beta_bow2_hub_deg", "-3 deg"),
+        ("beta_bow1_shroud_deg", "4 deg"),
+        ("beta_bow2_shroud_deg", "2 deg"),
+        ("beta_hold1", "0.08"),
+        ("beta_hold2", "0.05"),
+        ("blade_thickness_hub", "8 mm"),
+        ("blade_thickness_shroud", "6 mm"),
+        ("draft_angle_deg", "1 deg"),
+        ("outlet_hub_radius", "95 mm"),
     ] {
         set(&mut project, name, value);
     }
@@ -66,6 +78,16 @@ fn case_from_project_reads_every_manual_option() {
         ("volute_channels", 2.0),
         ("volute_wrap_deg", 150.0),
         ("incidence_deg", 3.0),
+        ("beta_bow1_hub_deg", 5.0),
+        ("beta_bow2_hub_deg", -3.0),
+        ("beta_bow1_shroud_deg", 4.0),
+        ("beta_bow2_shroud_deg", 2.0),
+        ("beta_hold1", 0.08),
+        ("beta_hold2", 0.05),
+        ("blade_thickness_hub", 0.008),
+        ("blade_thickness_shroud", 0.006),
+        ("draft_angle_deg", 1.0),
+        ("outlet_hub_radius", 0.095),
     ] {
         let param = MANUAL_PARAMS
             .iter()
@@ -78,6 +100,49 @@ fn case_from_project_reads_every_manual_option() {
             "{name}: {actual} frente a {expected}"
         );
     }
+}
+
+#[test]
+fn the_beta_abscissa_is_read_from_design_and_rejects_unknown_tokens() {
+    let mut project = project();
+    assert_eq!(
+        case_from_project(&project).unwrap().design.beta_abscissa,
+        None
+    );
+    for (token, expected) in [
+        ("radius", BladeAbscissa::Radius),
+        ("arc", BladeAbscissa::Arc),
+        ("conformal", BladeAbscissa::Conformal),
+    ] {
+        project.design.beta_abscissa = token.to_string();
+        assert_eq!(
+            case_from_project(&project).unwrap().design.beta_abscissa,
+            Some(expected),
+            "{token}"
+        );
+    }
+    project.design.beta_abscissa = "spiral".to_string();
+    let error = case_from_project(&project).unwrap_err();
+    assert_eq!(error.field(), Some(CaseField::Param("beta_abscissa")));
+    assert_eq!(error.code(), Some("HM-PROJ-033"));
+}
+
+#[test]
+fn the_impeller_kind_is_read_from_design() {
+    let mut project = project();
+    assert_eq!(
+        case_from_project(&project).unwrap().design.impeller_kind(),
+        ImpellerKind::Radial
+    );
+    project.design.impeller = "semi_axial".to_string();
+    assert_eq!(
+        case_from_project(&project).unwrap().design.impeller_kind(),
+        ImpellerKind::SemiAxial
+    );
+    project.design.impeller = "axial".to_string();
+    let error = case_from_project(&project).unwrap_err();
+    assert_eq!(error.field(), Some(CaseField::Param("impeller")));
+    assert_eq!(error.code(), Some("HM-PROJ-034"));
 }
 
 #[test]
@@ -471,6 +536,31 @@ fn an_angle_with_the_wrong_unit_says_deg() {
 }
 
 #[test]
+fn inlet_criteria_round_trip_and_an_old_project_omits_them() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../hm-project/tests/fixtures/end_suction_v0.10.hmf");
+    let old = Project::load(&path).unwrap();
+    for name in ["radial_inlet", "nss", "cm_ratio"] {
+        assert!(!old.params.contains_key(name), "{name}");
+    }
+    assert!(!hm_engine::audit(&old).has_errors());
+
+    let mut project = project();
+    set(&mut project, "nss", "180");
+    set(&mut project, "cm_ratio", "0.8");
+    set(&mut project, "radial_inlet", "1");
+    let case = case_from_project(&project).unwrap();
+    assert!((case.design.suction_specific_speed.unwrap() - 180.0).abs() < 1e-9);
+    assert!((case.design.meridional_ratio.unwrap() - 0.8).abs() < 1e-9);
+    assert!(case.design.radial_inlet);
+
+    let plain = case_from_project(&self::project()).unwrap();
+    assert_eq!(plain.design.suction_specific_speed, None);
+    assert_eq!(plain.design.meridional_ratio, None);
+    assert!(!plain.design.radial_inlet);
+}
+
+#[test]
 fn bow_params_reach_the_design_options() {
     let mut project = project();
     set(&mut project, "beta_bow1_deg", "6 deg");
@@ -511,7 +601,7 @@ fn bow_with_a_wrong_unit_names_its_parameter() {
 #[test]
 fn a_project_without_bow_loads_and_saves_without_the_field() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../hm-project/tests/fixtures/end_suction_v0.9.hmf");
+        .join("../hm-project/tests/fixtures/end_suction_v0.10.hmf");
     let project = Project::load(&path).unwrap();
     assert!(!project.params.contains_key("beta_bow1_deg"));
     let text = project.to_toml().unwrap();
@@ -532,6 +622,107 @@ fn design_edits_show_only_a_set_bow() {
     let edits = hm_engine::design_edits(&project);
     assert_eq!(edits.beta_bow1, "6 deg");
     assert_eq!(edits.beta_bow2, "");
+}
+
+#[test]
+fn the_blade_handles_are_shown_written_and_read_back() {
+    let mut project = project();
+    let empty = hm_engine::design_edits(&project);
+    for text in [
+        &empty.beta_bow1_hub,
+        &empty.beta_bow2_hub,
+        &empty.beta_bow1_shroud,
+        &empty.beta_bow2_shroud,
+        &empty.beta_hold1,
+        &empty.beta_hold2,
+        &empty.thickness_hub,
+        &empty.thickness_shroud,
+        &empty.draft_angle,
+        &empty.outlet_hub_radius,
+    ] {
+        assert!(text.is_empty());
+    }
+
+    for (name, value) in [
+        ("beta_bow1_hub_deg", "5 deg"),
+        ("beta_bow2_hub_deg", "-3 deg"),
+        ("beta_bow1_shroud_deg", "4 deg"),
+        ("beta_bow2_shroud_deg", "2 deg"),
+        ("beta_hold1", "0.08"),
+        ("beta_hold2", "0.05"),
+        ("blade_thickness_hub", "8 mm"),
+        ("blade_thickness_shroud", "6 mm"),
+        ("draft_angle_deg", "1 deg"),
+        ("outlet_hub_radius", "95 mm"),
+    ] {
+        set(&mut project, name, value);
+    }
+    let edits = hm_engine::design_edits(&project);
+    assert_eq!(edits.beta_bow1_hub, "5 deg");
+    assert_eq!(edits.beta_bow2_shroud, "2 deg");
+    assert_eq!(edits.beta_hold1, "0.08");
+    assert_eq!(edits.thickness_hub, "8 mm");
+    assert_eq!(edits.draft_angle, "1 deg");
+    assert_eq!(edits.outlet_hub_radius, "95 mm");
+
+    let options = hm_engine::edited_options(Some(&project), &edits).unwrap();
+    assert_eq!(options.beta_bow1_hub_deg, Some(5.0));
+    assert_eq!(options.beta_bow2_hub_deg, Some(-3.0));
+    assert_eq!(options.beta_bow1_shroud_deg, Some(4.0));
+    assert_eq!(options.beta_bow2_shroud_deg, Some(2.0));
+    assert_eq!(options.beta_hold1, Some(0.08));
+    assert_eq!(options.beta_hold2, Some(0.05));
+    assert_eq!(options.blade_thickness_hub, Some(0.008));
+    assert_eq!(options.blade_thickness_shroud, Some(0.006));
+    assert_eq!(options.draft_angle_deg, Some(1.0));
+    assert_eq!(options.outlet_hub_radius, Some(0.095));
+}
+
+#[test]
+fn the_beta_abscissa_is_shown_and_written_from_the_window() {
+    let mut project = project();
+    assert_eq!(hm_engine::design_edits(&project).beta_abscissa, "");
+    project.design.beta_abscissa = "conformal".to_string();
+    let mut edits = hm_engine::design_edits(&project);
+    assert_eq!(edits.beta_abscissa, "conformal");
+    let options = hm_engine::edited_options(Some(&project), &edits).unwrap();
+    assert_eq!(options.beta_abscissa, Some(BladeAbscissa::Conformal));
+
+    edits.beta_abscissa.clear();
+    let options = hm_engine::edited_options(Some(&project), &edits).unwrap();
+    assert_eq!(options.beta_abscissa, None);
+}
+
+#[test]
+fn the_impeller_kind_is_shown_and_written_from_the_window() {
+    let mut project = project();
+    assert_eq!(hm_engine::design_edits(&project).impeller, "");
+    project.design.impeller = "semi_axial".to_string();
+    let mut edits = hm_engine::design_edits(&project);
+    assert_eq!(edits.impeller, "semi_axial");
+    let options = hm_engine::edited_options(Some(&project), &edits).unwrap();
+    assert_eq!(options.impeller_kind(), ImpellerKind::SemiAxial);
+
+    edits.impeller = "radial".to_string();
+    let options = hm_engine::edited_options(Some(&project), &edits).unwrap();
+    assert_eq!(options.impeller_kind(), ImpellerKind::Radial);
+}
+
+#[test]
+fn a_written_zero_in_a_blade_handle_is_a_value_not_an_absence() {
+    let mut project = project();
+    set(&mut project, "beta_bow1_hub_deg", "0 deg");
+    set(&mut project, "draft_angle_deg", "0 deg");
+
+    let case = case_from_project(&project).unwrap();
+    assert_eq!(case.design.beta_bow1_hub_deg, Some(0.0));
+    assert_eq!(case.design.draft_angle_deg, Some(0.0));
+    assert_eq!(case.design.beta_bow2_hub_deg, None);
+
+    let edits = hm_engine::design_edits(&project);
+    assert_eq!(edits.beta_bow1_hub, "0 deg");
+    assert_eq!(edits.beta_bow2_hub, "");
+    assert_eq!(edits.draft_angle, "0 deg");
 }
 
 #[test]

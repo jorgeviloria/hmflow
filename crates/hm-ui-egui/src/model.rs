@@ -437,7 +437,7 @@ fn case_from_inputs(inputs: &Inputs, basis: &Basis) -> Result<Case, FieldErrors>
 }
 
 /// Lo que las cajas piden del diseño, además del punto.
-fn edits_from(inputs: &Inputs) -> Result<DesignEdits, (Field, String)> {
+fn edits_from(inputs: &Inputs, project: Option<&Project>) -> Result<DesignEdits, (Field, String)> {
     Ok(DesignEdits {
         casing: inputs
             .casing
@@ -464,11 +464,12 @@ fn edits_from(inputs: &Inputs) -> Result<DesignEdits, (Field, String)> {
         outlet_width: inputs.outlet_width.clone(),
         beta_abscissa: inputs.beta_abscissa.clone(),
         impeller: inputs.impeller.clone(),
+        ..project.map(design_edits).unwrap_or_default()
     })
 }
 
 fn read_design(inputs: &Inputs, basis: &Basis, errors: &mut FieldErrors) -> Option<DesignOptions> {
-    let read = edits_from(inputs).and_then(|edits| {
+    let read = edits_from(inputs, basis.project.as_ref()).and_then(|edits| {
         edited_options(basis.project.as_ref(), &edits)
             .map_err(|error| engine_error_field(error, !inputs.eta_m.trim().is_empty()))
     });
@@ -1074,7 +1075,7 @@ fn build_design(
     if let Some(message) = stage_failure(&analysis) {
         return Err(message);
     }
-    let edits = edits_from(&inputs).map_err(|(_, message)| message)?;
+    let edits = edits_from(&inputs, previous).map_err(|(_, message)| message)?;
     match previous {
         None => {
             let project = match &edits.casing {
@@ -1174,7 +1175,7 @@ pub fn reselect_project(inputs: &Inputs, basis: &Basis) -> Result<Reselected, St
     let Some(project) = &basis.project else {
         return Err("solo se reelige en un proyecto guardado".to_string());
     };
-    let edits = edits_from(inputs).map_err(|(_, message)| message)?;
+    let edits = edits_from(inputs, Some(project)).map_err(|(_, message)| message)?;
     let inputs = with_locked_eta_m(inputs, basis);
     let mut case = case_from_inputs(&inputs, basis).map_err(|errors| field_failure(&errors))?;
     case.design = reselected_options(project, &edits).map_err(|error| engine_failure(&error))?;
@@ -2511,6 +2512,29 @@ mod tests {
         let window = super::compute(&inputs, &opened.basis).unwrap();
 
         assert_eq!(window.result.selection.blade_count, 6);
+    }
+
+    #[test]
+    fn edits_keep_design_fields_without_input_boxes() {
+        let (mut project, opened) = opened_with_selections();
+        let mut sections = hm_project::BladeSections::default();
+        sections.angles[2].wrap = "95 deg".into();
+        project.blade_sections = Some(sections);
+        project.blade_edges = Some(Default::default());
+        project.design.blade_setup.shockless_ratio = Some(0.95);
+        project.params.insert(
+            "eye_diameter".into(),
+            Param::Locked {
+                value: "80 mm".into(),
+            },
+        );
+
+        let edits = super::edits_from(&opened.inputs, Some(&project)).unwrap();
+
+        assert_eq!(edits.blade_sections, project.blade_sections);
+        assert_eq!(edits.blade_edges, project.blade_edges);
+        assert_eq!(edits.blade_setup, project.design.blade_setup);
+        assert_eq!(edits.eye_diameter, "80 mm");
     }
 
     #[test]

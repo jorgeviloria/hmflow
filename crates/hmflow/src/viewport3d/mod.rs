@@ -403,7 +403,7 @@ pub(crate) fn show(
             }
         }
         if view.show_axes {
-            draw_cfturbo_axes(ui, &painter, view.cad_scene, view.mesh, &project);
+            draw_coordinate_axes(ui, &painter, view.cad_scene, view.mesh, &project);
         }
     }
 
@@ -442,7 +442,7 @@ pub(crate) fn show(
 }
 
 /// Tríada de ejes cartesianos compacta en el origen (0, 0, 0) con flechas y etiquetas X, Y, Z.
-fn draw_cfturbo_axes(
+fn draw_coordinate_axes(
     ui: &egui::Ui,
     painter: &egui::Painter,
     cad_scene: Option<&Arc<CadScene>>,

@@ -9,7 +9,13 @@ $ hmflow-cli recalc v0.2.hmf
         sugerencia: Aumenta k3 o déjalo sin fijar para que tome el valor de Gülich.
 [Info] HM-DES-052: ángulo de flujo a la entrada β1' = atan(cm0/u1) = 7.5°, fuera de 12..17°. Esa banda es la recomendación de aspiración del manual público; no es una ecuación de Gülich
         sugerencia: No redimensiona el ojo. Para moverlo fija c0, cm0, J o nss.
+[Warning] HM-DES-056: bloqueo de álabe elevado en entrada media: 30.5 % > 25 % (pérdidas de entrada/salida y riesgo de cavitación)
+        sugerencia: Revisa el espesor del álabe, el diámetro de entrada o Z.
 [Info] HM-DES-006: NPSHa supera el necesario (Gülich 2020, tabla 6.2) en al menos 9.74 m en la región preferente (0.7..1.2 Qd)
+[Warning] HM-DES-055: solape excesivo Z·Δθ/(2π) = 2.34 (medio 2.34) por encima de 2.29 para nq = 30.5: pérdidas elevadas por fricción en el canal
+        sugerencia: Reduce el envolvimiento Δφ o el número de álabes Z.
+[Warning] HM-DES-060: distribución de carga B'(M) desfavorable (deceleración estimada en succión w_SS,máx/w2 = 3.01, objetivo ≤ 1,60)
+        sugerencia: Suaviza la distribución de β(M) o usa el modo inverso (x, B') para equilibrar la carga del álabe.
 [Warning] HM-DES-013: `phi`, `c0`, `cm0`, `J` no coinciden con la selección del motor para nq = 30.47; puede venir de otro punto de operación
         sugerencia: Usa `hmflow-cli recalc --reselect <archivo>` para volver a la selección del motor en este punto, o márcalas como locked si son decisiones tuyas.
   `eta_v_fixed` no estaba en el proyecto; se usó 0

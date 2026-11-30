@@ -1435,22 +1435,6 @@ impl egui_wgpu::CallbackTrait for SceneCallback {
     }
 }
 
-const UNIFORMS_WGSL: &str = r#"
-struct Uniforms {
-    view_proj: mat4x4<f32>,
-    camera: vec4<f32>,
-    viewport: vec4<f32>,
-    highlight: vec4<u32>,
-    visible_bits: array<vec4<u32>, 2>,
-    blade_bits: vec4<u32>,
-    passage_meta: vec4<f32>,
-    clip_plane: vec4<f32>,
-    visual_flags: vec4<f32>,
-    passage_bins: array<vec4<f32>, 64>,
-};
-@group(0) @binding(0) var<uniform> uniforms: Uniforms;
-"#;
-
 const CAD_SHADER: &str = r#"
 struct Uniforms {
     view_proj: mat4x4<f32>,
@@ -2057,6 +2041,3 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     return vec4<f32>(input.color.rgb * shade, input.color.a);
 }
 "#;
-
-#[allow(dead_code)]
-const _KEEP_UNIFORMS_DOC: &str = UNIFORMS_WGSL;

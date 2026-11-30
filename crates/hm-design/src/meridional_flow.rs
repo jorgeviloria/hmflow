@@ -227,10 +227,7 @@ fn streamline_profiles(
             let leading_index = grid.upstream_stations;
             let origin = s_mm[leading_index];
             s_mm.iter_mut().for_each(|s| *s -= origin);
-            let cp = cm
-                .iter()
-                .map(|v| 1.0 - (v / v_ref).powi(2))
-                .collect();
+            let cp = cm.iter().map(|v| 1.0 - (v / v_ref).powi(2)).collect();
             StreamlineProfile {
                 flow_fraction: fraction,
                 s_mm,
@@ -482,8 +479,13 @@ fn potential_flow(
                 let b1 = sample_five(&beta1_by_fiber, flow_mid);
                 let b2 = sample_five(&beta2_by_fiber, flow_mid);
                 let beta = b1 + progress * (b2 - b1);
-                let tau =
-                    crate::blockage_factor(result.blockage_mode, blades, thickness, 2.0 * r_m, beta);
+                let tau = crate::blockage_factor(
+                    result.blockage_mode,
+                    blades,
+                    thickness,
+                    2.0 * r_m,
+                    beta,
+                );
                 let gross =
                     station.cumulative_geometric_area[i + 1] - station.cumulative_geometric_area[i];
                 open += gross / tau;
@@ -695,10 +697,8 @@ fn section_triangles(
     let first = &stations[0];
     let last_index = stations.len() - 1;
     let last = &stations[last_index];
-    let gross_cm_area_in =
-        result.qth.si / *first.cumulative_geometric_area.last().unwrap_or(&1.0);
-    let gross_cm_area_out =
-        result.qth.si / *last.cumulative_geometric_area.last().unwrap_or(&1.0);
+    let gross_cm_area_in = result.qth.si / *first.cumulative_geometric_area.last().unwrap_or(&1.0);
+    let gross_cm_area_out = result.qth.si / *last.cumulative_geometric_area.last().unwrap_or(&1.0);
     let incidence_deg = result.inlet_mean.incidence.to_degrees();
 
     // Desmoldeo con la altura meridional real de cada borde: Δe_LE = b_LE·tan δ y Δe_TE = b_TE·tan δ.
@@ -708,8 +708,7 @@ fn section_triangles(
         let tan_d = delta_deg.to_radians().tan();
         let edge_len = |s_idx: usize| -> f64 {
             let st = &meridian.stations[s_idx];
-            (st.shroud_point[0] - st.hub_point[0])
-                .hypot(st.shroud_point[1] - st.hub_point[1])
+            (st.shroud_point[0] - st.hub_point[0]).hypot(st.shroud_point[1] - st.hub_point[1])
                 / MM_PER_M
         };
         let b_le = edge_len(0);
@@ -786,8 +785,8 @@ fn section_triangles(
 
         let cm2_gross = last.gross_meridional_at(s2).unwrap_or(gross_cm_area_out);
         let static_moment = streamline_static_moment_m2(meridian, stations, fraction);
-        let s_star = (static_moment > 1.0e-12 && r2 > 1.0e-6)
-            .then_some(2.0 * static_moment / (r2 * r2));
+        let s_star =
+            (static_moment > 1.0e-12 && r2 > 1.0e-6).then_some(2.0 * static_moment / (r2 * r2));
         let shared = SpanShared {
             context: &result.slip_context,
             blade_count: blades,
@@ -892,14 +891,19 @@ mod tests {
             );
             assert!(profile.s_mm[profile.leading_index].abs() < 1e-9);
             assert!(profile.s_mm.windows(2).all(|p| p[1] > p[0]));
-            assert!(profile.s_mm[0] < 0.0 && profile.s_mm[n - 1] > profile.s_mm[profile.trailing_index]);
+            assert!(
+                profile.s_mm[0] < 0.0 && profile.s_mm[n - 1] > profile.s_mm[profile.trailing_index]
+            );
             assert!(profile.cm.iter().all(|v| v.is_finite() && *v > 0.0));
         }
         // La línea media del álabe conserva el orden de magnitud de cm.
         let mid = &potential.profiles[2];
         let expected = potential.stations[0].cm;
         let at_le = mid.cm[mid.leading_index];
-        assert!((at_le / expected - 1.0).abs() < 0.5, "{at_le} vs {expected}");
+        assert!(
+            (at_le / expected - 1.0).abs() < 0.5,
+            "{at_le} vs {expected}"
+        );
     }
 
     #[test]
@@ -908,7 +912,8 @@ mod tests {
         let semi_model = meridional_model_with(&semi, &MeridianEdits::default()).unwrap();
         let semi_channel = semi_model.blade_meridian();
         let semi_grid = semi_channel.extended_potential_grid(POTENTIAL_CELLS);
-        let semi_down = semi_grid.total_stations - semi_grid.upstream_stations - semi_grid.blade_stations;
+        let semi_down =
+            semi_grid.total_stations - semi_grid.upstream_stations - semi_grid.blade_stations;
         assert_eq!(semi_down, 12);
 
         let semi_base = meridional_flow(&semi, &semi_channel).unwrap();

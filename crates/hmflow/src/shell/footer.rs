@@ -51,19 +51,15 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
         .show(ui, |ui| {
             ui.horizontal_centered(|ui| {
                 let (dot_rect, _) = ui.allocate_exact_size(vec2(8.0, 8.0), egui::Sense::hover());
-                ui.painter().circle_filled(dot_rect.center(), 3.5, dot_color);
+                ui.painter()
+                    .circle_filled(dot_rect.center(), 3.5, dot_color);
                 ui.add_space(2.0);
 
-                let status_btn = egui::Button::new(
-                    RichText::new(&text).size(10.0).color(text_color),
-                )
-                .frame(false);
+                let status_btn =
+                    egui::Button::new(RichText::new(&text).size(10.0).color(text_color))
+                        .frame(false);
                 let resp = ui.add(status_btn);
-                if clickable_diag
-                    && resp
-                        .on_hover_text("Abrir panel de diagnósticos")
-                        .clicked()
-                {
+                if clickable_diag && resp.on_hover_text("Abrir panel de diagnósticos").clicked() {
                     app.command("Diagnósticos");
                 }
 
@@ -71,17 +67,22 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
                     ui.spacing_mut().item_spacing.x = 10.0;
                     if ui
                         .add(
-                            egui::Button::new(
-                                RichText::new("⌘K").size(9.5).color(t.text_weak),
-                            )
-                            .frame(false),
+                            egui::Button::new(RichText::new("⌘K").size(9.5).color(t.text_weak))
+                                .frame(false),
                         )
                         .on_hover_text("Buscar comandos (⌘K)")
                         .clicked()
                     {
                         app.command("Buscar");
                     }
-                    if !app.state.last_action.is_empty() {
+                    if app.state.sketch_open {
+                        let scale = format!("{:.1} px/mm", app.state.sketch_zoom);
+                        let coordinates =
+                            app.state.sketch_cursor.map_or(scale.clone(), |[z, r]| {
+                                format!("z {z:.1} · r {r:.1} mm   |   {scale}")
+                            });
+                        ui.label(RichText::new(coordinates).size(10.0).color(t.text_weak));
+                    } else if !app.state.last_action.is_empty() {
                         ui.label(
                             RichText::new(&app.state.last_action)
                                 .size(9.5)

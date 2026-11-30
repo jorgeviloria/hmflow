@@ -175,7 +175,9 @@ pub(crate) struct OutletSection {
     pub(crate) thickness_mm: f32,
     pub(crate) pitch_mm: f32,
     /// Cantos de presión y succión ya cortados, en esta fibra.
+    #[cfg(test)]
     pub(crate) pressure_tip: Vec3,
+    #[cfg(test)]
     pub(crate) suction_tip: Vec3,
 }
 
@@ -227,12 +229,15 @@ pub(super) fn measure(
             .map(|p| p[0].distance(p[1]))
             .sum(),
         pitch_mm,
+        #[cfg(test)]
         pressure_tip: tip,
+        #[cfg(test)]
         suction_tip,
     })
 }
 
 /// Distancia de un punto a la fila de presión del álabe vecino, en mm.
+#[cfg(test)]
 pub(super) fn distance_to_row(frame: &Frame, pitch: f32, point: Vec3, row: &[Vec3]) -> Option<f32> {
     if row.len() < 2 || !(pitch.is_finite() && pitch > 0.0) {
         return None;

@@ -198,9 +198,7 @@ pub fn blade_passage_for_span(
         .thickness;
     let r_in = section.points[0].r;
     let cm_in = flow_model.stations[0].meridional_velocity_at(center);
-    let c1u = design
-        .pre_swirl
-        .map_or(0.0, |ps| ps.c1u_at(r_in, cm_in));
+    let c1u = design.pre_swirl.map_or(0.0, |ps| ps.c1u_at(r_in, cm_in));
     let stations: Vec<Station> = section
         .points
         .iter()
@@ -331,9 +329,7 @@ fn blade_passage_with_rows(
                 .thickness;
             let r_in = section.points[0].r;
             let cm_in = flow_model.stations[0].meridional_velocity_at(center);
-            let c1u = design
-                .pre_swirl
-                .map_or(0.0, |ps| ps.c1u_at(r_in, cm_in));
+            let c1u = design.pre_swirl.map_or(0.0, |ps| ps.c1u_at(r_in, cm_in));
             (
                 section
                     .points
@@ -513,21 +509,21 @@ fn solve_periodic(
     //   es esclava periódica de `(row, 0)` con desplazamiento `+Q`.
     let mut node_map = vec![[NodeKind::Dirichlet(0.0); COLS]; total_rows];
     let mut next_dof = 0usize;
-    for row in 0..total_rows {
-        if row >= r_le && row <= r_te {
-            node_map[row][0] = NodeKind::Dirichlet(0.0);
-            for col in 1..(COLS - 1) {
-                node_map[row][col] = NodeKind::Free(next_dof);
+    for (row, nodes) in node_map.iter_mut().enumerate() {
+        if (r_le..=r_te).contains(&row) {
+            nodes[0] = NodeKind::Dirichlet(0.0);
+            for node in &mut nodes[1..COLS - 1] {
+                *node = NodeKind::Free(next_dof);
                 next_dof += 1;
             }
-            node_map[row][COLS - 1] = NodeKind::Dirichlet(flow);
+            nodes[COLS - 1] = NodeKind::Dirichlet(flow);
         } else {
             let master = next_dof;
-            for col in 0..(COLS - 1) {
-                node_map[row][col] = NodeKind::Free(next_dof);
+            for node in &mut nodes[..COLS - 1] {
+                *node = NodeKind::Free(next_dof);
                 next_dof += 1;
             }
-            node_map[row][COLS - 1] = NodeKind::Periodic {
+            nodes[COLS - 1] = NodeKind::Periodic {
                 master,
                 offset: flow,
             };
@@ -1268,10 +1264,10 @@ mod tests {
         // 1) Con incidencia positiva (+4°), en la entrada (primer 15 % de la cuerda) el fluido
         //    incide sobre la cara de presión (w_PS baja) y acelera sobre la de succión (w_SS > w_PS).
         let le_check_rows = (passage.rows.len() / 6).max(2);
-        let avg_w_ss_le: f64 = passage.metrics.w_ss[1..le_check_rows].iter().sum::<f64>()
-            / (le_check_rows - 1) as f64;
-        let avg_w_ps_le: f64 = passage.metrics.w_ps[1..le_check_rows].iter().sum::<f64>()
-            / (le_check_rows - 1) as f64;
+        let avg_w_ss_le: f64 =
+            passage.metrics.w_ss[1..le_check_rows].iter().sum::<f64>() / (le_check_rows - 1) as f64;
+        let avg_w_ps_le: f64 =
+            passage.metrics.w_ps[1..le_check_rows].iter().sum::<f64>() / (le_check_rows - 1) as f64;
         assert!(
             avg_w_ss_le > avg_w_ps_le,
             "con incidencia +4° se espera pico de velocidad en succión (w_SS={avg_w_ss_le:.2} vs w_PS={avg_w_ps_le:.2} m/s)"

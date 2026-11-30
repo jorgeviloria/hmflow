@@ -81,7 +81,6 @@ pub(crate) struct MaterialEditor {
     pub view_3d: bool,
     pub cutaway: bool,
     pub mount_open: bool,
-    pub hydraulic_only: bool,
     pub profiles: MaterialProfiles,
     pub selection: Option<Selection>,
     pub mount_edit: bool,
@@ -125,7 +124,6 @@ impl MaterialEditor {
             view_3d: false,
             cutaway: false,
             mount_open: false,
-            hydraulic_only: false,
             profiles: workspace
                 .project
                 .material_profiles

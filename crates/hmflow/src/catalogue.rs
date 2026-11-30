@@ -53,6 +53,7 @@ impl Workspace {
 pub(crate) enum Tab {
     Punto,
     Rodete,
+    Meridiano,
     Voluta,
     Mecanica,
     Perdidas,
@@ -75,6 +76,7 @@ impl Tab {
         match self {
             Tab::Punto => "Punto",
             Tab::Rodete => "Rodete",
+            Tab::Meridiano => "Meridiano",
             Tab::Voluta => "Voluta",
             Tab::Mecanica => "Mecánica",
             Tab::Perdidas => "Pérdidas",
@@ -105,6 +107,69 @@ pub(crate) struct Panel {
 }
 
 use egui_phosphor::regular as i;
+
+pub(crate) const MERIDIAN_VIEWS: Panel = Panel {
+    title: "Ver",
+    buttons: &[
+        RibbonButton {
+            icon: i::WAVE_SINE,
+            label: "Canal hidráulico",
+        },
+        RibbonButton {
+            icon: i::PENCIL,
+            label: "Material 2D",
+        },
+        RibbonButton {
+            icon: i::CUBE,
+            label: "Material 3D",
+        },
+    ],
+};
+
+pub(crate) fn material_panels(view_3d: bool) -> &'static [Panel] {
+    const EDITION: Panel = Panel {
+        title: "Material",
+        buttons: &[
+            RibbonButton {
+                icon: i::CHECK,
+                label: "Aplicar material",
+            },
+            RibbonButton {
+                icon: i::X,
+                label: "Cancelar material",
+            },
+        ],
+    };
+    if view_3d {
+        &[
+            Panel {
+                title: "Vista 3D",
+                buttons: &[RibbonButton {
+                    icon: i::CUBE,
+                    label: "En corte",
+                }],
+            },
+            EDITION,
+        ]
+    } else {
+        &[
+            Panel {
+                title: "Vista 2D",
+                buttons: &[
+                    RibbonButton {
+                        icon: i::CORNERS_OUT,
+                        label: "Ajustar",
+                    },
+                    RibbonButton {
+                        icon: i::GRID_FOUR,
+                        label: "Ajuste · 1 mm",
+                    },
+                ],
+            },
+            EDITION,
+        ]
+    }
+}
 
 pub(crate) fn panels(tab: Tab) -> &'static [Panel] {
     match tab {
@@ -148,6 +213,38 @@ pub(crate) fn panels(tab: Tab) -> &'static [Panel] {
                     RibbonButton {
                         icon: i::FILE_TEXT,
                         label: "Informe",
+                    },
+                ],
+            },
+        ],
+        Tab::Meridiano => &[
+            Panel {
+                title: "Vista del croquis",
+                buttons: &[
+                    RibbonButton {
+                        icon: i::CORNERS_OUT,
+                        label: "Ajustar",
+                    },
+                    RibbonButton {
+                        icon: i::GRID_FOUR,
+                        label: "Rejilla",
+                    },
+                ],
+            },
+            Panel {
+                title: "Meridiano",
+                buttons: &[
+                    RibbonButton {
+                        icon: i::CUBE,
+                        label: "Aplicar y ver 3D",
+                    },
+                    RibbonButton {
+                        icon: i::ARROW_RIGHT,
+                        label: "Aplicar e ir a álabes",
+                    },
+                    RibbonButton {
+                        icon: i::X,
+                        label: "Cancelar croquis",
                     },
                 ],
             },

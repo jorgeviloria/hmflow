@@ -31,7 +31,7 @@ fn main() -> eframe::Result {
         options,
         Box::new(|cc| {
             kit::theme::install(&cc.egui_ctx);
-            Ok(Box::new(app::App::new(cc)))
+            Ok(Box::new(app::App::new()))
         }),
     )
 }

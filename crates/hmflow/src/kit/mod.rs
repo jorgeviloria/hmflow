@@ -1,6 +1,6 @@
 //! Tokens, tema y widgets propios de HMFlow.
 //!
-//! La identidad es Meridian. Ningún valor sale del kit de SolidCraft.
+//! La identidad visual de HMFlow es Meridian.
 
 pub(crate) mod glyphs;
 pub(crate) mod theme;

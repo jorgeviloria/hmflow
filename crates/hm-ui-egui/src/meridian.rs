@@ -20,7 +20,7 @@ use crate::meridian_segments::{Dimension, NodeDimensions};
 use crate::model::Outcome;
 use crate::theme::{self, Palette};
 
-/// Color de cada curva del corte, los de CFturbo: tapa delantera en verde,
+/// Color de cada curva del corte, tapa delantera en verde,
 /// cubo en azul y los bordes en negro y gris oscuro. Una curva sin color
 /// asignado se dibuja igual, en gris: no desaparece.
 pub(super) fn meridian_color(p: &Palette, name: &str) -> Color32 {
@@ -72,7 +72,7 @@ struct Dimensioning {
     texts: Vec<([f64; 2], String, bool, Option<Dimension>)>,
 }
 
-/// Cotas al estilo de CFturbo (todas en mm). Las líneas de referencia llevan el
+/// Cotas en milímetros. Las líneas de referencia llevan el
 /// nombre del diámetro: dS la de la tapa delantera a la entrada, dH la del cubo
 /// y d2 la de la salida, más el eje. Del punto seleccionado `at`, su z desde
 /// el borde de ataque, con la línea de cota bajo el eje, y su r desde el eje,
@@ -301,7 +301,7 @@ pub(super) fn meridian_view(
     }
 }
 
-/// La chincheta de CFturbo: blanca con contorno gris, la punta de la aguja en
+/// El marcador de control: blanca con contorno gris, la punta de la aguja en
 /// `tip` y la cabeza arriba a la derecha. Se dibuja en píxeles, así que no
 /// cambia de tamaño al acercar o alejar el dibujo.
 fn draw_pin(plot_ui: &mut egui_plot::PlotUi<'_>, tip: [f64; 2]) {
@@ -507,7 +507,7 @@ fn summary(model: &MeridionalModel, edits: &MeridianEdits) -> String {
     )
 }
 
-/// Dibuja el corte con el aspecto de CFturbo y deja agarrar y arrastrar los
+/// Dibuja el corte y permite agarrar y arrastrar los
 /// puntos. Devuelve si cambió algo.
 fn draw_section(
     plot_ui: &mut egui_plot::PlotUi<'_>,
@@ -1694,7 +1694,7 @@ fn nearest_on(polyline: &[[f64; 2]], c: [f64; 2]) -> ([f64; 2], f64) {
 
 /// `count` círculos de área, centro y radio, del plano de entrada a la salida,
 /// con los dos extremos incluidos (Gülich, p. 417; igual que el editor de
-/// CFturbo): el centro está en la cuerda de tapa a tapa de la estación, a igual
+/// ): el centro está en la cuerda de tapa a tapa de la estación, a igual
 /// distancia de las dos, y el radio es esa distancia, así que cada círculo es
 /// tangente a la tapa delantera y a la trasera. Van desde donde arrancan las
 /// dos tapas: el borde de ataque no los recorta (su círculo es
@@ -1716,7 +1716,7 @@ fn area_circles(model: &MeridionalModel, count: usize) -> Vec<([f64; 2], f64)> {
 }
 
 /// El círculo del borde de ataque: el inscrito en la estación que une sus dos
-/// extremos, tangente a las dos tapas. Es el que CFturbo marca en rojo.
+/// extremos, tangente a las dos tapas. Se marca en rojo.
 fn edge_circle(model: &MeridionalModel) -> Option<([f64; 2], f64)> {
     inscribed(model, model.channel().first()?)
 }

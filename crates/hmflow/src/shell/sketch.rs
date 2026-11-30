@@ -1,7 +1,7 @@
 //! Croquis del meridiano: el espacio de trabajo para editar el perfil.
 
 use eframe::egui;
-use egui::{Color32, FontId, Margin, RichText, Sense, Stroke, Vec2, pos2, vec2};
+use egui::{FontId, Margin, RichText, Sense, Stroke, Vec2, pos2, vec2};
 use hm_design::meridian::{CENTERLINE_CONTROL, ControlPoint, MeridionalModel, Moved, Wall};
 
 use crate::app::App;
@@ -10,6 +10,7 @@ use crate::project::MeridianForm;
 use crate::state::State;
 
 const GRID_PX: f32 = 64.0;
+pub(super) const INSPECTOR_WIDTH: f32 = 322.0;
 
 pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
     let t = tokens::of(ui.ctx());
@@ -20,117 +21,9 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
         .meridian_preview
         .clone()
         .or_else(|| app.state.meridian.clone());
-    let mut apply = false;
-    let mut apply_to_blades = false;
-    let mut cancel = false;
-    let mut open_material = false;
-
-    egui::Panel::top("hmflow_sketch_toolbar")
-        .exact_size(50.0)
-        .show_separator_line(false)
-        .frame(
-            egui::Frame::new()
-                .fill(t.panel)
-                .stroke(Stroke::new(1.0, t.border))
-                .inner_margin(Margin::symmetric(12, 4)),
-        )
-        .show(ui, |ui| {
-            ui.horizontal_centered(|ui| {
-                ui.vertical(|ui| {
-                    ui.label(
-                        RichText::new("Meridiano · croquis")
-                            .size(14.0)
-                            .family(egui::FontFamily::Name(std::sync::Arc::from(
-                                "InterSemiBold",
-                            )))
-                            .color(t.text),
-                    );
-                    ui.label(
-                        RichText::new(app.state.project_name())
-                            .size(9.0)
-                            .color(t.text_weak),
-                    );
-                });
-                ui.add_space(10.0);
-                if ui
-                    .add(
-                        egui::Button::new(RichText::new("Ajustar").size(10.0).color(t.text))
-                            .fill(t.panel_alt)
-                            .stroke(Stroke::new(1.0, t.border))
-                            .corner_radius(6.0)
-                            .min_size(vec2(88.0, 28.0)),
-                    )
-                    .clicked()
-                {
-                    app.state.sketch_need_fit = true;
-                }
-                ui.checkbox(
-                    &mut app.state.sketch_grid,
-                    RichText::new("Rejilla").size(10.0).color(t.text),
-                );
-                ui.separator();
-                if let Some(cursor) = app.state.sketch_cursor {
-                    ui.label(
-                        RichText::new(format!("z {:.1} · r {:.1} mm", cursor[0], cursor[1]))
-                            .size(9.0)
-                            .color(t.text_weak),
-                    );
-                }
-                ui.label(
-                    RichText::new(format!("1 mm = {:.1} px", app.state.sketch_zoom))
-                        .size(9.0)
-                        .color(t.text_weak),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                RichText::new("Aplicar e ir a Álabes →")
-                                    .strong()
-                                    .color(Color32::WHITE),
-                            )
-                            .fill(t.accent)
-                            .corner_radius(6.0)
-                            .min_size(vec2(168.0, 30.0)),
-                        )
-                        .on_hover_text("Aplica el meridiano y continúa al Paso 3: Editor de álabes")
-                        .clicked()
-                    {
-                        apply_to_blades = true;
-                    }
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                RichText::new("Aplicar y ver 3D").size(10.5).color(t.text),
-                            )
-                            .fill(t.panel_alt)
-                            .stroke(Stroke::new(1.0, t.border))
-                            .corner_radius(6.0)
-                            .min_size(vec2(120.0, 30.0)),
-                        )
-                        .clicked()
-                    {
-                        apply = true;
-                    }
-                    if ui
-                        .add(
-                            egui::Button::new(RichText::new("Cancelar").size(10.5).color(t.text_weak))
-                                .fill(t.panel_alt)
-                                .stroke(Stroke::new(1.0, t.border))
-                                .corner_radius(6.0)
-                                .min_size(vec2(84.0, 30.0)),
-                        )
-                        .clicked()
-                    {
-                        cancel = true;
-                    }
-                });
-            });
-        });
 
     egui::Panel::right("hmflow_sketch_inspector")
-        .exact_size(322.0)
+        .exact_size(INSPECTOR_WIDTH)
         .resizable(false)
         .show_separator_line(false)
         .frame(
@@ -145,14 +38,6 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     inspector(ui, &form, model.as_ref(), app.state.sketch_selected, t);
-                    let can_switch = app.state.project.as_ref().is_some_and(|w| {
-                        w.special_rotor().is_none()
-                            && form == MeridianForm::from_project(&w.project)
-                    });
-                    open_material = ui
-                        .add_enabled(can_switch, egui::Button::new("Material del rodete"))
-                        .on_disabled_hover_text("Aplica o cancela el borrador del canal.")
-                        .clicked();
                     ui.add_space(6.0);
                     super::meridian_edit::form_fields(ui, &mut form, model.as_ref());
                     if !app.state.meridian_errors.is_empty() {
@@ -182,17 +67,7 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
 
     let changed = form != original;
     app.state.meridian_form = form;
-    if cancel {
-        app.state.close_sketch();
-    } else if open_material && !changed {
-        app.state.open_material();
-    } else if apply_to_blades {
-        if app.state.apply_meridian() {
-            app.state.open_blade_editor();
-        }
-    } else if apply {
-        app.state.apply_meridian();
-    } else if changed {
+    if changed {
         app.state.preview_meridian();
     }
 }

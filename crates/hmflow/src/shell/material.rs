@@ -16,186 +16,112 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
     else {
         return;
     };
-    let mut cancel = false;
-    let mut apply = false;
-    let mut open_channel = false;
-    let mut tool_change = false;
-    egui::Panel::bottom("material_actions")
-        .frame(egui::Frame::new().fill(t.panel).inner_margin(12))
-        .show(ui, |ui| {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let on_accent = if ui.visuals().dark_mode {
-                    t.app_bar
-                } else {
-                    egui::Color32::WHITE
-                };
-                let button = if editor.error.is_none() {
-                    egui::Button::new(RichText::new("Aplicar").strong().color(on_accent))
-                        .fill(t.accent)
-                } else {
-                    egui::Button::new("Aplicar")
-                };
-                apply = ui
-                    .add_enabled(editor.error.is_none(), button.min_size(vec2(90.0, 30.0)))
-                    .clicked();
-                cancel = ui.button("Cancelar").clicked();
-            });
-        });
-    egui::Panel::top("material_toolbar")
-        .frame(egui::Frame::new().fill(t.panel).inner_margin(12))
-        .show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("Material del rodete").heading().color(t.text));
-                ui.separator();
-                if ui
-                    .selectable_label(!editor.view_3d && editor.hydraulic_only, "Canal hidráulico")
-                    .clicked()
-                {
-                    editor.view_3d = false;
-                    editor.hydraulic_only = true;
-                }
-                if ui
-                    .selectable_label(
-                        !editor.view_3d && !editor.hydraulic_only,
-                        "Croquis de material",
-                    )
-                    .clicked()
-                {
-                    editor.view_3d = false;
-                    editor.hydraulic_only = false;
-                }
-                let update =
-                    ui.selectable_label(editor.view_3d, "Vista 3D").clicked() && !editor.view_3d;
-                editor.view_3d |= update;
-                let cut = editor.view_3d && ui.checkbox(&mut editor.cutaway, "En corte").changed();
-                if update || cut {
-                    editor.update_mesh(workspace);
-                    if update {
-                        let mesh = editor.mesh.as_ref().unwrap_or(&workspace.mesh);
-                        app.camera.frame(mesh.center, mesh.radius);
-                    }
-                }
-                if !editor.view_3d {
-                    ui.separator();
-                    if ui.button("Encuadrar").clicked() {
-                        editor.zoom = 1.0;
-                        editor.pan = egui::Vec2::ZERO;
-                        editor.fit_z = None;
-                    }
-                    if !editor.hydraulic_only {
-                        ui.checkbox(&mut editor.snap, "Ajuste · 1 mm");
-                        ui.separator();
-                        tool_change |= sketch_tools(ui, editor);
-                    }
-                }
-                if editor.error.is_some() && editor.section.is_some() {
-                    ui.weak("Última vista válida");
-                }
-            });
-        });
-
-    let mut change = tool_change;
+    let mut change = false;
     let mut focus = None;
     let narrow = ui.available_width() < 620.0;
     let panel = if narrow {
         egui::Panel::top("material_inspector").exact_size((ui.available_height() * 0.50).min(250.0))
     } else {
-        egui::Panel::right("material_inspector").exact_size(244.0)
+        egui::Panel::right("material_inspector").exact_size(super::sketch::INSPECTOR_WIDTH)
     };
     panel
-        .frame(egui::Frame::new().fill(t.panel).inner_margin(14))
+        .show_separator_line(false)
+        .frame(
+            egui::Frame::new()
+                .fill(t.panel)
+                .stroke(Stroke::new(1.0, t.border))
+                .inner_margin(14),
+        )
         .show(ui, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
-                if editor.hydraulic_only && !editor.view_3d {
-                    ui.label(RichText::new("Canal principal").strong());
-                    open_channel = ui
-                        .add_enabled(
-                            !editor.has_changes(workspace),
-                            egui::Button::new("Editar canal"),
-                        )
-                        .on_disabled_hover_text("Aplica o cancela el borrador de material.")
-                        .clicked();
+                ui.label(
+                    RichText::new("Material del rodete")
+                        .strong()
+                        .color(t.accent),
+                );
+                ui.add_space(5.0);
+                if !editor.view_3d {
+                    change |= ui.horizontal_wrapped(|ui| sketch_tools(ui, editor)).inner;
+                    ui.add_space(7.0);
+                }
+                let old_body = editor.hub;
+                ui.horizontal(|ui| {
+                    ui.selectable_value(
+                        &mut editor.hub,
+                        true,
+                        RichText::new("Cubo").color(t.copper),
+                    );
+                    ui.selectable_value(
+                        &mut editor.hub,
+                        false,
+                        RichText::new("Tapa").color(t.accent),
+                    );
+                });
+                if old_body != editor.hub {
+                    editor.selection = None;
+                    editor.mount_edit = false;
+                    editor.place_node = None;
+                    editor.dimension = None;
+                    editor.segment_drag = None;
+                    editor.note = None;
+                }
+                ui.add_space(12.0);
+                let inlet_z = if editor.hub {
+                    &mut editor.profiles.hub_inlet_z
                 } else {
-                    let old_body = editor.hub;
-                    ui.horizontal(|ui| {
-                        ui.selectable_value(
-                            &mut editor.hub,
-                            true,
-                            RichText::new("Cubo").color(t.copper),
-                        );
-                        ui.selectable_value(
-                            &mut editor.hub,
-                            false,
-                            RichText::new("Tapa").color(t.accent),
-                        );
-                    });
-                    if old_body != editor.hub {
-                        editor.selection = None;
-                        editor.mount_edit = false;
-                        editor.place_node = None;
-                        editor.dimension = None;
-                        editor.segment_drag = None;
-                        editor.note = None;
-                    }
-                    ui.add_space(12.0);
-                    let inlet_z = if editor.hub {
-                        &mut editor.profiles.hub_inlet_z
+                    &mut editor.profiles.shroud_inlet_z
+                };
+                let mut z = inlet_z.unwrap_or(0.0);
+                if coordinate(ui, "Inicio axial z", &mut z, true) {
+                    *inlet_z = (z != 0.0).then_some(z);
+                    change = true;
+                }
+                if editor.contour().is_some() {
+                    change |= contour_inspector(ui, editor, &mut focus);
+                } else {
+                    let thickness = if editor.hub {
+                        MaterialField::HubThickness
                     } else {
-                        &mut editor.profiles.shroud_inlet_z
+                        MaterialField::ShroudThickness
                     };
-                    let mut z = inlet_z.unwrap_or(0.0);
-                    if coordinate(ui, "Inicio axial z", &mut z, true) {
-                        *inlet_z = (z != 0.0).then_some(z);
-                        change = true;
-                    }
-                    if editor.contour().is_some() {
-                        change |= contour_inspector(ui, editor, &mut focus);
-                    } else {
-                        let thickness = if editor.hub {
-                            MaterialField::HubThickness
-                        } else {
-                            MaterialField::ShroudThickness
-                        };
-                        field(ui, editor, thickness, &mut change, &mut focus);
-                        if editor.hub {
-                            ui.add_space(8.0);
-                            ui.label(RichText::new("Cara trasera").color(t.text_weak));
-                            ui.horizontal_wrapped(|ui| {
-                                use hm_design::material::HubBackProfile;
-                                for (profile, label) in [
-                                    (HubBackProfile::Parallel, "Paralela"),
-                                    (HubBackProfile::Flat, "Plana"),
-                                    (HubBackProfile::Conical, "Cónica"),
-                                ] {
-                                    if ui
-                                        .selectable_value(&mut editor.hub_back, profile, label)
-                                        .changed()
-                                    {
-                                        change = true;
-                                    }
-                                }
-                            });
-                            ui.add_space(10.0);
-                            ui.toggle_value(&mut editor.mount_open, "Montaje del eje");
-                            if editor.mount_open {
-                                for field_id in HUB_FIELDS.into_iter().skip(1) {
-                                    field(ui, editor, field_id, &mut change, &mut focus);
+                    field(ui, editor, thickness, &mut change, &mut focus);
+                    if editor.hub {
+                        ui.add_space(8.0);
+                        ui.label(RichText::new("Cara trasera").color(t.text_weak));
+                        ui.horizontal_wrapped(|ui| {
+                            use hm_design::material::HubBackProfile;
+                            for (profile, label) in [
+                                (HubBackProfile::Parallel, "Paralela"),
+                                (HubBackProfile::Flat, "Plana"),
+                                (HubBackProfile::Conical, "Cónica"),
+                            ] {
+                                if ui
+                                    .selectable_value(&mut editor.hub_back, profile, label)
+                                    .changed()
+                                {
+                                    change = true;
                                 }
                             }
+                        });
+                        ui.add_space(10.0);
+                        ui.toggle_value(&mut editor.mount_open, "Montaje del eje");
+                        if editor.mount_open {
+                            for field_id in HUB_FIELDS.into_iter().skip(1) {
+                                field(ui, editor, field_id, &mut change, &mut focus);
+                            }
                         }
-                        ui.add_space(14.0);
-                        if ui
-                            .add_enabled(
-                                editor.reference.is_some(),
-                                egui::Button::new("Editar contorno"),
-                            )
-                            .clicked()
-                        {
-                            editor.set_editable(true);
-                            editor.hydraulic_only = false;
-                            editor.view_3d = false;
-                            change = true;
-                        }
+                    }
+                    ui.add_space(14.0);
+                    if ui
+                        .add_enabled(
+                            editor.reference.is_some(),
+                            egui::Button::new("Editar contorno"),
+                        )
+                        .clicked()
+                    {
+                        editor.set_editable(true);
+                        editor.view_3d = false;
+                        change = true;
                     }
                 }
                 ui.add_space(12.0);
@@ -258,13 +184,6 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
                 }
             }
         });
-    if cancel {
-        app.state.material_editor = None;
-    } else if open_channel {
-        app.state.open_meridian_sketch();
-    } else if apply && app.state.apply_material() {
-        app.frame_project();
-    }
 }
 
 fn contour_inspector(
@@ -643,20 +562,16 @@ fn draw_cut(
         font.clone(),
         t.text_weak,
     );
-    let hint = if editor.hydraulic_only {
-        "Rueda para acercar · Arrastra con botón secundario para desplazar".to_owned()
-    } else {
-        match (editor.note, cursor) {
-            (Some(note), Some([z, r])) => format!("{note}   ·   z {z:.2} mm   ·   r {r:.2} mm"),
-            (Some(note), None) => note.to_owned(),
-            (None, Some([z, r])) => {
-                format!(
-                    "{}   ·   z {z:.2} mm   ·   r {r:.2} mm",
-                    tool_prompt(editor)
-                )
-            }
-            (None, None) => tool_prompt(editor).to_owned(),
+    let hint = match (editor.note, cursor) {
+        (Some(note), Some([z, r])) => format!("{note}   ·   z {z:.2} mm   ·   r {r:.2} mm"),
+        (Some(note), None) => note.to_owned(),
+        (None, Some([z, r])) => {
+            format!(
+                "{}   ·   z {z:.2} mm   ·   r {r:.2} mm",
+                tool_prompt(editor)
+            )
         }
+        (None, None) => tool_prompt(editor).to_owned(),
     };
     painter.text(
         pos2(plot.left(), rect.bottom() - 5.0),
@@ -670,41 +585,29 @@ fn draw_cut(
         (&section.hub, editor.hub, t.copper),
         (&section.shroud, !editor.hub, t.accent),
     ] {
-        if !editor.hydraulic_only {
-            let mut polygon: Vec<_> = body.boundary().map(at).collect();
-            polygon.push(polygon[0]);
-            hatch(
-                &canvas,
-                &polygon,
-                color.gamma_multiply(if selected { 0.55 } else { 0.33 }),
-            );
-            canvas.add(egui::Shape::line(
-                polygon,
-                Stroke::new(if selected { 1.8 } else { 1.25 }, color),
-            ));
-        }
+        let mut polygon: Vec<_> = body.boundary().map(at).collect();
+        polygon.push(polygon[0]);
+        hatch(
+            &canvas,
+            &polygon,
+            color.gamma_multiply(if selected { 0.55 } else { 0.33 }),
+        );
+        canvas.add(egui::Shape::line(
+            polygon,
+            Stroke::new(if selected { 1.8 } else { 1.25 }, color),
+        ));
         canvas.add(egui::Shape::line(
             body.wall.iter().copied().map(at).collect(),
-            Stroke::new(
-                if editor.hydraulic_only { 2.0 } else { 1.15 },
-                if editor.hydraulic_only {
-                    color
-                } else {
-                    t.text_weak
-                },
-            ),
+            Stroke::new(1.15, t.text_weak),
         ));
     }
     let h = &section.hub;
     let s = &section.shroud;
-    if editor.hydraulic_only {
-        for [a, b] in [
-            [h.wall[0], s.wall[0]],
-            [*h.wall.last().unwrap(), *s.wall.last().unwrap()],
-        ] {
-            canvas.line_segment([at(a), at(b)], Stroke::new(1.0, t.text_weak));
-        }
-        return false;
+    for [a, b] in [
+        [h.wall[0], s.wall[0]],
+        [*h.wall.last().unwrap(), *s.wall.last().unwrap()],
+    ] {
+        canvas.line_segment([at(a), at(b)], Stroke::new(1.0, t.text_weak));
     }
     if let Some(field) = focus {
         let dimensions = match field {

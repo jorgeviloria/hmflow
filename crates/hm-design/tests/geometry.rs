@@ -322,7 +322,7 @@ fn above_nq_40_each_fiber_follows_its_meridian() {
         .iter()
         .find(|fiber| fiber.fiber == Fiber::Mean)
         .expect("media");
-    close(shroud.points[0].r, result.d1.si / 2.0, 1e-9);
+    close(geometry.impeller.blade[0].r, result.d1.si / 2.0, 1e-9);
     let flow = geometry.impeller.meridional_flow.as_ref().unwrap();
     let potential = geometry
         .impeller
@@ -337,6 +337,7 @@ fn above_nq_40_each_fiber_follows_its_meridian() {
         flow.triangles(Fiber::Mean).unwrap().inlet.cm,
     );
     let shroud_triangles = potential.triangles(Fiber::Shroud).unwrap();
+    close(shroud.points[0].r, shroud_triangles.inlet.radius_m, 1e-9);
     close(
         shroud.points[0].beta,
         shroud_triangles.inlet.beta_blade,
@@ -359,11 +360,7 @@ fn above_nq_40_each_fiber_follows_its_meridian() {
         1e-12,
     );
     let mean_triangles = potential.triangles(Fiber::Mean).unwrap();
-    close(
-        mean.points[0].beta,
-        mean_triangles.inlet.beta_blade,
-        1e-12,
-    );
+    close(mean.points[0].beta, mean_triangles.inlet.beta_blade, 1e-12);
     close(
         mean.points.last().unwrap().beta,
         mean_triangles.outlet.beta_blade,

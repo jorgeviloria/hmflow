@@ -7,8 +7,50 @@ use crate::app::App;
 use crate::kit::tokens;
 
 pub(crate) fn show(app: &mut App, ctx: &egui::Context) {
+    first_study(app, ctx);
     pending(app, ctx);
     error(app, ctx);
+}
+
+fn first_study(app: &mut App, ctx: &egui::Context) {
+    if !app.start_guide_open {
+        return;
+    }
+    let t = tokens::of(ctx);
+    let response = modal(ctx, "hmflow_first_study", 460.0, |ui| {
+        ui.heading("Guía del primer estudio");
+        ui.add_space(6.0);
+        let steps = [
+            (
+                "1. Define el punto de operación",
+                "Introduce el caudal Q, la altura H, la velocidad n y la temperatura del agua. Añade el NPSHa si conoces el valor disponible.",
+            ),
+            (
+                "2. Revisa el meridiano",
+                "Genera el diseño y revisa en el corte meridional el recorrido del fluido y las dimensiones del rodete.",
+            ),
+            (
+                "3. Ajusta los álabes",
+                "Revisa el número de álabes y su geometría en planta y en 3D. Consulta las curvas y los diagnósticos del estudio.",
+            ),
+            (
+                "4. Revisa la voluta y exporta",
+                "Comprueba la voluta y guarda el proyecto como .hmf. Cuando la geometría esté lista, exporta el modelo CAD en STEP.",
+            ),
+        ];
+        for (title, detail) in steps {
+            ui.add_space(7.0);
+            ui.label(RichText::new(title).size(14.0).strong());
+            ui.label(RichText::new(detail).size(13.0).color(t.text_weak));
+        }
+        ui.add_space(14.0);
+        if ui.button("Cerrar").clicked() {
+            ui.close();
+        }
+    });
+    if response.should_close() {
+        app.start_guide_open = false;
+    }
 }
 
 fn error(app: &mut App, ctx: &egui::Context) {
@@ -54,7 +96,7 @@ fn error(app: &mut App, ctx: &egui::Context) {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui
                 .add(
-                    egui::Button::new(RichText::new("Cerrar").strong().color(Color32::WHITE))
+                    egui::Button::new(RichText::new("Cerrar").strong().color(t.on_accent))
                         .fill(t.accent)
                         .corner_radius(6.0)
                         .min_size(vec2(96.0, 30.0)),
@@ -79,10 +121,13 @@ fn pending(app: &mut App, ctx: &egui::Context) {
     let mut discard = false;
     let mut cancel = false;
     let detail = match action {
-        crate::state::Pending::Open | crate::state::Pending::OpenPath(_) => {
-            "Abrir otro proyecto descarta el actual."
+        crate::state::Pending::Open
+        | crate::state::Pending::Locate(_)
+        | crate::state::Pending::OpenPath(_) => {
+            "Abrir otro proyecto reemplaza el actual cuando termine de cargar."
         }
-        crate::state::Pending::Sample(_) => "Cargar un ejemplo descarta el proyecto actual.",
+        crate::state::Pending::New(_) => "Generar otro diseño reemplaza el proyecto actual.",
+        crate::state::Pending::Sample(_) => "Cargar una plantilla reemplaza el proyecto actual.",
         crate::state::Pending::Quit => "Cerrar la ventana descarta el proyecto actual.",
     };
     modal(ctx, "hmflow_pending_modal", 480.0, |ui| {
@@ -105,7 +150,7 @@ fn pending(app: &mut App, ctx: &egui::Context) {
                     egui::Button::new(
                         RichText::new("Guardar y continuar")
                             .strong()
-                            .color(Color32::WHITE),
+                            .color(t.on_accent),
                     )
                     .fill(t.accent)
                     .corner_radius(6.0)
@@ -150,7 +195,12 @@ fn pending(app: &mut App, ctx: &egui::Context) {
     }
 }
 
-fn modal(ctx: &egui::Context, id: &str, width: f32, add: impl FnOnce(&mut egui::Ui)) {
+fn modal(
+    ctx: &egui::Context,
+    id: &str,
+    width: f32,
+    add: impl FnOnce(&mut egui::Ui),
+) -> egui::ModalResponse<()> {
     let t = tokens::of(ctx);
     let frame = egui::Frame::new()
         .fill(t.panel)
@@ -168,5 +218,32 @@ fn modal(ctx: &egui::Context, id: &str, width: f32, add: impl FnOnce(&mut egui::
         .show(ctx, |ui| {
             ui.set_width(width);
             add(ui);
-        });
+        })
+}
+
+#[cfg(test)]
+#[test]
+fn first_study_guide_closes_with_escape() {
+    let ctx = egui::Context::default();
+    let mut app = App::new();
+    app.start_guide_open = true;
+    ctx.run_ui(egui::RawInput::default(), |_| first_study(&mut app, &ctx))
+        .textures_delta
+        .clear();
+    assert!(app.start_guide_open);
+
+    let input = egui::RawInput {
+        events: vec![egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+        ..Default::default()
+    };
+    ctx.run_ui(input, |_| first_study(&mut app, &ctx))
+        .textures_delta
+        .clear();
+    assert!(!app.start_guide_open);
 }

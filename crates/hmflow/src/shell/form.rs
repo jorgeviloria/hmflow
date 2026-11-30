@@ -4,100 +4,102 @@ use std::sync::Arc;
 
 use eframe::egui;
 use egui::text::{LayoutJob, TextFormat};
-use egui::{
-    Align, Color32, FontFamily, FontId, Key, Margin, RichText, Stroke, StrokeKind, pos2, vec2,
-};
+use egui::{Align, Color32, FontFamily, FontId, Key, Margin, RichText, Stroke, StrokeKind, vec2};
 use egui_phosphor::regular;
 
 use crate::app::App;
 use crate::kit::{tokens, widgets};
 
-const PANEL_WIDTH: f32 = 360.0;
-
 pub(crate) fn show_panel(app: &mut App, ui: &mut egui::Ui, view: egui::Rect) {
-    if app.state.point_modal || app.state.form.is_none() {
-        return;
-    }
-    let height = (view.height() - 26.0).clamp(440.0, 600.0);
-    let rect = if app.state.project.is_none() {
-        egui::Rect::from_center_size(view.center(), vec2(PANEL_WIDTH, height))
-    } else {
-        egui::Rect::from_min_size(
-            pos2(view.left() + 12.0, view.top() + 14.0),
-            vec2(PANEL_WIDTH, height),
-        )
-    };
-    let errors = app.state.form_errors.clone();
-    let mut generate = false;
-    let mut cancel = false;
     let Some(form) = app.state.form.as_mut() else {
         return;
     };
+    let t = tokens::of(ui.ctx());
+    let errors = &app.state.form_errors;
+    let width = (view.width() - 32.0).min(660.0);
+    let height = (view.height() - 24.0).min(468.0);
+    let rect = egui::Rect::from_center_size(view.center(), vec2(width, height));
+    let mut generate = false;
+    let mut cancel = false;
     widgets::card(ui, rect, |ui| {
-        egui::ScrollArea::vertical()
-            .id_salt("hmflow_new_project_scroll")
-            .show(ui, |ui| {
-                ui.add_space(4.0);
-                ui.label(
-                    RichText::new("Nuevo proyecto")
-                        .size(18.0)
-                        .family(FontFamily::Name(Arc::from("InterSemiBold")))
-                        .color(tokens::of(ui.ctx()).text),
-                );
-                ui.label(
-                    RichText::new("Punto de operación · bomba end-suction")
-                        .size(10.0)
-                        .color(tokens::of(ui.ctx()).text_weak),
-                );
-                ui.add_space(6.0);
-                badge_row(ui);
-                ui.add_space(10.0);
-                section(ui, "Punto de operación");
-                field(ui, "Caudal Q", "m³/h", &mut form.q);
-                field(ui, "Altura H", "m", &mut form.h);
-                field(ui, "Velocidad n", "rpm", &mut form.n);
-                field(ui, "NPSHa", "m · opcional", &mut form.npsha);
-                ui.add_space(6.0);
-                section(ui, "Fluido");
-                field(ui, "Temperatura", "°C", &mut form.temperature);
-                ui.label(
-                    RichText::new("Agua líquida · densidad y viscosidad de IAPWS")
-                        .size(8.5)
-                        .color(tokens::of(ui.ctx()).text_weak),
-                );
-                ui.add_space(7.0);
-                if !errors.is_empty() {
-                    error_card(ui, &errors);
+        egui::Frame::new().inner_margin(Margin::same(14)).show(ui, |ui| {
+            let body_height = (ui.available_height() - 55.0).max(0.0);
+            egui::ScrollArea::vertical()
+                .id_salt("hmflow_new_project_scroll")
+                .max_height(body_height)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.label(RichText::new("Nuevo proyecto").size(26.0).strong());
+                    ui.label(RichText::new("Define las condiciones de operación de la bomba.").size(13.0).color(t.text_weak));
+                    ui.add_space(14.0);
+                    ui.label(RichText::new("Punto de operación").size(15.0).strong());
+                    ui.add_space(5.0);
+                    field_pair(ui,
+                        |ui| { design_field(ui, "Caudal Q", "m³/h", "", &mut form.q); },
+                        |ui| { design_field(ui, "Altura H", "m", "", &mut form.h); });
                     ui.add_space(8.0);
-                }
-                let t = tokens::of(ui.ctx());
-                let button = egui::Button::new(
-                    RichText::new("Generar diseño")
-                        .strong()
-                        .color(Color32::WHITE),
-                )
-                .fill(t.accent)
-                .corner_radius(6.0);
-                if ui.add_sized([ui.available_width(), 34.0], button).clicked() {
-                    generate = true;
-                }
-                if ui
-                    .add(
-                        egui::Button::new(RichText::new("Cancelar").size(10.0).color(t.text_weak))
-                            .frame(false),
-                    )
-                    .clicked()
-                {
-                    cancel = true;
-                }
-                ui.add_space(4.0);
+                    field_pair(ui,
+                        |ui| { design_field(ui, "Velocidad n", "rpm", "", &mut form.n); },
+                        |ui| { design_field(ui, "NPSHa", "m", "Opcional", &mut form.npsha)
+                            .on_hover_text("Altura neta positiva de aspiración disponible. Puedes dejar el campo vacío."); });
+                    ui.add_space(13.0);
+                    ui.separator();
+                    ui.add_space(7.0);
+                    field_pair(ui, |ui| {
+                        ui.label(RichText::new("Fluido").size(15.0).strong());
+                        ui.label(RichText::new("Agua líquida").size(13.0).color(t.text_weak));
+                    }, |ui| { design_field(ui, "Temperatura", "°C", "", &mut form.temperature)
+                        .on_hover_text("Temperatura del agua entre 0 y 150 °C."); });
+                    if !errors.is_empty() {
+                        ui.add_space(9.0);
+                        ui.label(RichText::new("Revisa los datos del proyecto").strong().color(t.error));
+                        for error in errors {
+                            ui.label(RichText::new(error).size(13.0).color(t.error));
+                        }
+                    }
+                });
+            ui.separator();
+            ui.add_space(7.0);
+            ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                generate = ui.add(egui::Button::new(RichText::new("Generar diseño").size(14.0).strong().color(t.on_accent))
+                    .fill(t.accent).min_size(vec2(150.0, 34.0)).corner_radius(6.0)).clicked();
+                cancel = ui.add(egui::Button::new(RichText::new("Cancelar").size(13.0).color(t.text_weak))
+                    .frame(false).min_size(vec2(86.0, 34.0))).clicked();
             });
+        });
     });
     if generate {
         app.generate();
     } else if cancel {
         app.state.close_form();
     }
+}
+
+fn design_field(
+    ui: &mut egui::Ui,
+    label: &str,
+    unit: &str,
+    hint: &str,
+    value: &mut String,
+) -> egui::Response {
+    let t = tokens::of(ui.ctx());
+    let label_id = ui
+        .horizontal(|ui| {
+            let id = ui.label(RichText::new(label).size(13.0)).id;
+            ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                ui.label(RichText::new(unit).size(12.0).color(t.text_weak));
+            });
+            id
+        })
+        .inner;
+    ui.add(
+        egui::TextEdit::singleline(value)
+            .desired_width(f32::INFINITY)
+            .hint_text(hint)
+            .font(FontId::proportional(15.0))
+            .margin(Margin::symmetric(9, 7)),
+    )
+    .labelled_by(label_id)
 }
 
 pub(crate) fn show_modal(app: &mut App, ctx: &egui::Context) {
@@ -188,12 +190,11 @@ pub(crate) fn show_modal(app: &mut App, ctx: &egui::Context) {
                         .color(t.text_weak),
                 );
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                    let recompute = egui::Button::new(
-                        RichText::new("Recalcular").strong().color(Color32::WHITE),
-                    )
-                    .fill(t.accent)
-                    .corner_radius(6.0)
-                    .min_size(vec2(116.0, 30.0));
+                    let recompute =
+                        egui::Button::new(RichText::new("Recalcular").strong().color(t.on_accent))
+                            .fill(t.accent)
+                            .corner_radius(6.0)
+                            .min_size(vec2(116.0, 30.0));
                     if ui.add(recompute).clicked() {
                         generate = true;
                     }
@@ -220,45 +221,6 @@ pub(crate) fn show_modal(app: &mut App, ctx: &egui::Context) {
     } else if cancel {
         app.state.close_form();
     }
-}
-
-fn section(ui: &mut egui::Ui, title: &str) {
-    ui.label(
-        RichText::new(title.to_uppercase())
-            .size(8.0)
-            .family(FontFamily::Name(Arc::from("InterSemiBold")))
-            .color(tokens::of(ui.ctx()).text_weak),
-    );
-    ui.add_space(5.0);
-}
-
-fn badge_row(ui: &mut egui::Ui) {
-    let t = tokens::of(ui.ctx());
-    ui.horizontal(|ui| {
-        badge(ui, "END-SUCTION", t.accent);
-        badge(ui, "GÜLICH 2020", t.text_weak);
-    });
-}
-
-fn badge(ui: &mut egui::Ui, text: &str, color: Color32) {
-    let t = tokens::of(ui.ctx());
-    egui::Frame::new()
-        .fill(color.gamma_multiply(0.14))
-        .stroke(Stroke::new(1.0, color.gamma_multiply(0.45)))
-        .corner_radius(4.0)
-        .inner_margin(Margin::symmetric(6, 2))
-        .show(ui, |ui| {
-            ui.label(
-                RichText::new(text)
-                    .size(7.5)
-                    .family(FontFamily::Name(Arc::from("InterSemiBold")))
-                    .color(if color == t.text_weak {
-                        t.text_weak
-                    } else {
-                        t.accent
-                    }),
-            );
-        });
 }
 
 fn field(ui: &mut egui::Ui, label: &str, unit: &str, value: &mut String) {

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 use std::time::Instant;
 
 use glam::Vec3;
@@ -32,12 +32,33 @@ use crate::viewport3d::visibility::{
 };
 
 /// Lo que espera a que el usuario decida si guarda.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Pending {
     Open,
+    Locate(PathBuf),
     OpenPath(PathBuf),
     Sample(usize),
+    New(DesignPoint),
     Quit,
+}
+
+enum ProjectLoad {
+    Open {
+        path: PathBuf,
+        replaced: Option<PathBuf>,
+    },
+    Sample,
+    New,
+}
+
+impl ProjectLoad {
+    fn label(&self) -> &'static str {
+        match self {
+            Self::Open { .. } => "Abriendo proyecto…",
+            Self::Sample => "Generando plantilla…",
+            Self::New => "Generando diseño…",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,12 +107,14 @@ pub(crate) struct State {
     pub tab: Tab,
     pub browser_open: bool,
     pub start: bool,
-    pub command: String,
     pub status: Option<String>,
 
     pub project: Option<Workspace>,
     pub path: Option<PathBuf>,
     pub recents: Vec<PathBuf>,
+    recent_availability: Vec<(PathBuf, bool)>,
+    recent_check: Option<mpsc::Receiver<Vec<(PathBuf, bool)>>>,
+    project_job: Option<(ProjectLoad, mpsc::Receiver<Result<Workspace, UiError>>)>,
     pub error: Option<UiError>,
     pub pending: Option<Pending>,
     pub allow_close: bool,
@@ -197,11 +220,13 @@ impl Default for State {
             tab: Tab::Punto,
             browser_open: true,
             start: true,
-            command: String::new(),
             status: None,
             project: None,
             path: None,
             recents: Vec::new(),
+            recent_availability: Vec::new(),
+            recent_check: None,
+            project_job: None,
             error: None,
             pending: None,
             allow_close: false,
@@ -751,6 +776,65 @@ impl State {
         self.recents = crate::project::recents();
     }
 
+    pub(crate) fn recent_available(&self, path: &std::path::Path) -> Option<bool> {
+        self.recent_availability
+            .iter()
+            .find(|(candidate, _)| candidate == path)
+            .map(|(_, found)| *found)
+    }
+
+    pub(crate) fn check_recent_paths(&mut self, ctx: &eframe::egui::Context) {
+        if self.recents.is_empty() {
+            self.recent_check = None;
+            self.recent_availability.clear();
+            return;
+        }
+        if self.recent_check.is_some() {
+            return;
+        }
+        let paths = self.recents.clone();
+        let ctx = ctx.clone();
+        let (sender, receiver) = mpsc::channel();
+        if std::thread::Builder::new()
+            .name("hmflow-recents".into())
+            .spawn(move || {
+                let availability = paths
+                    .into_iter()
+                    .map(|path| {
+                        let found = path.try_exists().ok();
+                        (path, found)
+                    })
+                    .filter_map(|(path, found)| found.map(|found| (path, found)))
+                    .collect();
+                let _ = sender.send(availability);
+                ctx.request_repaint();
+            })
+            .is_ok()
+        {
+            self.recent_check = Some(receiver);
+        }
+    }
+
+    pub(crate) fn poll_recent_paths(&mut self) {
+        if let Some(receiver) = &self.recent_check {
+            match receiver.try_recv() {
+                Ok(availability) => {
+                    self.recent_availability = availability;
+                    self.recent_check = None;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => self.recent_check = None,
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+    }
+
+    pub(crate) fn remove_recent(&mut self, path: &std::path::Path) {
+        crate::project::forget(path);
+        self.recents.retain(|candidate| candidate != path);
+        self.recent_availability
+            .retain(|(candidate, _)| candidate != path);
+    }
+
     pub(crate) fn open_start(&mut self) {
         self.start = true;
         self.form = None;
@@ -762,7 +846,7 @@ impl State {
 
     fn dismiss_sheets(&mut self) {
         self.impeller_open = false;
-        self.sketch_open = false;
+        self.close_sketch();
         self.material_editor = None;
         self.close_blade_editor();
         self.results_open = false;
@@ -777,7 +861,6 @@ impl State {
     }
 
     pub(crate) fn open_palette(&mut self) {
-        self.dismiss_sheets();
         self.palette_open = true;
         self.palette_query.clear();
         self.palette_selected = 0;
@@ -802,6 +885,11 @@ impl State {
     }
 
     pub(crate) fn open_meridian_sketch(&mut self) {
+        if self.sketch_open {
+            self.workspace = WorkspaceTab::Diseno;
+            self.tab = Tab::Meridiano;
+            return;
+        }
         let Some(project) = &self.project else {
             self.open_new_project();
             return;
@@ -815,6 +903,8 @@ impl State {
         self.point_modal = false;
         self.form_for_new = false;
         self.sketch_open = true;
+        self.workspace = WorkspaceTab::Diseno;
+        self.tab = Tab::Meridiano;
         self.sketch_need_fit = true;
         self.sketch_selected = None;
         self.sketch_drag = None;
@@ -826,6 +916,21 @@ impl State {
         self.sketch_open = false;
         self.sketch_drag = None;
         self.sketch_selected = None;
+        self.sketch_cursor = None;
+        if self.tab == Tab::Meridiano {
+            self.tab = if self.workspace == WorkspaceTab::Diseno {
+                Tab::Rodete
+            } else {
+                self.workspace.first_tab()
+            };
+        }
+    }
+
+    pub(crate) fn meridian_has_draft(&self) -> bool {
+        self.sketch_open
+            && self.project.as_ref().is_some_and(|workspace| {
+                self.meridian_form != MeridianForm::from_project(&workspace.project)
+            })
     }
 
     pub(crate) fn preview_meridian(&mut self) {
@@ -863,6 +968,11 @@ impl State {
     }
 
     pub(crate) fn open_material(&mut self) {
+        if self.material_editor.is_some() {
+            self.workspace = WorkspaceTab::Diseno;
+            self.tab = Tab::Meridiano;
+            return;
+        }
         let Some(workspace) = &self.project else {
             self.open_new_project();
             return;
@@ -870,7 +980,20 @@ impl State {
         let editor = MaterialEditor::new(workspace);
         self.dismiss_sheets();
         self.material_editor = Some(editor);
+        self.form = None;
+        self.form_errors.clear();
+        self.point_modal = false;
+        self.form_for_new = false;
+        self.workspace = WorkspaceTab::Diseno;
+        self.tab = Tab::Meridiano;
         self.start = false;
+    }
+
+    pub(crate) fn material_has_draft(&self) -> bool {
+        self.material_editor
+            .as_ref()
+            .zip(self.project.as_ref())
+            .is_some_and(|(editor, workspace)| editor.has_changes(workspace))
     }
 
     pub(crate) fn apply_material(&mut self) -> bool {
@@ -1463,31 +1586,32 @@ impl State {
         }
     }
 
-    pub(crate) fn generate_from_form(&mut self) -> bool {
+    fn form_point(&mut self) -> Option<DesignPoint> {
         let Some(form) = &self.form else {
             self.open_new_project();
-            return false;
+            return None;
         };
-        let point = match form.parse() {
-            Ok(point) => point,
+        match form.parse() {
+            Ok(point) => Some(point),
             Err(errors) => {
                 self.form_errors = errors;
-                return false;
+                None
             }
+        }
+    }
+
+    fn install_design(&mut self, workspace: Workspace) {
+        self.install_new(workspace, "Punto");
+        self.open_meridian_sketch();
+    }
+
+    pub(crate) fn generate_from_form(&mut self) -> bool {
+        let Some(point) = self.form_point() else {
+            return false;
         };
         if self.form_for_new || self.project.is_none() {
-            let name = name_for(&point);
-            return match Workspace::generate(&point, &name) {
-                Ok(workspace) => {
-                    self.install_new(workspace, "Punto");
-                    self.open_meridian_sketch();
-                    true
-                }
-                Err(errors) => {
-                    self.form_errors = errors;
-                    false
-                }
-            };
+            self.request_replacement(Pending::New(point));
+            return false;
         }
         let Some(workspace) = &self.project else {
             return false;
@@ -1505,8 +1629,7 @@ impl State {
     }
 
     pub(crate) fn generate_sample(&mut self, point: DesignPoint) -> bool {
-        let name = name_for(&point);
-        match Workspace::generate(&point, &name) {
+        match generate_workspace(point) {
             Ok(workspace) => {
                 self.install_new(workspace, "Punto");
                 true
@@ -1554,65 +1677,145 @@ impl State {
     }
 
     pub(crate) fn request_open(&mut self) {
-        if self.dirty() {
-            self.pending = Some(Pending::Open);
-        } else {
-            self.open_dialog();
-        }
+        self.request_replacement(Pending::Open);
     }
 
     pub(crate) fn request_open_path(&mut self, path: PathBuf) {
+        self.request_replacement(Pending::OpenPath(path));
+    }
+
+    pub(crate) fn request_locate(&mut self, path: PathBuf) {
+        self.request_replacement(Pending::Locate(path));
+    }
+
+    pub(crate) fn request_sample(&mut self, index: usize) {
+        self.request_replacement(Pending::Sample(index));
+    }
+
+    fn request_replacement(&mut self, request: Pending) {
+        if self.project_job.is_some() {
+            return;
+        }
         if self.dirty() {
-            self.pending = Some(Pending::OpenPath(path));
+            self.pending = Some(request);
         } else {
-            self.open_path(path);
+            self.start_replacement(request);
         }
     }
 
-    pub(crate) fn request_sample(&mut self, index: usize) -> bool {
-        if self.dirty() {
-            self.pending = Some(Pending::Sample(index));
-            false
-        } else {
-            self.load_sample_at(index)
+    fn start_replacement(&mut self, request: Pending) {
+        match request {
+            Pending::Open => {
+                if let Some(path) = pick_open() {
+                    self.start_open(path, None);
+                }
+            }
+            Pending::Locate(previous) => {
+                if let Some(path) = pick_open() {
+                    self.start_open(path, Some(previous));
+                }
+            }
+            Pending::OpenPath(path) => self.start_open(path, None),
+            Pending::Sample(index) => {
+                if let Some((_, _, point)) = design::SAMPLES.get(index) {
+                    self.start_generation(ProjectLoad::Sample, *point);
+                }
+            }
+            Pending::New(point) => self.start_generation(ProjectLoad::New, point),
+            Pending::Quit => unreachable!("cerrar no carga un proyecto"),
         }
     }
 
-    pub(crate) fn load_sample_at(&mut self, index: usize) -> bool {
-        let Some((_, _, point)) = design::SAMPLES.get(index) else {
-            return false;
-        };
-        self.generate_sample(*point)
+    fn start_open(&mut self, path: PathBuf, replaced: Option<PathBuf>) {
+        let source = path.clone();
+        self.start_project_job(ProjectLoad::Open { path, replaced }, move || {
+            load_workspace(&source)
+        });
     }
 
-    pub(crate) fn open_dialog(&mut self) {
-        if let Some(path) = pick_open() {
-            self.open_path(path);
-        }
+    fn start_generation(&mut self, load: ProjectLoad, point: DesignPoint) {
+        self.start_project_job(load, move || {
+            generate_workspace(point).map_err(|errors| {
+                UiError::message("No se pudo generar el diseño", errors.join(" · "))
+            })
+        });
     }
 
-    pub(crate) fn open_path(&mut self, path: PathBuf) -> bool {
-        let project = match hm_project::Project::load(&path) {
-            Ok(project) => project,
+    fn start_project_job(
+        &mut self,
+        load: ProjectLoad,
+        run: impl FnOnce() -> Result<Workspace, UiError> + Send + 'static,
+    ) {
+        let (sender, receiver) = mpsc::channel();
+        match std::thread::Builder::new()
+            .name("hmflow-project".into())
+            .spawn(move || {
+                let _ = sender.send(run());
+            }) {
+            Ok(_) => self.project_job = Some((load, receiver)),
             Err(error) => {
                 self.error = Some(UiError::message(
-                    "No se pudo abrir el proyecto",
-                    format!("{}: {error}", path.display()),
-                ));
+                    "No se pudo iniciar la operación",
+                    error.to_string(),
+                ))
+            }
+        }
+    }
+
+    pub(crate) fn project_loading(&self) -> Option<&'static str> {
+        self.project_job.as_ref().map(|(load, _)| load.label())
+    }
+
+    pub(crate) fn cancel_project_load(&mut self) {
+        self.project_job = None;
+    }
+
+    pub(crate) fn poll_project_load(&mut self, ctx: &eframe::egui::Context) -> bool {
+        let Some((_, receiver)) = &self.project_job else {
+            return false;
+        };
+        let outcome = match receiver.try_recv() {
+            Ok(result) => result,
+            Err(mpsc::TryRecvError::Empty) => {
+                ctx.request_repaint_after(std::time::Duration::from_millis(16));
                 return false;
             }
+            Err(mpsc::TryRecvError::Disconnected) => Err(UiError::message(
+                "Se interrumpió la carga",
+                "Vuelve a intentar la operación.",
+            )),
         };
-        match Workspace::open(project) {
-            Ok((workspace, _)) => {
+        let (load, _) = self.project_job.take().expect("la operación sigue activa");
+        match (load, outcome) {
+            (ProjectLoad::Open { path, replaced }, Ok(workspace)) => {
+                if let Some(previous) = replaced.filter(|previous| previous != &path) {
+                    self.remove_recent(&previous);
+                }
+                self.install_opened(workspace, path);
+            }
+            (ProjectLoad::Sample, Ok(workspace)) => self.install_new(workspace, "Punto"),
+            (ProjectLoad::New, Ok(workspace)) => self.install_design(workspace),
+            (ProjectLoad::New, Err(error)) => {
+                self.form_errors = vec![error.message];
+                return false;
+            }
+            (_, Err(error)) => {
+                self.error = Some(error);
+                return false;
+            }
+        }
+        true
+    }
+
+    #[cfg(test)]
+    pub(crate) fn open_path(&mut self, path: PathBuf) -> bool {
+        match load_workspace(&path) {
+            Ok(workspace) => {
                 self.install_opened(workspace, path);
                 true
             }
-            Err(errors) => {
-                self.error = Some(UiError::with_diagnostics(
-                    "El proyecto no se puede editar",
-                    errors.join(" · "),
-                    Vec::new(),
-                ));
+            Err(error) => {
+                self.error = Some(error);
                 false
             }
         }
@@ -1676,17 +1879,11 @@ impl State {
 
     pub(crate) fn continue_pending(&mut self, ctx: &eframe::egui::Context) {
         match self.pending.take() {
-            Some(Pending::Open) => self.open_dialog(),
-            Some(Pending::OpenPath(path)) => {
-                self.open_path(path);
-            }
-            Some(Pending::Sample(index)) => {
-                self.load_sample_at(index);
-            }
             Some(Pending::Quit) => {
                 self.allow_close = true;
                 ctx.send_viewport_cmd(eframe::egui::ViewportCommand::Close);
             }
+            Some(request) => self.start_replacement(request),
             None => {}
         }
     }
@@ -1780,7 +1977,7 @@ impl State {
 
     fn close_sheets(&mut self) {
         self.impeller_open = false;
-        self.sketch_open = false;
+        self.close_sketch();
         self.material_editor = None;
         self.close_blade_editor();
         self.results_open = false;
@@ -1804,13 +2001,6 @@ impl State {
         }
         let mark = if self.dirty() { " ●" } else { "" };
         format!("{}{} — HidroMac Flow", self.project_name(), mark)
-    }
-
-    pub(crate) fn status_line(&self) -> String {
-        match &self.project {
-            Some(project) => project.status_line(),
-            None => "Sin proyecto · 0 fórmulas · SI".to_string(),
-        }
     }
 
     pub(crate) fn metrics(&self) -> Vec<(String, String)> {
@@ -1939,6 +2129,22 @@ fn build_cad_scene_for_workspace(
     Ok(scene)
 }
 
+fn generate_workspace(point: DesignPoint) -> Result<Workspace, Vec<String>> {
+    Workspace::generate(&point, &name_for(&point))
+}
+
+fn load_workspace(path: &std::path::Path) -> Result<Workspace, UiError> {
+    let project = hm_project::Project::load(path).map_err(|error| {
+        UiError::message(
+            "No se pudo abrir el proyecto",
+            format!("{}: {error}", path.display()),
+        )
+    })?;
+    Workspace::open(project)
+        .map(|(workspace, _)| workspace)
+        .map_err(|errors| UiError::message("El proyecto no se puede editar", errors.join(" · ")))
+}
+
 fn name_for(point: &DesignPoint) -> String {
     design::SAMPLES
         .iter()
@@ -1950,6 +2156,73 @@ fn name_for(point: &DesignPoint) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn finish_project_job(state: &mut State) -> bool {
+        let ctx = eframe::egui::Context::default();
+        let until = Instant::now() + std::time::Duration::from_secs(10);
+        while state.project_loading().is_some() {
+            assert!(Instant::now() < until, "la operación no terminó");
+            if state.poll_project_load(&ctx) {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        false
+    }
+
+    #[test]
+    fn startup_load_error_and_cancel_keep_the_current_project() {
+        let mut state = State::default();
+        assert!(state.generate_sample(design::SAMPLES[0].2));
+        let previous = state.project_name().to_owned();
+        state.request_open_path(PathBuf::from("archivo-inexistente-para-prueba.hmf"));
+        assert!(matches!(state.pending, Some(Pending::OpenPath(_))));
+        assert!(state.project_loading().is_none());
+
+        let ctx = eframe::egui::Context::default();
+        state.continue_pending(&ctx);
+        assert_eq!(state.project_loading(), Some("Abriendo proyecto…"));
+        assert!(!finish_project_job(&mut state));
+        assert!(state.error.is_some());
+        assert_eq!(state.project_name(), previous);
+        assert!(state.dirty());
+
+        state.request_sample(1);
+        state.continue_pending(&ctx);
+        assert_eq!(state.project_loading(), Some("Generando plantilla…"));
+        state.cancel_project_load();
+        assert!(!finish_project_job(&mut state));
+        assert_eq!(state.project_name(), previous);
+    }
+
+    #[test]
+    fn startup_opens_a_saved_hmf_through_the_worker() {
+        let mut source = State::default();
+        assert!(source.generate_sample(design::SAMPLES[0].2));
+        let path =
+            std::env::temp_dir().join(format!("hmflow-state-startup-{}.hmf", std::process::id()));
+        assert!(source.save_to(path.clone()));
+
+        let mut opened = State::default();
+        opened.request_open_path(path.clone());
+        let loaded = finish_project_job(&mut opened);
+        std::fs::remove_file(&path).unwrap();
+        assert!(loaded);
+        assert_eq!(opened.path, Some(path));
+        assert_eq!(opened.project_name(), source.project_name());
+        assert!(!opened.dirty());
+    }
+
+    #[test]
+    fn startup_sample_replaces_the_project_only_after_completion() {
+        let mut state = State::default();
+        state.request_sample(0);
+        assert!(state.project.is_none());
+        assert_eq!(state.project_loading(), Some("Generando plantilla…"));
+        assert!(finish_project_job(&mut state));
+        assert!(state.project.is_some());
+        assert!(!state.start);
+    }
 
     #[test]
     fn generating_a_sample_fills_the_project_and_the_journal() {
@@ -2020,9 +2293,13 @@ mod tests {
     fn the_new_project_form_generates_and_reports_errors() {
         let mut state = State::default();
         state.open_new_project();
-        assert!(state.generate_from_form());
+        assert!(!state.generate_from_form());
+        assert_eq!(state.project_loading(), Some("Generando diseño…"));
+        assert!(finish_project_job(&mut state));
         assert!(state.project.is_some());
         assert!(state.form.is_none());
+        assert!(state.sketch_open);
+        assert_eq!(state.tab, Tab::Meridiano);
 
         state.open_new_project();
         state.form.as_mut().unwrap().q = "no es un número".to_string();

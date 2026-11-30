@@ -210,7 +210,9 @@ fn linear_g1_factor(s: f64, length: f64, height: f64, roundness: f64) -> f64 {
     }
     // Radio físico verdadero R < height y R < 0.5·length: ambos círculos (nariz en (R, 0)
     // y filete en (L, h - R)) tienen tangente común externa exacta de ángulo α = atan2(h - R, L - R).
-    let r = (roundness * height.min(0.5 * length)).min(0.95 * height).min(0.48 * length);
+    let r = (roundness * height.min(0.5 * length))
+        .min(0.95 * height)
+        .min(0.48 * length);
     if r <= 1.0e-12 {
         // Caso límite degenerado: filete suave sin arco de nariz.
         return (s / length).clamp(0.0, 1.0);
@@ -332,7 +334,10 @@ mod tests {
     fn the_leading_edge_defaults_to_bezier_and_the_outlet_stays_blunt() {
         let edges = BladeEdges::default();
         assert_eq!(edges.leading.shape, EdgeShape::Bezier);
-        assert_eq!(edges.leading.thickness_ratio, Some(DEFAULT_LEADING_LENGTH_RATIO));
+        assert_eq!(
+            edges.leading.thickness_ratio,
+            Some(DEFAULT_LEADING_LENGTH_RATIO)
+        );
         assert_eq!(edges.trailing.shape, EdgeShape::Blunt);
         assert!(edges.trailing.meridional_cutoff);
         assert!(edges.cutoff());
@@ -509,7 +514,10 @@ mod tests {
             let [ps, ss] = linear.offsets(s, chord, 0.5, 4.0);
             assert!((ps + ss).abs() < 1e-12);
             let dist = (s - r).hypot(ps);
-            assert!((dist - r).abs() < 1e-12, "nariz Linear no es circular: {dist} != {r}");
+            assert!(
+                (dist - r).abs() < 1e-12,
+                "nariz Linear no es circular: {dist} != {r}"
+            );
         }
     }
 }

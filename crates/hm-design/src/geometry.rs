@@ -1137,8 +1137,8 @@ fn geometry_impl(
     let hold = result.selection.blade_hold;
     let abscissa = result.selection.beta_abscissa;
     let shape = result.selection.blade_shape;
-    let use_modern_2d_blade =
-        shape.is_fixed() || (shape == crate::BladeShape::Free2d && result.selection.mean_line.is_some());
+    let use_modern_2d_blade = shape.is_fixed()
+        || (shape == crate::BladeShape::Free2d && result.selection.mean_line.is_some());
     // El perfil del borde es una ley de espesor de la malla: no cambia el
     // muestreo con el que se integra θ.
     let (mut blade, mut plan_curve_2d) = if use_modern_2d_blade {
@@ -1181,111 +1181,108 @@ fn geometry_impl(
     // La forma 3D integra θ por separado sobre cada fibra del meridiano.
     let mut spans = Vec::new();
     let mut projected_2d_spans = Vec::new();
-    let (fibers, meridional_flow, potential_meridional_flow) =
-        if result.selection.uses_blade_fibers() {
-            let default;
-            let model = match meridian {
-                Some(model) => model,
-                None => {
-                    default = meridional_model(result)?;
-                    &default
-                }
-            };
-            let blade_meridian = model.blade_meridian();
-            if blade_meridian.stations.len() < 2 {
-                return Err(DesignError::Input(
-                    "el meridiano no deja una fibra entre los dos bordes".to_string(),
-                ));
+    let (fibers, meridional_flow, potential_meridional_flow) = if result
+        .selection
+        .uses_blade_fibers()
+    {
+        let default;
+        let model = match meridian {
+            Some(model) => model,
+            None => {
+                default = meridional_model(result)?;
+                &default
             }
-            blade_meridian.validate_transition()?;
-            let flow = crate::meridional_flow::meridional_flow(result, &blade_meridian)?;
-            let use_modern_3d =
-                shape == crate::BladeShape::Ruled3d || result.selection.mean_line.is_some();
-            let build_3d = |active_flow: &crate::meridional_flow::MeridionalFlow| -> Result<
-                (Vec<FiberCamber>, Vec<crate::meanline::SpanCamber>),
-                DesignError,
-            > {
-                if use_modern_3d {
-                    let setup = result.selection.mean_line.clone().unwrap_or_default();
-                    let built_spans =
-                        crate::meanline::build_3d_spans(result, &blade_meridian, active_flow, &setup)?;
-                    let fibers = built_spans
-                        .iter()
-                        .filter_map(|span| {
-                            span.fiber.map(|fiber| FiberCamber {
-                                fiber,
-                                points: span.points.clone(),
-                                wrap_angle: span.wrap_angle,
-                                overlap: span.overlap,
-                                length: span.length,
-                            })
-                        })
-                        .collect();
-                    Ok((fibers, built_spans))
-                } else {
-                    let fibers = fiber_cambers(result, &blade_meridian, active_flow)?;
-                    let built_spans = fibers
-                        .iter()
-                        .map(|f| crate::meanline::SpanCamber {
-                            span_fraction: f.fiber.section_index() as f64 / 4.0,
-                            fiber: Some(f.fiber),
-                            points: f.points.clone(),
-                            curvature_tm: Vec::new(),
-                            has_inflection: false,
-                            wrap_angle: f.wrap_angle,
-                            overlap: f.overlap,
-                            length: f.length,
-                            warnings: Vec::new(),
-                        })
-                        .collect();
-                    Ok((fibers, built_spans))
-                }
-            };
-            let potential =
-                crate::meridional_flow::potential_meridional_flow(result, &blade_meridian, &flow)
-                    .and_then(|potential| {
-                        let (fibers, built_spans) = build_3d(&potential)?;
-                        Ok((potential, fibers, built_spans))
-                    });
-            let (potential, fibers, built_spans) = match potential {
-                Ok((potential, fibers, built_spans)) => (Ok(potential), fibers, built_spans),
-                Err(error) => {
-                    let (fibers, built_spans) = build_3d(&flow)?;
-                    (Err(error), fibers, built_spans)
-                }
-            };
-            spans = built_spans;
-            (fibers, Some(flow), Some(potential))
-        } else {
-            // Proyección 2D real sobre el meridiano (`Free2d`, `CircularArc2d`, `LogSpiral2d`).
-            let strict_2d = shape.is_fixed() || result.selection.mean_line.is_some();
-            let model_opt = match meridian {
-                Some(model) => Some(model.clone()),
-                None => meridional_model(result).ok(),
-            };
-            if let Some(model) = model_opt {
-                let blade_meridian = model.blade_meridian();
-                if blade_meridian.stations.len() >= 2 {
-                    if let Ok(flow) =
-                        crate::meridional_flow::meridional_flow(result, &blade_meridian)
-                    {
-                        match crate::meanline::project_2d_blade_on_meridian(
-                            result,
-                            &blade_meridian,
-                            &flow,
-                        ) {
-                            Ok((curve, proj_spans)) => {
-                                plan_curve_2d = Some(curve);
-                                projected_2d_spans = proj_spans;
-                            }
-                            Err(err) if strict_2d => return Err(err),
-                            Err(_) => {}
-                        }
-                    }
-                }
-            }
-            (Vec::new(), None, None)
         };
+        let blade_meridian = model.blade_meridian();
+        if blade_meridian.stations.len() < 2 {
+            return Err(DesignError::Input(
+                "el meridiano no deja una fibra entre los dos bordes".to_string(),
+            ));
+        }
+        blade_meridian.validate_transition()?;
+        let flow = crate::meridional_flow::meridional_flow(result, &blade_meridian)?;
+        let use_modern_3d =
+            shape == crate::BladeShape::Ruled3d || result.selection.mean_line.is_some();
+        let build_3d = |active_flow: &crate::meridional_flow::MeridionalFlow| -> Result<
+            (Vec<FiberCamber>, Vec<crate::meanline::SpanCamber>),
+            DesignError,
+        > {
+            if use_modern_3d {
+                let setup = result.selection.mean_line.clone().unwrap_or_default();
+                let built_spans =
+                    crate::meanline::build_3d_spans(result, &blade_meridian, active_flow, &setup)?;
+                let fibers = built_spans
+                    .iter()
+                    .filter_map(|span| {
+                        span.fiber.map(|fiber| FiberCamber {
+                            fiber,
+                            points: span.points.clone(),
+                            wrap_angle: span.wrap_angle,
+                            overlap: span.overlap,
+                            length: span.length,
+                        })
+                    })
+                    .collect();
+                Ok((fibers, built_spans))
+            } else {
+                let fibers = fiber_cambers(result, &blade_meridian, active_flow)?;
+                let built_spans = fibers
+                    .iter()
+                    .map(|f| crate::meanline::SpanCamber {
+                        span_fraction: f.fiber.section_index() as f64 / 4.0,
+                        fiber: Some(f.fiber),
+                        points: f.points.clone(),
+                        curvature_tm: Vec::new(),
+                        has_inflection: false,
+                        wrap_angle: f.wrap_angle,
+                        overlap: f.overlap,
+                        length: f.length,
+                        warnings: Vec::new(),
+                    })
+                    .collect();
+                Ok((fibers, built_spans))
+            }
+        };
+        let potential =
+            crate::meridional_flow::potential_meridional_flow(result, &blade_meridian, &flow)
+                .and_then(|potential| {
+                    let (fibers, built_spans) = build_3d(&potential)?;
+                    Ok((potential, fibers, built_spans))
+                });
+        let (potential, fibers, built_spans) = match potential {
+            Ok((potential, fibers, built_spans)) => (Ok(potential), fibers, built_spans),
+            Err(error) => {
+                let (fibers, built_spans) = build_3d(&flow)?;
+                (Err(error), fibers, built_spans)
+            }
+        };
+        spans = built_spans;
+        (fibers, Some(flow), Some(potential))
+    } else {
+        // Proyección 2D real sobre el meridiano (`Free2d`, `CircularArc2d`, `LogSpiral2d`).
+        let strict_2d = shape.is_fixed() || result.selection.mean_line.is_some();
+        let model_opt = match meridian {
+            Some(model) => Some(model.clone()),
+            None => meridional_model(result).ok(),
+        };
+        if let Some(model) = model_opt {
+            let blade_meridian = model.blade_meridian();
+            if blade_meridian.stations.len() >= 2
+                && let Ok(flow) = crate::meridional_flow::meridional_flow(result, &blade_meridian)
+            {
+                match crate::meanline::project_2d_blade_on_meridian(result, &blade_meridian, &flow)
+                {
+                    Ok((curve, proj_spans)) => {
+                        plan_curve_2d = Some(curve);
+                        projected_2d_spans = proj_spans;
+                    }
+                    Err(err) if strict_2d => return Err(err),
+                    Err(_) => {}
+                }
+            }
+        }
+        (Vec::new(), None, None)
+    };
 
     // Con carcasa no hay voluta del modelo: ni se calcula ni puede parar el diseño.
     let model = result

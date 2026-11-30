@@ -2,22 +2,16 @@
 //! construidas del álabe (análogo a [`super::outlet::measure`]).
 
 use glam::Vec3;
-use hm_design::geometry::Fiber;
 
 use super::Frame;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct InletSection {
-    #[allow(dead_code)]
-    pub(crate) fiber: Fiber,
-    #[allow(dead_code)]
     pub(crate) segment: [Vec3; 2],
-    #[allow(dead_code)]
     pub(crate) pitch_mm: f32,
 }
 
 impl InletSection {
-    #[allow(dead_code)]
     pub(crate) fn gap_mm(self) -> f32 {
         self.segment[0].distance(self.segment[1])
     }
@@ -25,9 +19,7 @@ impl InletSection {
 
 /// Mide la garganta geométrica mínima de entrada `a1q` en una fibra entre el
 /// borde de ataque del álabe `0` y la cara enfrentada del álabe vecino (`±pitch`).
-#[allow(dead_code)]
 pub(super) fn measure(
-    fiber: Fiber,
     frame: &Frame,
     pitch: f32,
     pressure: &[Vec3],
@@ -72,7 +64,6 @@ pub(super) fn measure(
         .min_by(|u, v| u[0].distance_squared(u[1]).total_cmp(&v[0].distance_squared(v[1])))?;
 
     Some(InletSection {
-        fiber,
         segment,
         pitch_mm,
     })
@@ -132,7 +123,7 @@ mod tests {
             .collect();
         let frame: &Frame = &cad.frame;
         let pitch = std::f32::consts::TAU / result.selection.blade_count as f32;
-        let sec = measure(Fiber::Mean, frame, pitch, &p_mid, &s_mid).expect("garganta de entrada");
+        let sec = measure(frame, pitch, &p_mid, &s_mid).expect("garganta de entrada");
         assert!(
             sec.gap_mm() > 1.0 && sec.gap_mm() < sec.pitch_mm,
             "a1q={:.2} mm vs paso={:.2} mm",

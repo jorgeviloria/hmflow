@@ -202,7 +202,7 @@ impl PreSwirl {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MeanLineMode {
-    /// Bézier directa en el plano conforme `(t, m)` (modo por defecto, estilo CFturbo).
+    /// Bézier directa en el plano conforme `(t, m)` (modo por defecto).
     #[default]
     ConformalTM,
     /// Bézier libre de distribución de ángulo `(x, β)` con apilamiento real (sin `wrap_bump`).
@@ -221,7 +221,7 @@ pub enum MeanLineMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SpanCoupling {
-    /// Acoplamiento lineal (CFturbo *Coupled linear*): cubo y tapa fijan las
+    /// Acoplamiento lineal : cubo y tapa fijan las
     /// rectas `L1` y `L2` y cada span intermedio intersecta su rayo de ángulo.
     #[default]
     Linear,
@@ -537,11 +537,13 @@ impl MeanLineSetup {
 /// Ley de distribución de espesor del cuerpo del álabe a lo largo de la cuerda relativa `s ∈ [0, 1]`.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(Default)]
 pub enum ThicknessLaw {
     /// Espesor constante `e(s) = e_body` en todo el cuerpo (defecto recomendado
     /// cuando el borde de salida lleva perfilado `FiledSuction`/`Ellipse`/`Bezier`).
     Constant,
     /// Interpolación lineal `e_LE + s·(e_TE - e_LE)` con derivada finita y constante.
+    #[default]
     Linear,
     /// Bézier cúbica suave sobre cuerda relativa `s ∈ [0, 1]` con controles
     /// `p1 = [s1, f1]` y `p2 = [s2, f2]` donde `f = 0` corresponde a `e_LE` y `f = 1` a `e_TE`
@@ -560,12 +562,6 @@ const fn default_thickness_p1() -> [f64; 2] {
 
 const fn default_thickness_p2() -> [f64; 2] {
     [0.75, 0.35]
-}
-
-impl Default for ThicknessLaw {
-    fn default() -> Self {
-        Self::Linear
-    }
 }
 
 impl ThicknessLaw {
@@ -667,7 +663,7 @@ pub enum ThicknessDirection {
     /// En el plano tangente de la superficie de corriente S1, perpendicular a la línea media.
     #[default]
     PerpendicularToMeanLine,
-    /// Normal 3D real a la superficie media (`∂P/∂m × ∂P/∂s`), como CFturbo para álabes con *lean*.
+    /// Normal 3D real a la superficie media (`∂P/∂m × ∂P/∂s`) para álabes con *lean*.
     PerpendicularToSurface,
     /// En dirección circunferencial (`θ`).
     Tangential,
@@ -802,7 +798,10 @@ mod tests {
                 let (_, d) = law.eval_with_deriv(0.005, 0.0025, s);
                 let num = (law.eval(0.005, 0.0025, s + eps) - law.eval(0.005, 0.0025, s - eps))
                     / (2.0 * eps);
-                assert!(d.is_finite() && (d - num).abs() < 1e-5, "{law:?} s={s}: {d} vs {num}");
+                assert!(
+                    d.is_finite() && (d - num).abs() < 1e-5,
+                    "{law:?} s={s}: {d} vs {num}"
+                );
             }
         }
     }

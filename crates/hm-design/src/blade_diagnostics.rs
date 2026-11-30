@@ -81,7 +81,11 @@ pub fn analyze_span_demolding(
     let spans: Vec<&[ConformalPoint]> = if !impeller.spans.is_empty() {
         impeller.spans.iter().map(|s| s.points.as_slice()).collect()
     } else if !impeller.fibers.is_empty() {
-        impeller.fibers.iter().map(|f| f.points.as_slice()).collect()
+        impeller
+            .fibers
+            .iter()
+            .map(|f| f.points.as_slice())
+            .collect()
     } else {
         Vec::new()
     };
@@ -109,7 +113,8 @@ pub fn analyze_span_demolding(
         };
     }
 
-    let mean_report = evaluate_cylindrical_demolding(&spans, result.selection.beta2_deg.to_radians());
+    let mean_report =
+        evaluate_cylindrical_demolding(&spans, result.selection.beta2_deg.to_radians());
     let Ok(loft) = build_blade_loft(result, impeller, None) else {
         return mean_report;
     };
@@ -376,7 +381,13 @@ pub fn effective_blade_loading_3d(
         impeller
             .fibers
             .iter()
-            .map(|f| (f.fiber.section_index() as f64 / 4.0, Some(f.fiber), f.length))
+            .map(|f| {
+                (
+                    f.fiber.section_index() as f64 / 4.0,
+                    Some(f.fiber),
+                    f.length,
+                )
+            })
             .collect()
     } else {
         return None;
@@ -401,9 +412,7 @@ pub fn effective_blade_loading_3d(
     let mean_span = spans
         .iter()
         .min_by(|a, b| (a.0 - 0.5).abs().total_cmp(&(b.0 - 0.5).abs()))?;
-    let worst_span = spans
-        .iter()
-        .min_by(|a, b| a.2.total_cmp(&b.2))?;
+    let worst_span = spans.iter().min_by(|a, b| a.2.total_cmp(&b.2))?;
 
     Some(BladeLoading3d {
         mean_xi: xi_for_length(mean_span.2),
@@ -446,11 +455,10 @@ pub fn effective_impeller_losses_3d(
                 result.selection.beta2_deg.to_radians(),
             )
             .min(BLADE_BLOCKAGE_LIMIT));
-    let outlet_throat = std::f64::consts::PI
-        * result.d2.si
-        * result.selection.beta2_deg.to_radians().sin()
-        / tau2
-        / blades;
+    let outlet_throat =
+        std::f64::consts::PI * result.d2.si * result.selection.beta2_deg.to_radians().sin()
+            / tau2
+            / blades;
     let nu = input
         .nu
         .filter(|v| v.is_finite() && *v > 0.0)
@@ -479,7 +487,7 @@ pub fn effective_impeller_losses_3d(
 }
 
 /// Análisis del ángulo de inclinación (*blade lean angle* `λ`) de la superficie media 3D
-/// en el marco local `(m, t, n)` de la superficie de corriente (CFturbo p. 533–534).
+/// en el marco local `(m, t, n)` de la superficie de corriente.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BladeLeanReport {
     /// Máximo `|λ|` a lo largo de la cuerda, en grados.
@@ -533,12 +541,12 @@ pub fn blade_lean_analysis(impeller: &ImpellerGeometry) -> Option<BladeLeanRepor
         let j1 = (j + 1).min(n_st - 1);
         let mut worst_st_lean = 0.0_f64;
 
-        for k in 0..n_spans {
+        for (k, grid) in grids.iter().enumerate().take(n_spans) {
             let k0 = k.saturating_sub(1);
             let k1 = (k + 1).min(n_spans - 1);
-            let p = &grids[k][j];
-            let p_j0 = &grids[k][j0];
-            let p_j1 = &grids[k][j1];
+            let p = &grid[j];
+            let p_j0 = &grid[j0];
+            let p_j1 = &grid[j1];
 
             // Marco local (m_hat, t_hat, n_hat) sobre la superficie de corriente axisimétrica.
             let (st, ct) = p.theta.sin_cos();
@@ -669,10 +677,16 @@ pub fn inlet_throat_3d(
             best
         };
 
-        let d_plus = dist_le_to_poly(le_ss, &span.pressure, pitch)
-            .min(dist_le_to_poly(le_ps, &span.suction, pitch));
-        let d_minus = dist_le_to_poly(le_ps, &span.suction, -pitch)
-            .min(dist_le_to_poly(le_ss, &span.pressure, -pitch));
+        let d_plus = dist_le_to_poly(le_ss, &span.pressure, pitch).min(dist_le_to_poly(
+            le_ps,
+            &span.suction,
+            pitch,
+        ));
+        let d_minus = dist_le_to_poly(le_ps, &span.suction, -pitch).min(dist_le_to_poly(
+            le_ss,
+            &span.pressure,
+            -pitch,
+        ));
         let opening_mm = d_plus.min(d_minus);
         if !opening_mm.is_finite() || opening_mm <= 1.0e-5 {
             return None;
@@ -693,8 +707,7 @@ pub fn inlet_throat_3d(
         b1_total = db;
     } else {
         for i in 0..(span_openings_m.len() - 1) {
-            let db =
-                (le_zr_m[i + 1][0] - le_zr_m[i][0]).hypot(le_zr_m[i + 1][1] - le_zr_m[i][1]);
+            let db = (le_zr_m[i + 1][0] - le_zr_m[i][0]).hypot(le_zr_m[i + 1][1] - le_zr_m[i][1]);
             area_m2 += 0.5 * (span_openings_m[i] + span_openings_m[i + 1]) * db;
             b1_total += db;
         }
@@ -936,8 +949,8 @@ pub fn geometry_diagnostics(
         } else {
             0.5 * lean.min_nominal_thickness_mm
         };
-        let thin_wall = lean.min_nominal_thickness_mm > 0.0
-            && lean.min_effective_thickness_mm < min_casting_mm;
+        let thin_wall =
+            lean.min_nominal_thickness_mm > 0.0 && lean.min_effective_thickness_mm < min_casting_mm;
         if lean.max_abs_lean_deg > LEAN_ANGLE_WARNING_DEG || thin_wall {
             diagnostics.push(
                 Diagnostic::warning(
@@ -1079,7 +1092,9 @@ fn point_segment_dist3(p: [f64; 3], a: [f64; 3], b: [f64; 3]) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use hm_geometry::blade_setup::{BladeLoadingSpanParams, ConformalSpanParams, MeanLineMode, MeanLineSetup, StackingMode};
+    use hm_geometry::blade_setup::{
+        BladeLoadingSpanParams, ConformalSpanParams, MeanLineMode, MeanLineSetup, StackingMode,
+    };
     use hm_units::parse_quantity;
 
     use super::*;
@@ -1246,8 +1261,7 @@ mod tests {
         .unwrap();
         let mer_ss = meridional_model(&s_shaped).unwrap();
         let geom_ss = geometry_with_meridian(&input, &s_shaped, &mer_ss).unwrap();
-        let diags_ss =
-            geometry_diagnostics(&input, &s_shaped, &geom_ss.impeller, Some(&mer_ss));
+        let diags_ss = geometry_diagnostics(&input, &s_shaped, &geom_ss.impeller, Some(&mer_ss));
         assert!(
             diags_ss.iter().any(|d| d.code == "HM-DES-057"),
             "punto central extremo debe disparar HM-DES-057"
@@ -1293,9 +1307,24 @@ mod tests {
     fn f5_demolding_diagnostic_061_detects_concave_span_and_stays_silent_on_valid_designs() {
         // 1) Diseños válidos por defecto (Free2d, Ruled3d, Free3d radial y SemiAxial): sin HM-DES-061.
         let valid_cases = [
-            ("Free2d", sample_input("120 m3/h", "45 m", "1450 rpm"), None, BladeShape::Free2d),
-            ("Ruled3d", sample_input("120 m3/h", "45 m", "1450 rpm"), None, BladeShape::Ruled3d),
-            ("Free3d_R1", sample_input("120 m3/h", "45 m", "2900 rpm"), None, BladeShape::Free3d),
+            (
+                "Free2d",
+                sample_input("120 m3/h", "45 m", "1450 rpm"),
+                None,
+                BladeShape::Free2d,
+            ),
+            (
+                "Ruled3d",
+                sample_input("120 m3/h", "45 m", "1450 rpm"),
+                None,
+                BladeShape::Ruled3d,
+            ),
+            (
+                "Free3d_R1",
+                sample_input("120 m3/h", "45 m", "2900 rpm"),
+                None,
+                BladeShape::Free3d,
+            ),
             (
                 "SemiAxial_M1",
                 sample_input("360 m3/h", "15 m", "2900 rpm"),
@@ -1349,8 +1378,14 @@ mod tests {
             }
         }
         let rep = analyze_span_demolding(&res, &geom.impeller);
-        assert!(rep.has_non_monotone_span, "debe detectar no monotonicidad en span: {rep:?}");
-        assert!(rep.has_undercut_risk, "debe marcar riesgo de contrasalida: {rep:?}");
+        assert!(
+            rep.has_non_monotone_span,
+            "debe detectar no monotonicidad en span: {rep:?}"
+        );
+        assert!(
+            rep.has_undercut_risk,
+            "debe marcar riesgo de contrasalida: {rep:?}"
+        );
         assert!(
             rep.max_sagitta_mm > DEMOLDING_SAGITTA_WARNING_MM
                 && rep.max_undercut_angle_deg > DEMOLDING_ANGLE_WARNING_DEG,

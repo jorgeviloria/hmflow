@@ -31,6 +31,8 @@ Diseño preliminar end-suction OH1/OH2
         sugerencia: Riesgo de cavitación a caudal alto: sube β1B o el área de entrada. Si conoces la incidencia real, fíjala con `incidence_deg` (0..4°, p. 411).
 [Error] HM-DES-007: NPSHa = 0.10 m no llega al necesario 6.78 m a Q = 144 m3/h dentro de la región preferente (0.7..1.2 Qd; Gülich 2020, tabla 6.2)
         sugerencia: Aumenta el NPSHa o reduce la velocidad de giro.
+[Warning] HM-DES-060: distribución de carga B'(M) desfavorable (deceleración estimada en succión w_SS,máx/w2 = 2.36, objetivo ≤ 1,60)
+        sugerencia: Suaviza la distribución de β(M) o usa el modo inverso (x, B') para equilibrar la carga del álabe.
 # stderr
 error: el diseño tiene errores; no se escribió el proyecto
 # status

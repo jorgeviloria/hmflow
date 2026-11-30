@@ -1110,29 +1110,6 @@ impl Workspace {
             })
             .count()
     }
-
-    pub(crate) fn status_line(&self) -> String {
-        if let Some(rotor) = self.special_rotor() {
-            return format!(
-                "{} · {} · Ø {:.2} mm · {} álabes",
-                rotor.law.family().label(),
-                rotor.law.family().shape_label(),
-                rotor.diameter_mm,
-                rotor.blade_count,
-            );
-        }
-        let result = &self.analysis.result;
-        format!(
-            "D2 {:.0} mm · nq {:.1} · η {:.1} % · NPSHr {:.2} m · P {:.1} kW · {} aviso{}",
-            result.d2.si * 1000.0,
-            result.nq,
-            result.eta * 100.0,
-            result.npshr_design.si,
-            result.p_shaft.si / 1000.0,
-            self.warning_count(),
-            if self.warning_count() == 1 { "" } else { "s" }
-        )
-    }
 }
 
 fn special_mesh(
@@ -1340,12 +1317,9 @@ impl Journal {
         self.entries.get(self.cursor).cloned()
     }
 
+    #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
         self.entries.len()
-    }
-
-    pub(crate) fn position(&self) -> usize {
-        self.cursor
     }
 
     pub(crate) fn can_undo(&self) -> bool {
@@ -1469,6 +1443,14 @@ pub(crate) fn recents() -> Vec<PathBuf> {
 }
 
 pub(crate) fn remember(path: &Path) {
+    update_recent(path, true);
+}
+
+pub(crate) fn forget(path: &Path) {
+    update_recent(path, false);
+}
+
+fn update_recent(path: &Path, remember: bool) {
     if cfg!(test) {
         return;
     }
@@ -1477,8 +1459,10 @@ pub(crate) fn remember(path: &Path) {
     };
     let mut paths = recents();
     paths.retain(|candidate| candidate != path);
-    paths.insert(0, path.to_path_buf());
-    paths.truncate(8);
+    if remember {
+        paths.insert(0, path.to_path_buf());
+        paths.truncate(8);
+    }
     if let Some(parent) = file.parent() {
         let _ = std::fs::create_dir_all(parent);
     }

@@ -12,7 +12,6 @@ mod dialogs;
 mod footer;
 mod form;
 mod geometry;
-mod history;
 mod material;
 mod meridian_edit;
 mod palette;
@@ -38,20 +37,7 @@ use crate::viewport3d::visibility::{ClipAxis, ShadingMode};
 pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
     let t = tokens::of(ui.ctx());
     ui.painter().rect_filled(ui.max_rect(), 0.0, t.background);
-    if app.state.material_editor.is_some() {
-        app_bar::show(app, ui);
-        material::show(app, ui);
-        dialogs::show(app, ui.ctx());
-        return;
-    }
-    if app.state.sketch_open {
-        app_bar::show(app, ui);
-        sketch::show(app, ui);
-        dialogs::show(app, ui.ctx());
-        palette::show(app, ui.ctx());
-        return;
-    }
-    let empty_workspace = app.state.start || app.state.project.is_none();
+    let empty_workspace = app.state.start || app.state.project.is_none() || app.state.form_for_new;
     if empty_workspace {
         app_bar::show(app, ui);
         egui::CentralPanel::default()
@@ -73,6 +59,26 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
     footer::show(app, ui);
     app_bar::show(app, ui);
     ribbon::show(app, ui);
+    if app.state.material_editor.is_some() {
+        material::show(app, ui);
+    } else if app.state.sketch_open {
+        sketch::show(app, ui);
+    } else {
+        show_model(app, ui, t);
+    }
+    form::show_modal(app, ui.ctx());
+    sheets::show(app, ui.ctx());
+    curves::show(app, ui.ctx());
+    aspiration::show(app, ui.ctx());
+    diagnostics::show(app, ui.ctx());
+    report::show(app, ui.ctx());
+    geometry::show(app, ui.ctx());
+    summary::show(app, ui.ctx());
+    dialogs::show(app, ui.ctx());
+    palette::show(app, ui.ctx());
+}
+
+fn show_model(app: &mut App, ui: &mut egui::Ui, t: &tokens::Tokens) {
     // Panel lateral acoplado del editor de álabes junto al visor 3D principal (Fase 6).
     blade::show(app, ui);
     egui::CentralPanel::default()
@@ -237,16 +243,6 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
             };
             viewport3d::gizmo(ui, rect, &mut app.camera, cad_scene.as_ref(), mesh);
         });
-    form::show_modal(app, ui.ctx());
-    sheets::show(app, ui.ctx());
-    curves::show(app, ui.ctx());
-    aspiration::show(app, ui.ctx());
-    diagnostics::show(app, ui.ctx());
-    report::show(app, ui.ctx());
-    geometry::show(app, ui.ctx());
-    summary::show(app, ui.ctx());
-    dialogs::show(app, ui.ctx());
-    palette::show(app, ui.ctx());
 }
 
 fn show_clip_panel(app: &mut App, ui: &mut egui::Ui, view: egui::Rect) {

@@ -31,6 +31,8 @@ Diseño preliminar end-suction OH1/OH2
         sugerencia: Riesgo de cavitación a caudal alto: sube β1B o el área de entrada. Si conoces la incidencia real, fíjala con `incidence_deg` (0..4°, p. 411).
 [Warning] HM-DES-012: NPSHa no indicado; no se evaluó el margen de cavitación
         sugerencia: Indica el NPSH disponible de la instalación (--npsha en design, npsha en [operating]).
+[Warning] HM-DES-060: distribución de carga B'(M) desfavorable (deceleración estimada en succión w_SS,máx/w2 = 2.36, objetivo ≤ 1,60)
+        sugerencia: Suaviza la distribución de β(M) o usa el modo inverso (x, B') para equilibrar la carga del álabe.
 [Warning] HM-DES-009: rho = 998.2 kg/m3 no es la densidad del agua a 80.0 °C (971.8 kg/m3)
         sugerencia: Corrige rho o, si el fluido no es agua, usa fluid = "custom".
 escrito hot-water-rho.hmf

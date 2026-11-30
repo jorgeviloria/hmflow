@@ -33,6 +33,18 @@ Diseño preliminar end-suction OH1/OH2
         sugerencia: Esos ángulos son el metal de cada fibra. La curva del informe es la línea media; el θ de cada fibra se integra sobre su meridiano.
 [Warning] HM-DES-012: NPSHa no indicado; no se evaluó el margen de cavitación
         sugerencia: Indica el NPSH disponible de la instalación (--npsha en design, npsha en [operating]).
+[Warning] HM-DES-055: solape excesivo Z·Δθ/(2π) = 2.48 (medio 2.48) por encima de 2.00 para nq = 72.3: pérdidas elevadas por fricción en el canal
+        sugerencia: Reduce el envolvimiento Δφ o el número de álabes Z.
+[Warning] HM-DES-056: bloqueo de álabe elevado en 3D (25.8 % > 25 %): pérdidas de entrada y sensibilidad a cavitación
+        sugerencia: Revisa el espesor del álabe, el diámetro de entrada o el número Z.
+[Warning] HM-DES-057: ángulo β no monótono en los spans 3D [0%, 100%]: β sube y baja entre ataque y salida
+        sugerencia: Revisa las manijas de curvatura o el ángulo de envolvimiento Δφ.
+[Warning] HM-DES-058: inclinación del álabe (lean) λ_máx = 49.6° al 40 % de la cuerda (espesor estructural efectivo e·cos λ = 2.61 mm frente a 3.00 mm nominal)
+        sugerencia: Ajusta el apilamiento (Stacking/Rake) o el acoplamiento entre cubo y tapa para reducir el alabeo y facilitar la fundición/mecanizado.
+[Info] HM-DES-059: garganta geométrica de entrada 3D A1q = 33.0 cm² (a1q = 29.8 mm): w1q/w1m = 0.51 fuera de la banda óptima 0,75..0,85 (Gülich)
+        sugerencia: Revisa β1B, la incidencia, Z o la inclinación del borde de ataque.
+[Warning] HM-DES-060: distribución de carga B'(M) desfavorable (zona de carga negativa/inversión y deceleración estimada en succión w_SS,máx/w2 = 12.25, objetivo ≤ 1,60)
+        sugerencia: Suaviza la distribución de β(M) o usa el modo inverso (x, B') para equilibrar la carga del álabe.
 escrito sweep-high.hmf
 # stderr
 # status

@@ -19,6 +19,11 @@ use crate::provenance::{read_face_group, remap_face_groups, tag_face};
 use crate::{BladePart, CadError, DisplayQuality, FaceGroup};
 
 type Point = [f64; 3];
+type SplinePoles = (Vec<f64>, Vec<Point>);
+type VertexNormals = std::collections::HashMap<(i64, i64, i64), [f64; 3]>;
+
+/// Tipo de flanco, grados de la superficie y dimensiones de su red de control.
+pub type BladeFlankUvDegrees = (BladePart, (usize, usize), (usize, usize));
 
 /// Tramo opcional de una curva meridional (arco o spline).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -275,10 +280,15 @@ impl ImpellerSolid {
                 .map(|&face_id| read_face_group(&guard, face_id))
                 .collect::<Vec<_>>()
         };
-        if face_groups
-            .iter()
-            .any(|g| matches!(g, FaceGroup::Blade { index: 0, part: BladePart::LeadingCap }))
-        {
+        if face_groups.iter().any(|g| {
+            matches!(
+                g,
+                FaceGroup::Blade {
+                    index: 0,
+                    part: BladePart::LeadingCap
+                }
+            )
+        }) {
             let mut guard = body.kernel();
             for (face_idx, &face_id) in order.faces.iter().enumerate() {
                 if matches!(
@@ -363,10 +373,15 @@ impl ImpellerSolid {
                 .map(|&face_id| read_face_group(&guard, face_id))
                 .collect::<Vec<_>>()
         };
-        if face_groups
-            .iter()
-            .any(|g| matches!(g, FaceGroup::Blade { index: 0, part: BladePart::LeadingCap }))
-        {
+        if face_groups.iter().any(|g| {
+            matches!(
+                g,
+                FaceGroup::Blade {
+                    index: 0,
+                    part: BladePart::LeadingCap
+                }
+            )
+        }) {
             let mut guard = body.kernel();
             for (face_idx, &face_id) in order.faces.iter().enumerate() {
                 if matches!(
@@ -446,7 +461,7 @@ impl ImpellerSolid {
 
     /// Devuelve `(BladePart, (deg_u, deg_v), (n_u, n_v))` para cada cara de presión o succión spline del B-Rep.
     #[must_use]
-    pub fn blade_flank_uv_degrees(&self) -> Vec<(BladePart, (usize, usize), (usize, usize))> {
+    pub fn blade_flank_uv_degrees(&self) -> Vec<BladeFlankUvDegrees> {
         self.record
             .faces
             .iter()
@@ -536,7 +551,7 @@ impl ImpellerSolid {
         }
 
         // Validación en un paso: radio, tangencia, cobertura de ambos lados, holgura y garganta.
-        let single_solid = self.from_modified_body(candidate, None)?;
+        let single_solid = self.rebuild_with_body(candidate, None)?;
         let single_mesh = single_solid.tessellate(DisplayQuality::Normal)?;
         let validation = validate_single_passage_fillet(
             &single_mesh,
@@ -561,7 +576,7 @@ impl ImpellerSolid {
         }
 
         let fillet_build_ms = start.elapsed().as_secs_f64() * 1000.0;
-        let mut built = self.from_modified_body(final_body, None)?;
+        let mut built = self.rebuild_with_body(final_body, None)?;
         let fillet_face_count = built
             .face_groups
             .iter()
@@ -590,7 +605,7 @@ impl ImpellerSolid {
         Ok(built)
     }
 
-    fn from_modified_body(
+    fn rebuild_with_body(
         &self,
         body: Body,
         root_fillet: Option<RootFilletReport>,
@@ -714,10 +729,8 @@ fn tessellate_record(
             (f64::from(p[2]) * 50.0).round() as i64,
         )
     };
-    let mut face_vert_normals: std::collections::HashMap<
-        u32,
-        std::collections::HashMap<(i64, i64, i64), [f64; 3]>,
-    > = std::collections::HashMap::new();
+    let mut face_vert_normals: std::collections::HashMap<u32, VertexNormals> =
+        std::collections::HashMap::new();
     for (&tri, &f_idx) in mesh.triangles.iter().zip(&mesh.tri_face) {
         let is_flank = matches!(
             face_groups.get(f_idx as usize),
@@ -1357,7 +1370,7 @@ fn split_bspline_at(
     mut knots: Vec<f64>,
     mut pts: Vec<Point>,
     u_split: f64,
-) -> Result<((Vec<f64>, Vec<Point>), (Vec<f64>, Vec<Point>)), CadError> {
+) -> Result<(SplinePoles, SplinePoles), CadError> {
     let degree = knots
         .len()
         .checked_sub(pts.len() + 1)
@@ -1478,8 +1491,8 @@ fn build_blade(blade: &Blade<'_>, outlet_radius_mm: f64) -> Result<Body, CadErro
         for i in (0..stations).rev() {
             wrap_u.push(0.5 * (1.0 - chord[i]));
         }
-        for i in 1..stations {
-            wrap_u.push(0.5 * (1.0 + chord[i]));
+        for &position in &chord[1..stations] {
+            wrap_u.push(0.5 * (1.0 + position));
         }
 
         let mut p_cols: Vec<(Vec<f64>, Vec<Point>)> = Vec::with_capacity(span);
@@ -2212,10 +2225,7 @@ fn build_impeller_body(
             )?;
         }
 
-        let eye_inlet = [
-            [eye_cut_z, hub_up[0][1]],
-            [eye_cut_z, shroud_up[0][1]],
-        ];
+        let eye_inlet = [[eye_cut_z, hub_up[0][1]], [eye_cut_z, shroud_up[0][1]]];
         let inlet_void = revolve_tagged(
             RevolveSection {
                 wall: &shroud_up,
@@ -2501,7 +2511,12 @@ fn build_open_rotor_body(
     rotate_body_z(&cylinder, seam_rad + 0.53, "rotar costura cilindro D2")?;
     tag_all_faces(&cylinder, FaceGroup::OutletRim)?;
 
-    require_boolean(rotor, cylinder, BooleanOp::Intersect, "mecanizado D2 rodete abierto")
+    require_boolean(
+        rotor,
+        cylinder,
+        BooleanOp::Intersect,
+        "mecanizado D2 rodete abierto",
+    )
 }
 
 /// Estima la longitud de una arista B-Rep a partir de sus vértices o puntos de control.
@@ -2587,18 +2602,14 @@ fn blend_blade_roots(
 
     let min_edge_len = (spec.radius_mm * 2.0).max(3.0);
 
-    let collect_root_edges = |body: &Body,
-                              wall: FaceGroup|
-     -> Result<
-        (
-            solidcore_ops::Order,
-            Vec<usize>,
-            Vec<usize>,
-            Vec<usize>,
-            Vec<Vec<usize>>,
-        ),
-        CadError,
-    > {
+    type RootEdges = (
+        solidcore_ops::Order,
+        Vec<usize>,
+        Vec<usize>,
+        Vec<usize>,
+        Vec<Vec<usize>>,
+    );
+    let collect_root_edges = |body: &Body, wall: FaceGroup| -> Result<RootEdges, CadError> {
         let (record, order) = stage("leer topología para empalme", body.to_record())?;
         let face_groups: Vec<FaceGroup> = {
             let guard = body.kernel();
@@ -2700,14 +2711,14 @@ fn blend_blade_roots(
         let mut guard = body.kernel();
         let faces = guard.face_list().to_vec();
         for &native_idx in made {
-            if let Some(&face_id) = faces.get(native_idx) {
-                if read_face_group(&guard, face_id) == FaceGroup::Unidentified {
-                    stage(
-                        "etiquetar cara de empalme",
-                        tag_face(&mut guard, face_id, fillet_group),
-                    )?;
-                    newly_tagged += 1;
-                }
+            if let Some(&face_id) = faces.get(native_idx)
+                && read_face_group(&guard, face_id) == FaceGroup::Unidentified
+            {
+                stage(
+                    "etiquetar cara de empalme",
+                    tag_face(&mut guard, face_id, fillet_group),
+                )?;
+                newly_tagged += 1;
             }
         }
         Ok(newly_tagged)

@@ -43,7 +43,7 @@ pub struct BladeLoftSpan {
 
 impl BladeLoftSpan {
     /// Contorno cerrado `[PS(LE→TE), SS(TE→LE), PS(LE)]` en mm para dibujar los
-    /// croquis de perfiles por span en el visor 3D (estilo vista previa CFturbo).
+    /// croquis de perfiles por span en el visor 3D.
     #[must_use]
     pub fn closed_profile_mm(&self) -> Vec<[f64; 3]> {
         if self.pressure.is_empty() || self.suction.is_empty() {
@@ -52,10 +52,12 @@ impl BladeLoftSpan {
         let mut loop_pts = Vec::with_capacity(self.pressure.len() + self.suction.len() + 1);
         loop_pts.extend_from_slice(&self.pressure);
         // Si PS y SS coinciden en TE (borde redondeado), evitar punto duplicado.
-        let skip_te = usize::from(dist3(
-            *self.pressure.last().unwrap(),
-            *self.suction.last().unwrap(),
-        ) < 1.0e-5);
+        let skip_te = usize::from(
+            dist3(
+                *self.pressure.last().unwrap(),
+                *self.suction.last().unwrap(),
+            ) < 1.0e-5,
+        );
         for &p in self.suction.iter().rev().skip(skip_te) {
             loop_pts.push(p);
         }
@@ -229,7 +231,7 @@ pub fn build_blade_loft(
     let direction = result.selection.thickness_direction;
     let shape = result.selection.blade_shape;
 
-    // Fase F.1 (Fabricabilidad 2D — Gülich §7.2.2 / CFturbo 2D Radial):
+    // Fase F.1 (Fabricabilidad 2D — Gülich §7.2.2 · rodete radial 2D):
     // Un álabe 2D es una extrusión cilíndrica axial exacta (generatrices rectas paralelas
     // al eje Z, grado 1 en v, normal de espesor puramente plana dz = 0, dr = 1).
     if !result.selection.uses_blade_fibers() {
@@ -260,10 +262,7 @@ pub fn build_blade_loft(
             .collect()
     };
     if ruled && raw_spans.len() >= 2 {
-        raw_spans = vec![
-            raw_spans[0].clone(),
-            raw_spans[raw_spans.len() - 1].clone(),
-        ];
+        raw_spans = vec![raw_spans[0].clone(), raw_spans[raw_spans.len() - 1].clone()];
     }
 
     if raw_spans.len() < 2 {
@@ -305,14 +304,12 @@ pub fn build_blade_loft(
         }
     }
     let radial_outlet = r_min_te.is_finite() && (r_max_te - r_min_te) < 0.1;
-    let eff_direction = if !ruled
-        && radial_outlet
-        && direction == ThicknessDirection::PerpendicularToMeanLine
-    {
-        ThicknessDirection::PerpendicularToSurface
-    } else {
-        direction
-    };
+    let eff_direction =
+        if !ruled && radial_outlet && direction == ThicknessDirection::PerpendicularToMeanLine {
+            ThicknessDirection::PerpendicularToSurface
+        } else {
+            direction
+        };
 
     let n_spans = sampled.len();
     let n_st = sample_s.len();
@@ -323,7 +320,9 @@ pub fn build_blade_loft(
         let col = &sampled[k];
         let chord_mm = col.last().map_or(0.0, |p| p.chord_mm);
         let outlet_thick_mm = col.last().map_or(0.0, |p| p.thickness_mm);
-        let beta2 = col.last().map_or(result.selection.beta2_deg.to_radians(), |p| p.beta);
+        let beta2 = col
+            .last()
+            .map_or(result.selection.beta2_deg.to_radians(), |p| p.beta);
 
         let mut mean = Vec::with_capacity(n_st);
         let mut pressure = Vec::with_capacity(n_st);
@@ -353,13 +352,8 @@ pub fn build_blade_loft(
                     let b = sampled[k_hi][j].xyz_mm();
                     [b[0] - a[0], b[1] - a[1], b[2] - a[2]]
                 });
-            let normal = analytic_thickness_normal(
-                eff_direction,
-                p.theta,
-                p.beta,
-                m_unit,
-                span_tangent_xyz,
-            );
+            let normal =
+                analytic_thickness_normal(eff_direction, p.theta, p.beta, m_unit, span_tangent_xyz);
             let [ps_off, ss_off] = edges.offsets_with_tip(
                 p.chord_mm,
                 chord_mm,
@@ -449,10 +443,10 @@ fn build_2d_cylindrical_loft(
                 let b2_mm = (result.b2.si * 1000.0).max(1.0);
                 z_max = z_min + b2_mm;
             }
-            let hub_z_avg = hub.points.iter().map(|p| p.z).sum::<f64>()
-                / hub.points.len().max(1) as f64;
-            let shroud_z_avg = shroud.points.iter().map(|p| p.z).sum::<f64>()
-                / shroud.points.len().max(1) as f64;
+            let hub_z_avg =
+                hub.points.iter().map(|p| p.z).sum::<f64>() / hub.points.len().max(1) as f64;
+            let shroud_z_avg =
+                shroud.points.iter().map(|p| p.z).sum::<f64>() / shroud.points.len().max(1) as f64;
             let (z0, z1) = if hub_z_avg >= shroud_z_avg {
                 (z_max, z_min)
             } else {
@@ -465,14 +459,8 @@ fn build_2d_cylindrical_loft(
                 .map(|(h, s)| [[h.z * 1000.0, h.r * 1000.0], [s.z * 1000.0, s.r * 1000.0]]);
             (r_min, r_max, z0, z1, le_seg)
         } else {
-            let r_min = impeller
-                .blade
-                .first()
-                .map_or(result.d1.si * 0.5, |p| p.r);
-            let r_max = impeller
-                .blade
-                .last()
-                .map_or(result.d2.si * 0.5, |p| p.r);
+            let r_min = impeller.blade.first().map_or(result.d1.si * 0.5, |p| p.r);
+            let r_max = impeller.blade.last().map_or(result.d2.si * 0.5, |p| p.r);
             let z_shroud = meridian
                 .and_then(|m| m.blade_meridian().stations.last().map(|s| s.width))
                 .unwrap_or(result.b2.si * 1000.0)
@@ -558,8 +546,7 @@ fn build_2d_cylindrical_loft(
         plan_points_from_blade(&impeller.blade)
     };
 
-    if plan_points.len() >= 2
-        && leading_edge_zr_mm.is_some_and(|[a, b]| (b[1] - a[1]).abs() > 0.1)
+    if plan_points.len() >= 2 && leading_edge_zr_mm.is_some_and(|[a, b]| (b[1] - a[1]).abs() > 0.1)
     {
         let p0 = plan_points[0].clone();
         let ext_r = (p0.r - 0.002).max(0.002);
@@ -648,12 +635,8 @@ fn build_2d_cylindrical_loft(
 
     for p in &col {
         let normal = analytic_thickness_normal(planar_dir, p.theta, p.beta, [0.0, 1.0], None);
-        let [ps_off, ss_off] = edges.offsets_with_tip(
-            p.chord_mm,
-            chord_mm,
-            0.5,
-            [p.thickness_mm, outlet_thick_mm],
-        );
+        let [ps_off, ss_off] =
+            edges.offsets_with_tip(p.chord_mm, chord_mm, 0.5, [p.thickness_mm, outlet_thick_mm]);
         let cx = p.r_mm * p.theta.cos();
         let cy = p.r_mm * p.theta.sin();
         mean_xy.push([cx, cy]);
@@ -951,13 +934,13 @@ fn apply_meridional_cutoff(spans: &mut [BladeLoftSpan]) {
             let mut tail: Vec<[f64; 3]> = face[start..crossing].to_vec();
             tail.push(b);
             let end_idx = (tail.len() - 2) as f64 + f;
-            for i in (start + 1)..(count - 1) {
-                let pos = (i - start) as f64 * end_idx / (count - start - 1) as f64;
+            for (offset, point) in face[start + 1..count - 1].iter_mut().enumerate() {
+                let pos = (offset + 1) as f64 * end_idx / (count - start - 1) as f64;
                 let idx = (pos as usize).min(tail.len() - 2);
                 let w = pos - idx as f64;
                 let p0 = tail[idx];
                 let p1 = tail[idx + 1];
-                face[i] = [
+                *point = [
                     p0[0] + w * (p1[0] - p0[0]),
                     p0[1] + w * (p1[1] - p0[1]),
                     p0[2] + w * (p1[2] - p0[2]),
@@ -1012,17 +995,16 @@ fn adaptive_chord_parameters(span: &SpanCamber, edges: BladeEdges) -> Vec<f64> {
     } else {
         0.0
     };
-    let te_frac = if (edges.trailing.shape.rounded() || edges.trailing.shape.filed())
-        && chord_mm > 1e-9
-    {
-        (edges
-            .trailing
-            .effective_length(chord_mm, span.span_fraction, e_te)
-            / chord_mm)
-            .clamp(0.02, 0.25)
-    } else {
-        0.0
-    };
+    let te_frac =
+        if (edges.trailing.shape.rounded() || edges.trailing.shape.filed()) && chord_mm > 1e-9 {
+            (edges
+                .trailing
+                .effective_length(chord_mm, span.span_fraction, e_te)
+                / chord_mm)
+                .clamp(0.02, 0.25)
+        } else {
+            0.0
+        };
 
     let mut params = vec![0.0_f64];
     if le_frac > 0.0 {
@@ -1173,7 +1155,9 @@ fn conformal_outlet_extension(
     let r0 = last_m[0].hypot(last_m[1]);
     let z0 = last_m[2];
     let theta0 = last_m[1].atan2(last_m[0]);
-    let beta2 = span.beta2_rad.clamp(5.0_f64.to_radians(), FRAC_PI_2 - 1.0e-4);
+    let beta2 = span
+        .beta2_rad
+        .clamp(5.0_f64.to_radians(), FRAC_PI_2 - 1.0e-4);
     let exit_dir = exit_dir_override.unwrap_or(span.exit_meridian_unit);
 
     let dm_arc = delta_s_mm * beta2.sin();
@@ -1188,7 +1172,11 @@ fn conformal_outlet_extension(
     let dtheta = theta1 - theta0;
     let (sd, cd) = dtheta.sin_cos();
     let shift_face = |face: [f64; 3]| {
-        let rel = [face[0] - last_m[0], face[1] - last_m[1], face[2] - last_m[2]];
+        let rel = [
+            face[0] - last_m[0],
+            face[1] - last_m[1],
+            face[2] - last_m[2],
+        ];
         let rx = cd * rel[0] - sd * rel[1];
         let ry = sd * rel[0] + cd * rel[1];
         [mean_ext[0] + rx, mean_ext[1] + ry, mean_ext[2] + rel[2]]
@@ -1358,15 +1346,30 @@ mod tests {
     fn blade_loft_spec_builds_in_f64_with_adaptive_sampling_and_safe_extensions() {
         // R1 (radial 3D), M1 (semiaxial 3D), y bomba pequeña tipo E1 (alta rpm, D2 reducido).
         let cases = [
-            ("R1", duty("120 m3/h", "45 m", "2900 rpm"), None, BladeShape::Free3d),
+            (
+                "R1",
+                duty("120 m3/h", "45 m", "2900 rpm"),
+                None,
+                BladeShape::Free3d,
+            ),
             (
                 "M1",
                 duty("360 m3/h", "15 m", "2900 rpm"),
                 Some(ImpellerKind::SemiAxial),
                 BladeShape::Free3d,
             ),
-            ("Ruled", duty("120 m3/h", "45 m", "2900 rpm"), None, BladeShape::Ruled3d),
-            ("2D", duty("120 m3/h", "45 m", "2900 rpm"), None, BladeShape::Free2d),
+            (
+                "Ruled",
+                duty("120 m3/h", "45 m", "2900 rpm"),
+                None,
+                BladeShape::Ruled3d,
+            ),
+            (
+                "2D",
+                duty("120 m3/h", "45 m", "2900 rpm"),
+                None,
+                BladeShape::Free2d,
+            ),
         ];
 
         for (label, input, impeller, shape) in cases {
@@ -1404,7 +1407,10 @@ mod tests {
                 // El contorno cerrado para croquis 3D empieza y acaba en el mismo punto.
                 let profile = span.closed_profile_mm();
                 assert!(profile.len() > 20, "{label}");
-                assert!(dist3(profile[0], *profile.last().unwrap()) < 1e-9, "{label}");
+                assert!(
+                    dist3(profile[0], *profile.last().unwrap()) < 1e-9,
+                    "{label}"
+                );
             }
 
             let grid = loft.to_cad_grid(4.0).unwrap();
@@ -1482,9 +1488,21 @@ mod tests {
             ..Default::default()
         };
         let cases = [
-            (duty("120 m3/h", "45 m", "1450 rpm"), BladeShape::Free2d, MeridianEdits::default()),
-            (duty("120 m3/h", "45 m", "1450 rpm"), BladeShape::LogSpiral2d, MeridianEdits::default()),
-            (duty("120 m3/h", "45 m", "2900 rpm"), BladeShape::CircularArc2d, reachable_edits),
+            (
+                duty("120 m3/h", "45 m", "1450 rpm"),
+                BladeShape::Free2d,
+                MeridianEdits::default(),
+            ),
+            (
+                duty("120 m3/h", "45 m", "1450 rpm"),
+                BladeShape::LogSpiral2d,
+                MeridianEdits::default(),
+            ),
+            (
+                duty("120 m3/h", "45 m", "2900 rpm"),
+                BladeShape::CircularArc2d,
+                reachable_edits,
+            ),
         ];
         for (input, shape, medits) in cases {
             // Con entrada roma (`Blunt`), la 2D emite exactamente 2 spans idénticos en (x, y)
@@ -1541,7 +1559,10 @@ mod tests {
 
             // Rejilla CAD extendida también estrictamente grado 1 (span == 2) y vertical en salida D2.
             let grid = loft.to_cad_grid(5.0).unwrap();
-            assert_eq!(grid.span, 2, "{shape:?} debe entregar 2 columnas a SolidCore");
+            assert_eq!(
+                grid.span, 2,
+                "{shape:?} debe entregar 2 columnas a SolidCore"
+            );
             assert!(grid.ruled);
             for st in 0..grid.stations {
                 let p0 = grid.pressure[st * 2];
@@ -1601,7 +1622,13 @@ mod tests {
         //    con ataque asimétrico Bézier, espesores distintos cubo/tapa, recorte meridional
         //    y respaldo sin `spans` (solo `fibers`).
         let cases = [
-            ("Radial-Cutoff", duty("120 m3/h", "45 m", "1450 rpm"), None, true, false),
+            (
+                "Radial-Cutoff",
+                duty("120 m3/h", "45 m", "1450 rpm"),
+                None,
+                true,
+                false,
+            ),
             (
                 "Radial-FibersFallback",
                 duty("120 m3/h", "45 m", "1450 rpm"),
@@ -1644,17 +1671,25 @@ mod tests {
             )
             .unwrap();
             let meridian = crate::meridian::meridional_model(&res).unwrap();
-            let mut geom = crate::geometry::geometry_with_meridian(&input, &res, &meridian).unwrap();
+            let mut geom =
+                crate::geometry::geometry_with_meridian(&input, &res, &meridian).unwrap();
             if clear_spans {
                 geom.impeller.spans.clear();
             }
             let loft = build_blade_loft(&res, &geom.impeller, Some(&meridian)).unwrap();
             assert!(loft.ruled, "{tag}: loft.ruled debe ser true");
-            assert_eq!(loft.spans.len(), 2, "{tag}: Ruled3d debe emitir exactamente 2 spans");
+            assert_eq!(
+                loft.spans.len(),
+                2,
+                "{tag}: Ruled3d debe emitir exactamente 2 spans"
+            );
 
             let grid = loft.to_cad_grid(5.0).unwrap();
             assert!(grid.ruled, "{tag}: grid.ruled debe ser true");
-            assert_eq!(grid.span, 2, "{tag}: grid.span debe ser exactamente 2 (grado 1)");
+            assert_eq!(
+                grid.span, 2,
+                "{tag}: grid.span debe ser exactamente 2 (grado 1)"
+            );
 
             for st in 0..grid.stations {
                 let p_hub = loft.spans[0]

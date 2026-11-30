@@ -4,13 +4,15 @@ use eframe::egui;
 use eframe::egui_wgpu;
 
 use crate::shell;
-use crate::state::{GeometryTab, Pending, State};
+use crate::state::{GeometryTab, Pending, State, UiError};
 use crate::viewport3d::{self, camera::Camera};
 
 pub(crate) struct App {
     pub state: State,
     pub camera: Camera,
-    pub gpu_ready: bool,
+    pub(crate) start_guide_open: bool,
+    gpu_ready: bool,
+    recent_view: (bool, bool),
     capture: Option<Capture>,
     last_title: String,
 }
@@ -22,18 +24,13 @@ struct Capture {
 }
 
 impl App {
-    pub(crate) fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        let (gpu_ready, camera) = if let Some(render_state) = &cc.wgpu_render_state {
-            let depth = egui_wgpu::depth_format_from_bits(24, 0)
-                .unwrap_or(egui_wgpu::wgpu::TextureFormat::Depth24Plus);
-            (viewport3d::install(render_state, depth), Camera::default())
-        } else {
-            (false, Camera::default())
-        };
+    pub(crate) fn new() -> Self {
         let mut app = Self {
             state: State::default(),
-            camera,
-            gpu_ready,
+            camera: Camera::default(),
+            start_guide_open: false,
+            gpu_ready: false,
+            recent_view: (false, false),
             capture: std::env::var_os("HMF_SCREENSHOT").map(|path| Capture {
                 path: path.into(),
                 frames: 0,
@@ -46,39 +43,39 @@ impl App {
             match mode.to_str() {
                 Some("form") => app.state.open_new_project(),
                 Some("modal") => {
-                    app.load_sample(crate::design::SAMPLES[0].2);
+                    app.load_demo_sample(crate::design::SAMPLES[0].2);
                     app.state.open_point_modal();
                 }
                 Some("curves") => {
-                    app.load_sample(crate::design::SAMPLES[0].2);
+                    app.load_demo_sample(crate::design::SAMPLES[0].2);
                     app.state.open_curves();
                 }
                 Some("diagnostics") => {
-                    app.load_sample(crate::design::SAMPLES[0].2);
+                    app.load_demo_sample(crate::design::SAMPLES[0].2);
                     app.state.open_diagnostics();
                 }
                 Some("report") => {
-                    app.load_sample(crate::design::SAMPLES[0].2);
+                    app.load_demo_sample(crate::design::SAMPLES[0].2);
                     app.state.open_report();
                 }
                 Some("geometry") => {
-                    app.load_sample(crate::design::SAMPLES[0].2);
+                    app.load_demo_sample(crate::design::SAMPLES[0].2);
                     app.state.open_geometry(GeometryTab::Meridian);
                 }
                 Some("plan") => {
-                    app.load_sample(crate::design::SAMPLES[0].2);
+                    app.load_demo_sample(crate::design::SAMPLES[0].2);
                     app.state.open_geometry(GeometryTab::Plan);
                 }
                 Some("summary") => {
-                    app.load_sample(crate::design::SAMPLES[0].2);
+                    app.load_demo_sample(crate::design::SAMPLES[0].2);
                     app.state.open_summary();
                 }
                 Some("meridian") => {
-                    app.load_sample(crate::design::SAMPLES[0].2);
+                    app.load_demo_sample(crate::design::SAMPLES[0].2);
                     app.state.open_meridian_sketch();
                 }
                 Some("material" | "material_3d") => {
-                    app.load_sample(crate::design::SAMPLES[0].2);
+                    app.load_demo_sample(crate::design::SAMPLES[0].2);
                     app.state.open_material();
                     if mode == "material_3d"
                         && let (Some(editor), Some(project)) =
@@ -90,7 +87,7 @@ impl App {
                     }
                 }
                 Some("blade") => {
-                    app.load_sample(crate::design::SAMPLES[0].2);
+                    app.load_demo_sample(crate::design::SAMPLES[0].2);
                     app.state.open_blade_editor();
                 }
                 Some("4hh") => {
@@ -99,7 +96,7 @@ impl App {
                         .find(|(name, _, _)| *name == "4HH 1800")
                         .map(|(_, _, point)| *point)
                         .expect("el ejemplo 4HH 1800 está en la lista");
-                    app.load_sample(point);
+                    app.load_demo_sample(point);
                 }
                 Some("semiaxial") => {
                     if app.state.generate_semiaxial_sample() {
@@ -107,7 +104,7 @@ impl App {
                     }
                 }
                 _ => {
-                    app.load_sample(crate::design::SAMPLES[0].2);
+                    app.load_demo_sample(crate::design::SAMPLES[0].2);
                 }
             }
         }
@@ -132,37 +129,28 @@ impl App {
         generated
     }
 
-    pub(crate) fn load_sample(&mut self, point: crate::design::DesignPoint) -> bool {
-        let Some(index) = crate::design::SAMPLES
-            .iter()
-            .position(|(_, _, sample)| *sample == point)
-        else {
-            let generated = self.state.generate_sample(point);
-            if generated {
-                self.frame_project();
-            }
-            return generated;
-        };
-        let generated = self.state.request_sample(index);
-        if generated {
+    fn load_demo_sample(&mut self, point: crate::design::DesignPoint) {
+        if self.state.generate_sample(point) {
             self.frame_project();
         }
-        generated
     }
 
     pub(crate) fn undo(&mut self) {
-        if self.state.undo() {
+        if self.can_leave_meridian() && self.state.undo() {
             self.frame_project();
         }
     }
 
     pub(crate) fn redo(&mut self) {
-        if self.state.redo() {
+        if self.can_leave_meridian() && self.state.redo() {
             self.frame_project();
         }
     }
 
     pub(crate) fn primary_generate(&mut self) {
+        if !self.can_leave_meridian() {
+            return;
+        }
         if self.state.form.is_some() && !self.state.point_modal {
             self.generate();
         } else if self.state.project.is_some() {
@@ -172,7 +160,106 @@ impl App {
         }
     }
 
+    fn can_leave_meridian(&mut self) -> bool {
+        let message = if self.state.meridian_has_draft() {
+            "Aplica o cancela el croquis del canal antes de cambiar de herramienta."
+        } else if self.state.material_has_draft() {
+            "Aplica o cancela el borrador de material antes de cambiar de herramienta."
+        } else {
+            return true;
+        };
+        self.state.error = Some(UiError::message("Cambios sin aplicar", message));
+        false
+    }
+
+    fn show_material(&mut self, view_3d: bool) {
+        self.state.open_material();
+        if let (Some(editor), Some(workspace)) =
+            (&mut self.state.material_editor, &self.state.project)
+            && editor.view_3d != view_3d
+        {
+            editor.view_3d = view_3d;
+            if view_3d {
+                editor.update_mesh(workspace);
+                let mesh = editor.mesh.as_ref().unwrap_or(&workspace.mesh);
+                self.camera.frame(mesh.center, mesh.radius);
+            }
+        }
+    }
+
     pub(crate) fn command(&mut self, label: &str) {
+        if self.state.sketch_open {
+            match label {
+                "Ajustar" => {
+                    self.state.sketch_need_fit = true;
+                    return;
+                }
+                "Rejilla" => {
+                    self.state.sketch_grid = !self.state.sketch_grid;
+                    return;
+                }
+                "Cancelar croquis" => {
+                    self.state.close_sketch();
+                    return;
+                }
+                "Aplicar y ver 3D" | "Aplicar e ir a álabes" => {
+                    if self.state.apply_meridian() {
+                        self.frame_project();
+                        if label == "Aplicar e ir a álabes" {
+                            self.state.open_blade_editor();
+                        }
+                    }
+                    return;
+                }
+
+                _ => {}
+            }
+        }
+        if let (Some(editor), Some(workspace)) =
+            (&mut self.state.material_editor, &self.state.project)
+        {
+            match label {
+                "Ajustar" => {
+                    editor.zoom = 1.0;
+                    editor.pan = egui::Vec2::ZERO;
+                    editor.fit_z = None;
+                    return;
+                }
+                "Ajuste · 1 mm" => {
+                    editor.snap = !editor.snap;
+                    return;
+                }
+                "En corte" => {
+                    editor.cutaway = !editor.cutaway;
+                    editor.update_mesh(workspace);
+                    return;
+                }
+                "Aplicar material" => {
+                    if editor.error.is_none() && self.state.apply_material() {
+                        self.frame_project();
+                        self.state.open_meridian_sketch();
+                    }
+                    return;
+                }
+                "Cancelar material" => {
+                    self.state.open_meridian_sketch();
+                    return;
+                }
+                "Material" | "Material 2D" | "Material 3D" => {
+                    self.show_material(label == "Material 3D");
+                    return;
+                }
+                _ => {}
+            }
+        }
+        let same_channel =
+            self.state.sketch_open && matches!(label, "Editar meridiano" | "Canal hidráulico");
+        if !same_channel
+            && !matches!(label, "Buscar" | "Guardar" | "Guardar como…")
+            && !self.can_leave_meridian()
+        {
+            return;
+        }
         if self
             .state
             .project
@@ -180,13 +267,15 @@ impl App {
             .is_some_and(|workspace| workspace.special_rotor().is_some())
         {
             match label {
-                "Álabes" | "Diámetros" | "Editar meridiano" | "Meridiano" | "Geometría 2D"
-                | "Planta" | "Resumen" => {
+                "Álabes" | "Diámetros" | "Editar meridiano" | "Canal hidráulico" | "Meridiano"
+                | "Geometría 2D" | "Planta" | "Resumen" => {
                     self.state.open_blade_editor();
                     return;
                 }
                 "Aspiración"
                 | "Material"
+                | "Material 2D"
+                | "Material 3D"
                 | "Exportar STEP…"
                 | "Resultados"
                 | "Campos"
@@ -217,7 +306,9 @@ impl App {
             "Punto" | "Fluido" => self.state.open_point_modal(),
             "Álabes" | "Diámetros" => self.state.open_impeller(),
             "Aspiración" => self.state.open_aspiration(),
-            "Material" => self.state.open_material(),
+            "Material" | "Material 2D" | "Material 3D" => {
+                self.show_material(label == "Material 3D")
+            }
             "Exportar STEP…" => self.state.export_material_step(),
             "Álabe" | "Álabe β(r)" | "Editar álabe" | "Líneas medias" => {
                 self.state
@@ -235,7 +326,7 @@ impl App {
                 self.state
                     .open_blade_tab(crate::shell::blade::BladeTab::FlowAndDiagnostics);
             }
-            "Editar meridiano" => self.state.open_meridian_sketch(),
+            "Editar meridiano" | "Canal hidráulico" => self.state.open_meridian_sketch(),
             "Meridiano" | "Geometría 2D" => self.state.open_geometry(GeometryTab::Meridian),
             "Planta" => self.state.open_geometry(GeometryTab::Plan),
             "Resultados" | "Campos" | "Sección" | "Lengua" | "Salida" => {
@@ -263,7 +354,7 @@ impl App {
             "Inicio" => self.state.open_start(),
             "Buscar" => self.state.open_palette(),
             "Ejemplo" => {
-                self.load_sample(crate::design::SAMPLES[0].2);
+                self.state.request_sample(0);
             }
             "Abrir" | "Abrir…" => self.state.request_open(),
             "Guardar" => {
@@ -280,13 +371,29 @@ impl App {
 }
 
 impl eframe::App for App {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         if let Some(capture) = &mut self.capture {
             capture_step(ui.ctx(), capture);
         }
         self.guard_close(ui.ctx());
+        if self.state.project_loading().is_none() && !self.start_guide_open {
+            self.handle_keys(ui.ctx());
+        }
         self.update_title(ui.ctx());
-        self.handle_keys(ui.ctx());
+        self.state.poll_recent_paths();
+        let recent_view = (self.state.start, ui.input(|input| input.focused));
+        if recent_view.0 && (!self.recent_view.0 || (recent_view.1 && !self.recent_view.1)) {
+            self.state.check_recent_paths(ui.ctx());
+        }
+        self.recent_view = recent_view;
+        if !self.gpu_ready
+            && self.state.project.is_some()
+            && let Some(render_state) = frame.wgpu_render_state()
+        {
+            let depth = egui_wgpu::depth_format_from_bits(24, 0)
+                .unwrap_or(egui_wgpu::wgpu::TextureFormat::Depth24Plus);
+            self.gpu_ready = viewport3d::install(render_state, depth);
+        }
         self.state.poll_material_export(ui.ctx());
         self.state.poll_cad_build(ui.ctx());
         if self.state.cad_needs_frame {
@@ -294,7 +401,24 @@ impl eframe::App for App {
             self.frame_project();
         }
         shell::show(self, ui);
-        if !self.gpu_ready {
+        if self.state.pending.is_none()
+            && let Some(label) = self.state.project_loading()
+        {
+            let modal =
+                egui::Modal::new(egui::Id::unique("hmflow_project_loading")).show(ui.ctx(), |ui| {
+                    ui.set_min_width(260.0);
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(egui::RichText::new(label).size(15.0).strong());
+                    });
+                    ui.add_space(8.0);
+                    ui.button("Cancelar")
+                });
+            if modal.inner.clicked() || ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+                self.state.cancel_project_load();
+            } else if self.state.poll_project_load(ui.ctx()) {
+                self.frame_project();
+            }
             ui.ctx().request_repaint();
         }
     }
@@ -358,16 +482,23 @@ impl App {
             } else {
                 self.state.open_palette();
             }
-        } else if escape && self.state.palette_open {
-            self.state.palette_open = false;
-        } else if escape && self.state.material_editor.is_some() && !typing {
+            return;
+        }
+        if self.state.palette_open {
+            if escape {
+                ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+                self.state.palette_open = false;
+            }
+            return;
+        }
+        if escape && self.state.material_editor.is_some() && !typing {
             let cancel_tool = self
                 .state
                 .material_editor
                 .as_mut()
                 .is_some_and(|editor| editor.escape_tool());
             if !cancel_tool {
-                self.state.material_editor = None;
+                self.command("Cancelar material");
             }
         } else if escape && self.state.curves_open {
             self.state.curves_open = false;
@@ -391,7 +522,6 @@ impl App {
         if !typing
             && let Some(editor) = self.state.material_editor.as_mut()
             && !editor.view_3d
-            && !editor.hydraulic_only
         {
             use crate::material::SketchTool;
             let (line, arc, straight, trim, dimension, horizontal, vertical, delete) =
@@ -431,9 +561,9 @@ impl App {
         if save {
             self.state.save();
         } else if open {
-            self.state.request_open();
+            self.command("Abrir…");
         } else if new {
-            self.state.open_new_project();
+            self.command("Nuevo");
         } else if undo {
             self.undo();
         } else if redo {

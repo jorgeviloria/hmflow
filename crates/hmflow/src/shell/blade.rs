@@ -531,7 +531,7 @@ fn interactive_curves(
         ui.add_space(5.0);
     }
 
-    // Selector de vista de gráfica (5 vistas CFturbo).
+    // Selector de vista de gráfica (cinco vistas).
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
         for (mode, label) in [

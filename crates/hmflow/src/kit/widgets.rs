@@ -154,6 +154,7 @@ pub(crate) fn ribbon_button(
     label: &str,
     mark: glyphs::Mark,
     enabled: bool,
+    selected: bool,
 ) -> Response {
     let t = tokens::of(ui.ctx());
     let sense = if enabled {
@@ -161,8 +162,13 @@ pub(crate) fn ribbon_button(
     } else {
         egui::Sense::hover()
     };
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(66.0, 48.0), sense);
-    if enabled && response.hovered() {
+    let label_color = if enabled { t.text } else { t.text_weak };
+    let title =
+        ui.painter()
+            .layout_no_wrap(label.to_owned(), FontId::proportional(9.0), label_color);
+    let width = (title.size().x + 12.0).max(66.0);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 48.0), sense);
+    if selected || (enabled && (response.hovered() || response.has_focus())) {
         ui.painter()
             .rect_filled(rect, 7.0, t.accent.gamma_multiply(0.16));
     }
@@ -178,13 +184,15 @@ pub(crate) fn ribbon_button(
         t.text
     };
     glyphs::paint(ui.painter(), icon, mark, glyph);
-    ui.painter().text(
-        egui::pos2(rect.center().x, rect.bottom() - 7.0),
-        egui::Align2::CENTER_CENTER,
-        label,
-        FontId::proportional(9.0),
-        if enabled { t.text } else { t.text_weak },
-    );
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
+    let center = egui::pos2(rect.center().x, rect.bottom() - 7.0);
+    ui.painter()
+        .galley(center - title.size() * 0.5, title, label_color);
+    response.widget_info(|| {
+        if matches!(label, "Rejilla" | "Ajuste · 1 mm" | "En corte") {
+            egui::WidgetInfo::selected(egui::Role::CheckBox, enabled, selected, label)
+        } else {
+            egui::WidgetInfo::labeled(egui::Role::Button, enabled, label)
+        }
+    });
     response
 }

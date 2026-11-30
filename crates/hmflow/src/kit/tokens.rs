@@ -14,6 +14,7 @@ pub(crate) struct Tokens {
     pub text_weak: Color32,
     pub text_on_dark: Color32,
     pub accent: Color32,
+    pub on_accent: Color32,
     pub accent_soft: Color32,
     pub copper: Color32,
     pub ok: Color32,
@@ -37,6 +38,7 @@ pub(crate) const DARK: Tokens = Tokens {
     text_weak: Color32::from_rgb(154, 166, 178),
     text_on_dark: Color32::from_rgb(236, 240, 244),
     accent: Color32::from_rgb(55, 194, 177),
+    on_accent: Color32::from_rgb(17, 22, 28),
     accent_soft: Color32::from_rgb(30, 83, 82),
     copper: Color32::from_rgb(206, 132, 72),
     ok: Color32::from_rgb(92, 190, 126),
@@ -60,6 +62,7 @@ pub(crate) const LIGHT: Tokens = Tokens {
     text_weak: Color32::from_rgb(92, 100, 108),
     text_on_dark: Color32::from_rgb(30, 35, 40),
     accent: Color32::from_rgb(15, 94, 107),
+    on_accent: Color32::WHITE,
     accent_soft: Color32::from_rgb(200, 226, 230),
     copper: Color32::from_rgb(166, 90, 36),
     ok: Color32::from_rgb(30, 120, 70),
@@ -111,6 +114,12 @@ mod tests {
     fn body_text_reaches_aaa_on_both_themes() {
         assert!(contrast(DARK.text, DARK.background) >= 7.0);
         assert!(contrast(LIGHT.text, LIGHT.background) >= 7.0);
+    }
+
+    #[test]
+    fn the_primary_button_text_is_readable() {
+        assert!(contrast(DARK.on_accent, DARK.accent) >= 4.5);
+        assert!(contrast(LIGHT.on_accent, LIGHT.accent) >= 4.5);
     }
 
     #[test]

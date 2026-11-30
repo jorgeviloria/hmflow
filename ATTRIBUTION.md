@@ -35,7 +35,6 @@ Este archivo declara el origen de todo lo que no es código propio.
 | Fuente | Licencia / condición | Uso |
 |---|---|---|
 | FieldCraft (`github.com/tangency-labs/fieldcraft`) | MIT OR Apache-2.0 | Referencia de estructura y flujo de la familia Craft: barra de aplicación, ribbon, árbol, tarjetas contextuales, timeline y catálogo de comandos. La implementación de HMFlow es propia; no se copiaron activos ni código. |
-| SolidCraft (`github.com/tangency-labs/solidcraft`) | MIT OR Apache-2.0; su kit de UI, tokens, iconos y look están bajo la SolidCraft Brand and Interface Licence | Referencia de comportamiento. HMFlow no usa ni copia el kit, los tokens, los iconos, los glyphs ni el look sin permiso escrito. |
 
 ## Assets
 

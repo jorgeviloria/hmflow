@@ -2,7 +2,6 @@
 //! diseño inverso `MeanLineMode::BladeLoading` (`(x, B')`).
 //!
 //! Referencias:
-//! - CFturbo Manual, *Blade mean lines — (x, B') Blade loading*.
 //! - Gülich (2020), *Centrifugal Pumps*, radio de Stanitz y carga 1D por paso.
 
 use std::f64::consts::{FRAC_PI_2, TAU};
@@ -197,7 +196,9 @@ fn local_blockage(
                 1.0 / (1.0 - metal.min(0.6))
             }
         }
-        BlockageMode::Tangential => blade_blockage(blade_count, thickness_m, 2.0 * radius_m, beta_rad),
+        BlockageMode::Tangential => {
+            blade_blockage(blade_count, thickness_m, 2.0 * radius_m, beta_rad)
+        }
     }
 }
 
@@ -240,9 +241,7 @@ pub fn span_loading_1d(
     // Ángulo de flujo a la entrada (con pre-giro si existe) y a la salida (con slip).
     let cm1_local = cm_at(0, 0.0);
     let tau1_local = local_blockage(mode, z_blades, points[0].thickness, r1, beta1b);
-    let c1u = result
-        .pre_swirl
-        .map_or(0.0, |ps| ps.c1u_at(r1, cm1_local));
+    let c1u = result.pre_swirl.map_or(0.0, |ps| ps.c1u_at(r1, cm1_local));
     let u1_local = omega * r1;
     let beta1_flow = (tau1_local * cm1_local)
         .atan2((u1_local - c1u).max(0.05 * u1_local))
@@ -250,13 +249,7 @@ pub fn span_loading_1d(
     let incidence_rad = beta1b - beta1_flow;
 
     let cm2_local = cm_at(points.len() - 1, 1.0);
-    let tau2_local = local_blockage(
-        mode,
-        z_blades,
-        points.last()?.thickness,
-        r2,
-        beta2b,
-    );
+    let tau2_local = local_blockage(mode, z_blades, points.last()?.thickness, r2, beta2b);
     let u2_local = omega * r2;
     let slip_delta_cu = (1.0 - result.slip) * u2_local;
     let cu2_inf = u2_local - tau2_local * cm2_local / beta2b.tan().max(0.05);
@@ -467,10 +460,8 @@ pub(crate) fn build_blade_loading_span(
     meridian: &BladeMeridian<'_>,
     flow: &MeridionalFlow,
     span_fraction: f64,
-    beta1b_target: f64,
-    beta2b_target: f64,
-    thickness_le: f64,
-    thickness_te: f64,
+    [beta1b_target, beta2b_target]: [f64; 2],
+    [thickness_le, thickness_te]: [f64; 2],
     params: BladeLoadingSpanParams,
 ) -> Result<(SpanCamber, LoadingCurve), DesignError> {
     let n = meridian.stations.len();
@@ -488,7 +479,9 @@ pub(crate) fn build_blade_loading_span(
         let [z_mm, r_mm] = flow.point(meridian, j, span_fraction);
         let r = (r_mm * 0.001).max(1.0e-4);
         let z = z_mm * 0.001;
-        let cm = flow.stations[j].meridional_velocity_at(span_fraction).max(0.05);
+        let cm = flow.stations[j]
+            .meridional_velocity_at(span_fraction)
+            .max(0.05);
         if j == 0 {
             arcs.push(0.0);
             ms.push(0.0);
@@ -551,12 +544,8 @@ pub(crate) fn build_blade_loading_span(
         let cm = cms[j];
         let rcu = rcu1 + curve.integral(xi);
         let cu = rcu / r;
-        let e = crate::geometry::body_thickness_at(
-            &result.selection,
-            thickness_le,
-            thickness_te,
-            xi,
-        );
+        let e =
+            crate::geometry::body_thickness_at(&result.selection, thickness_le, thickness_te, xi);
         thicknesses.push(e);
 
         let inc_decay = if xi < 0.35 {
@@ -573,7 +562,8 @@ pub(crate) fn build_blade_loading_span(
         };
 
         // Iteración de punto fijo corta (3 pasos) para acoplar τ(β_B) con β_F y β_B.
-        let mut beta_b = (beta1b_target + xi * (beta2b_target - beta1b_target)).clamp(beta_min, beta_max);
+        let mut beta_b =
+            (beta1b_target + xi * (beta2b_target - beta1b_target)).clamp(beta_min, beta_max);
         for _ in 0..4 {
             let tau = local_blockage(mode, z_blades, e, r, beta_b);
             let beta_f = (tau * cm)

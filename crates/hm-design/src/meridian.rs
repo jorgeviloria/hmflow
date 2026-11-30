@@ -57,7 +57,7 @@ pub const EDGE_FRACTION_RANGE: (f64, f64) = (0.0, 0.9);
 pub const AUTO_EDGE_SHROUD_MIN: f64 = 0.05;
 /// Fracción automática máxima del borde de ataque en la tapa delantera para
 /// rodetes radiales de bajo `nq` (transición de entrada al codo según Gülich
-/// §7.2.2.1 / CFturbo, evitando que el álabe cuelgue en el tramo axial muerto).
+/// §7.2.2.1, evitando que el álabe cuelgue en el tramo axial muerto).
 pub const AUTO_EDGE_SHROUD_MAX: f64 = 0.075;
 /// Rango de `nq` en el que `auto_edge_shroud` transiciona suavemente desde
 /// `AUTO_EDGE_SHROUD_MAX` (radial puro) hasta `AUTO_EDGE_SHROUD_MIN`.
@@ -1392,6 +1392,8 @@ pub fn meridional_model_with(
     })
 }
 
+type MeridianWalls = (Vec<[f64; 2]>, Vec<[f64; 2]>);
+
 /// La referencia empareja las paredes automáticas por fracción de arco.
 /// Conserva la dirección transversal de cada sección. La ley escala su
 /// área de revolución y las paredes se reconstruyen alrededor del centro.
@@ -1399,7 +1401,7 @@ fn centerline_walls(
     front: &[[f64; 2]],
     rear: &[[f64; 2]],
     edit: CenterlineEdit,
-) -> Result<(Vec<[f64; 2]>, Vec<[f64; 2]>), DesignError> {
+) -> Result<MeridianWalls, DesignError> {
     let error = |message: &str| DesignError::Input(format!("meridiano: {message}"));
     if !edit.offset.iter().all(|value| value.is_finite()) {
         return Err(error(
@@ -2410,7 +2412,8 @@ impl BladeMeridian<'_> {
             })
             .collect();
 
-        let upstream = self.build_upstream_points(cells, UPSTREAM_STATIONS, &blade_points[..stride]);
+        let upstream =
+            self.build_upstream_points(cells, UPSTREAM_STATIONS, &blade_points[..stride]);
         let upstream_stations = upstream.len() / stride;
 
         let exit_slice = &blade_points[(blade_stations - 1) * stride..];
@@ -2843,9 +2846,9 @@ fn quasi_orthogonal_hub_lengths(front: &[[f64; 2]], rear: &[[f64; 2]]) -> Vec<f6
         for i in 1..n {
             let h_curr = at_length(rear, &rear_len, candidate[i]);
             let corners = [h_prev, h_curr, front[i], front[i - 1]];
-            if (0..4)
-                .any(|k| det(corners[k], corners[(k + 1) % 4], corners[(k + 2) % 4]) < -RANGE_TOLERANCE)
-            {
+            if (0..4).any(|k| {
+                det(corners[k], corners[(k + 1) % 4], corners[(k + 2) % 4]) < -RANGE_TOLERANCE
+            }) {
                 return false;
             }
             h_prev = h_curr;
@@ -2944,9 +2947,7 @@ fn quasi_orthogonal_hub_lengths(front: &[[f64; 2]], rear: &[[f64; 2]]) -> Vec<f6
             return blended;
         }
     }
-    let mut clamped: Vec<f64> = (0..n)
-        .map(|i| (front_len[i] / l_f) * l_r)
-        .collect();
+    let mut clamped: Vec<f64> = (0..n).map(|i| (front_len[i] / l_f) * l_r).collect();
     clamped[0] = 0.0;
     clamped[n - 1] = l_r;
     for i in 1..(n - 1) {

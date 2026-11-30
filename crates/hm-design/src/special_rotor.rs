@@ -109,9 +109,8 @@ impl RotorGeometry {
         let mut spans = Vec::with_capacity(SPANS);
         let mut max_r_mm = 0.0_f64;
 
-        let polar_to_z_axis = |p: PolarPoint| -> [f64; 3] {
-            [p.r * p.theta.cos(), p.r * p.theta.sin(), p.z]
-        };
+        let polar_to_z_axis =
+            |p: PolarPoint| -> [f64; 3] { [p.r * p.theta.cos(), p.r * p.theta.sin(), p.z] };
 
         for span_idx in 0..SPANS {
             let frac = span_idx as f64 / (SPANS - 1) as f64;
@@ -177,10 +176,7 @@ pub fn naca_4digit_half_thickness(f: f64) -> f64 {
     // Ecuación clásica NACA: y_t / (t/2) = 10 * (0.2969√x - 0.1260x - 0.3516x² + 0.2843x³ - 0.1015x⁴)
     // El máximo ocurre en x ≈ 0.30 con valor ≈ 1.000.
     let raw = 10.0
-        * (0.2969 * x.sqrt()
-            - 0.1260 * x
-            - 0.3516 * x * x
-            + 0.2843 * x.powi(3)
+        * (0.2969 * x.sqrt() - 0.1260 * x - 0.3516 * x * x + 0.2843 * x.powi(3)
             - 0.1015 * x.powi(4));
     // Piso mínimo 8 % en extremos para mantener viabilidad estructural / CAD.
     raw.clamp(0.08, 1.0)
@@ -251,7 +247,8 @@ pub fn suggest(family: RotorFamily, flow_m3s: f64, head_m: f64, speed_rpm: f64) 
     // inversión de la velocidad relativa en el cubo.
     let hub_frac_sq = (ratio * radius_m / r_mean_m).powi(2);
     let max_delta_cu = 0.72 * hub_frac_sq * u_mean;
-    let delta_cu_mean = (GRAVITY * h / (eta_h * u_mean.max(1.0e-3))).clamp(0.05 * u_mean, max_delta_cu);
+    let delta_cu_mean =
+        (GRAVITY * h / (eta_h * u_mean.max(1.0e-3))).clamp(0.05 * u_mean, max_delta_cu);
 
     let beta1_flow = cm.atan2(u_mean);
     let beta2_flow = cm.atan2((u_mean - delta_cu_mean).max(0.15 * u_mean));
@@ -352,7 +349,9 @@ pub fn axial_hydraulics(
         let dcu = delta_cu_at(u);
         let w1 = cm.hypot(u);
         let w2 = cm.hypot((u - dcu).max(0.05 * u));
-        let beta_m = cm.atan2(u - 0.5 * dcu).clamp(5.0_f64.to_radians(), 85.0_f64.to_radians());
+        let beta_m = cm
+            .atan2(u - 0.5 * dcu)
+            .clamp(5.0_f64.to_radians(), 85.0_f64.to_radians());
         let chord = l_ax / beta_m.sin();
         let pitch = TAU * r / z;
         let solidity = (chord / pitch).max(0.05);
@@ -409,7 +408,10 @@ pub fn inducer_hydraulics(
             pitch_mm,
             outlet_pitch_mm,
             ..
-        } => (pitch_mm.max(1.0), outlet_pitch_mm.unwrap_or(pitch_mm).max(1.0)),
+        } => (
+            pitch_mm.max(1.0),
+            outlet_pitch_mm.unwrap_or(pitch_mm).max(1.0),
+        ),
         _ => (50.0, 50.0),
     };
     let beta1 = p_in.atan2(TAU * r_tip_mm);
@@ -420,12 +422,14 @@ pub fn inducer_hydraulics(
     let solidity_tip = chord_mm / pitch_circ_mm.max(1.0e-3);
 
     // Estimación de nss (SI): n [rpm] · √Q [m³/s] / NPSH^0.75.
-    let npsh_ref = npsha_m.filter(|v| v.is_finite() && *v > 0.05).unwrap_or_else(|| {
-        let omega = TAU * speed_rpm / 60.0;
-        let u_tip = omega * r_tip_mm * 0.001;
-        // NPSHr típico de inductor: ~0,045 · u_tip² / (2g)
-        (0.045 * u_tip * u_tip / (2.0 * GRAVITY)).max(0.5)
-    });
+    let npsh_ref = npsha_m
+        .filter(|v| v.is_finite() && *v > 0.05)
+        .unwrap_or_else(|| {
+            let omega = TAU * speed_rpm / 60.0;
+            let u_tip = omega * r_tip_mm * 0.001;
+            // NPSHr típico de inductor: ~0,045 · u_tip² / (2g)
+            (0.045 * u_tip * u_tip / (2.0 * GRAVITY)).max(0.5)
+        });
     let nss = speed_rpm * flow_m3s.max(1.0e-6).sqrt() / npsh_ref.powf(0.75);
 
     let mut warnings = Vec::new();
@@ -848,8 +852,14 @@ mod tests {
         let flow = 900.0 / 3600.0;
         let low_h = suggest(RotorFamily::Axial, flow, 3.0, 1450.0);
         let high_h = suggest(RotorFamily::Axial, flow, 10.0, 1450.0);
-        let (RotorLaw::Axial { outlet_deg: b2_lo, .. }, RotorLaw::Axial { outlet_deg: b2_hi, .. }) =
-            (low_h.law, high_h.law)
+        let (
+            RotorLaw::Axial {
+                outlet_deg: b2_lo, ..
+            },
+            RotorLaw::Axial {
+                outlet_deg: b2_hi, ..
+            },
+        ) = (low_h.law, high_h.law)
         else {
             panic!("esperado Axial");
         };
@@ -899,7 +909,10 @@ mod tests {
         let geom = build(rotor).expect("inductor de paso variable");
         let tip_le_beta = geom.stations[0][SPANS - 1].beta;
         let tip_te_beta = geom.stations[CHORD_STEPS][SPANS - 1].beta;
-        assert!(tip_te_beta > tip_le_beta, "paso variable debe incrementar β hacia TE");
+        assert!(
+            tip_te_beta > tip_le_beta,
+            "paso variable debe incrementar β hacia TE"
+        );
         let hyd = inducer_hydraulics(rotor, flow, 1450.0, Some(3.0));
         assert!(
             (INDUCER_SOLIDITY_RANGE.0..=INDUCER_SOLIDITY_RANGE.1).contains(&hyd.solidity_tip),

@@ -31,6 +31,8 @@ Diseño preliminar end-suction OH1/OH2
         sugerencia: Riesgo de cavitación a caudal alto: sube β1B o el área de entrada. Si conoces la incidencia real, fíjala con `incidence_deg` (0..4°, p. 411).
 [Warning] HM-DES-012: NPSHa no indicado; no se evaluó el margen de cavitación
         sugerencia: Indica el NPSH disponible de la instalación (--npsha en design, npsha en [operating]).
+[Warning] HM-DES-060: distribución de carga B'(M) desfavorable (deceleración estimada en succión w_SS,máx/w2 = 2.37, objetivo ≤ 1,60)
+        sugerencia: Suaviza la distribución de β(M) o usa el modo inverso (x, B') para equilibrar la carga del álabe.
 [Warning] HM-DES-020: con ν = 40.0 cSt la bomba da Q·0.970, H·0.970 y η·0.891 (Gülich 2020, tabla 13.1): el diseño para agua no cumple el punto pedido
         sugerencia: Diseña para el punto de agua equivalente, Qw = Qv/fQ y Hw = Hv/fH (Gülich ec. 13.11), o revisa la potencia del motor.
 escrito sweep-mid.hmf
@@ -1119,6 +1121,11 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
         "value": 1.7957458054,
         "unit": "rad"
       },
+      "wrap_reference": "radial",
+      "effective_wrap_angle": {
+        "value": 1.7957458054,
+        "unit": "rad"
+      },
       "blade": [
         {
           "r": {
@@ -1734,6 +1741,12 @@ $ hmflow-cli report sweep-mid.hmf --curve-points 11
       "code": "HM-DES-012",
       "message": "NPSHa no indicado; no se evaluó el margen de cavitación",
       "hint": "Indica el NPSH disponible de la instalación (--npsha en design, npsha en [operating])."
+    },
+    {
+      "severity": "warning",
+      "code": "HM-DES-060",
+      "message": "distribución de carga B'(M) desfavorable (deceleración estimada en succión w_SS,máx/w2 = 2.37, objetivo ≤ 1,60)",
+      "hint": "Suaviza la distribución de β(M) o usa el modo inverso (x, B') para equilibrar la carga del álabe."
     },
     {
       "severity": "warning",

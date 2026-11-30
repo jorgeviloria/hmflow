@@ -2,7 +2,7 @@
 //! - Diseño directo por Bézier en el plano conforme `(t, m)` (`ConformalTM`),
 //!   con tramos rectos `G1` (`const_beta_le`, `const_beta_te`), intersección de
 //!   rayos libre de inflexiones, 5.º punto libre opcional y acoplamiento lineal
-//!   entre cubo y tapa (*Coupled linear*, CFturbo p. 516).
+//!   entre cubo y tapa.
 //! - Diseño en `(x, β)` (`BladeAngle`) con puntos de control móviles en ambos
 //!   ejes, cuadratura de Simpson refinada y apilamiento real (`StackingMode`),
 //!   sin parche `wrap_bump`.
@@ -147,7 +147,9 @@ impl PlanCurve2d {
                     return None;
                 }
                 let rc = r.clamp(radii[0], radii[radii.len() - 1]);
-                let upper = radii.partition_point(|&rv| rv < rc).clamp(1, radii.len() - 1);
+                let upper = radii
+                    .partition_point(|&rv| rv < rc)
+                    .clamp(1, radii.len() - 1);
                 let r0 = radii[upper - 1];
                 let r1 = radii[upper];
                 let w = if (r1 - r0).abs() > 1.0e-12 {
@@ -252,7 +254,7 @@ impl ConformalCurve {
 }
 
 /// Correlación empírica inicial de envolvimiento `Δφ_auto(nq, Z)` calibrada con
-/// Gülich/CFturbo y ajustada al rango geométricamente factible sin forma en S.
+/// Gülich y ajustada al rango geométricamente factible sin forma en S.
 #[must_use]
 pub fn auto_wrap_angle_rad(nq: f64, blades: u32, beta1: f64, beta2: f64, m_max: f64) -> f64 {
     let f = if nq > 15.0 {
@@ -277,6 +279,9 @@ pub fn auto_wrap_angle_rad(nq: f64, blades: u32, beta1: f64, beta2: f64, m_max: 
     }
 }
 
+type ConformalCurveFit = (ConformalCurve, [f64; 2], [f64; 2], Vec<String>);
+type DemoldCandidate = (f64, f64, ([f64; 2], [f64; 2]));
+
 /// Construye la curva conforme `(t, m)` de un span a partir de `(m_max, β1B, β2B, Δφ)`
 /// y los parámetros [`ConformalSpanParams`], devolviendo también las posiciones de
 /// control `P1`, `P2` y posibles avisos.
@@ -287,7 +292,7 @@ fn build_conformal_curve(
     wrap: f64,
     params: ConformalSpanParams,
     override_handles: Option<([f64; 2], [f64; 2])>,
-) -> Result<(ConformalCurve, [f64; 2], [f64; 2], Vec<String>), DesignError> {
+) -> Result<ConformalCurveFit, DesignError> {
     if !m_max.is_finite() || m_max <= 0.0 {
         return Err(DesignError::Input(
             "la fibra no tiene desarrollo conforme m positivo".into(),
@@ -599,18 +604,11 @@ fn sample_conformal_params(setup: &MeanLineSetup, idx: usize, total: usize) -> C
         p1_fraction: a.p1_fraction + t * (b.p1_fraction - a.p1_fraction),
         p2_fraction: a.p2_fraction + t * (b.p2_fraction - a.p2_fraction),
         central_point: match (a.central_point, b.central_point) {
-            (Some(pa), Some(pb)) => Some([
-                pa[0] + t * (pb[0] - pa[0]),
-                pa[1] + t * (pb[1] - pa[1]),
-            ]),
-            (Some(pa), None) => Some([
-                pa[0] + t * (0.5 - pa[0]),
-                pa[1] + t * (0.5 - pa[1]),
-            ]),
-            (None, Some(pb)) => Some([
-                0.5 + t * (pb[0] - 0.5),
-                0.5 + t * (pb[1] - 0.5),
-            ]),
+            (Some(pa), Some(pb)) => {
+                Some([pa[0] + t * (pb[0] - pa[0]), pa[1] + t * (pb[1] - pa[1])])
+            }
+            (Some(pa), None) => Some([pa[0] + t * (0.5 - pa[0]), pa[1] + t * (0.5 - pa[1])]),
+            (None, Some(pb)) => Some([0.5 + t * (pb[0] - 0.5), 0.5 + t * (pb[1] - 0.5)]),
             (None, None) => None,
         },
         const_beta_le: a.const_beta_le + t * (b.const_beta_le - a.const_beta_le),
@@ -678,10 +676,8 @@ fn build_active_3d_spans(
                     meridian,
                     flow,
                     d.fraction,
-                    d.beta1,
-                    d.beta2,
-                    d.leading_thick,
-                    d.trailing_thick,
+                    [d.beta1, d.beta2],
+                    [d.leading_thick, d.trailing_thick],
                     params,
                 )?;
                 built.push(span);
@@ -814,11 +810,17 @@ fn build_conformal_tm_spans(
     let build_one = |k: usize, override_handles: Option<([f64; 2], [f64; 2])>| {
         let d = &data[k];
         let m_max = d.ordinates.last().map_or(0.0, |&(_, m)| m);
-        build_conformal_curve(m_max, d.beta1, d.beta2, wraps[k], params[k], override_handles)
+        build_conformal_curve(
+            m_max,
+            d.beta1,
+            d.beta2,
+            wraps[k],
+            params[k],
+            override_handles,
+        )
     };
 
-    let mut curves: Vec<Option<(ConformalCurve, [f64; 2], [f64; 2], Vec<String>)>> =
-        vec![None; n];
+    let mut curves: Vec<Option<ConformalCurveFit>> = vec![None; n];
     let hub_built = build_one(0, None)?;
     let hub_p1 = hub_built.1;
     let hub_p2 = hub_built.2;
@@ -885,11 +887,21 @@ fn build_conformal_tm_spans(
     {
         let r_lo = data
             .iter()
-            .map(|d| d.meridional.iter().map(|p| p.0).fold(f64::INFINITY, f64::min))
+            .map(|d| {
+                d.meridional
+                    .iter()
+                    .map(|p| p.0)
+                    .fold(f64::INFINITY, f64::min)
+            })
             .fold(f64::NEG_INFINITY, f64::max);
         let r_hi = data
             .iter()
-            .map(|d| d.meridional.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max))
+            .map(|d| {
+                d.meridional
+                    .iter()
+                    .map(|p| p.0)
+                    .fold(f64::NEG_INFINITY, f64::max)
+            })
             .fold(f64::INFINITY, f64::min);
         if r_hi > r_lo + 1.0e-4 {
             let rake_rad = rake_deg.to_radians();
@@ -961,7 +973,7 @@ fn build_conformal_tm_spans(
             let mut chosen = handles_from_heights(h1_base, h2_base);
 
             if let Some(ref targets) = demold_targets {
-                let eval_candidate = |h1: f64, h2: f64| -> Option<(f64, f64, ([f64; 2], [f64; 2]))> {
+                let eval_candidate = |h1: f64, h2: f64| -> Option<DemoldCandidate> {
                     let cand_handles = handles_from_heights(h1, h2);
                     let (curve, _, _, _) = build_one(k, Some(cand_handles)).ok()?;
                     let kappas: Vec<f64> = (0..=24)
@@ -1062,7 +1074,12 @@ fn build_conformal_tm_spans(
             });
             curvature_tm.push(kappa);
         }
-        assign_thickness(&mut points, &result.selection, d.leading_thick, d.trailing_thick);
+        assign_thickness(
+            &mut points,
+            &result.selection,
+            d.leading_thick,
+            d.trailing_thick,
+        );
         let has_inflection = detect_inflection(&curvature_tm);
         let wrap_angle = points.last().map_or(0.0, |p| p.theta) - points[0].theta;
         out.push(SpanCamber {
@@ -1158,7 +1175,7 @@ pub fn eval_blade_angle_curve(
 }
 
 /// Proyección periférica `(z, T)` de un span en milímetros, donde `z` es la cota axial
-/// y `T = r · θ` es el desarrollo circunferencial (CFturbo *(z, T) Peripheral projection*,
+/// y `T = r · θ` es el desarrollo circunferencial (proyección periférica,
 /// útil para rodetes axiales, semiaxiales e inductores y diseño del *sweep* del LE).
 #[must_use]
 pub fn peripheral_zt_projection(span: &SpanCamber) -> Vec<[f64; 2]> {
@@ -1273,10 +1290,9 @@ fn build_peripheral_zt_spans(
                     points[j + 1].theta - points[j - 1].theta,
                 )
             };
-            points[j].beta = dm.atan2(dt.max(1.0e-9)).clamp(
-                BLADE_BETA_MIN_DEG.to_radians(),
-                FRAC_PI_2 - 1.0e-3,
-            );
+            points[j].beta = dm
+                .atan2(dt.max(1.0e-9))
+                .clamp(BLADE_BETA_MIN_DEG.to_radians(), FRAC_PI_2 - 1.0e-3);
         }
         assign_thickness(
             &mut points,
@@ -1310,7 +1326,13 @@ fn abscissa_of(
     let total_r = meridional.last().map_or(0.0, |&(r, _)| r) - meridional[0].0;
     let total_arc = ordinates.last().map_or(0.0, |&(arc, _)| arc);
     let total_m = ordinates.last().map_or(0.0, |&(_, m)| m);
-    let norm = |v: f64, total: f64| if total > 0.0 { (v / total).clamp(0.0, 1.0) } else { 0.0 };
+    let norm = |v: f64, total: f64| {
+        if total > 0.0 {
+            (v / total).clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    };
     (0..meridional.len())
         .map(|i| match abscissa {
             BladeAbscissa::Radius => norm(meridional[i].0 - meridional[0].0, total_r),
@@ -1366,8 +1388,7 @@ fn build_blade_angle_spans(
                         .clamp(BLADE_BETA_MIN_DEG.to_radians(), FRAC_PI_2 - 1.0e-6);
                     1.0 / (r * beta.tan())
                 };
-                dtheta += (sub_ds / 6.0)
-                    * (integrand(f_a) + 4.0 * integrand(f_m) + integrand(f_b));
+                dtheta += (sub_ds / 6.0) * (integrand(f_a) + 4.0 * integrand(f_m) + integrand(f_b));
             }
             let beta = eval_blade_angle_span(setup, k, n, d.beta1, d.beta2, x1);
             if !(BLADE_BETA_MIN_DEG.to_radians()..FRAC_PI_2).contains(&beta) {
@@ -1388,7 +1409,12 @@ fn build_blade_angle_spans(
                 thickness: 0.0,
             });
         }
-        assign_thickness(&mut points, &result.selection, d.leading_thick, d.trailing_thick);
+        assign_thickness(
+            &mut points,
+            &result.selection,
+            d.leading_thick,
+            d.trailing_thick,
+        );
         let curvature_tm = discrete_conformal_curvature(&points);
         let has_inflection = detect_inflection(&curvature_tm);
         let wrap_angle = points.last().map_or(0.0, |p| p.theta) - points[0].theta;
@@ -1462,12 +1488,20 @@ fn build_polyline_spans(
                     .iter()
                     .map(|&x| sample_polyline(pts, x).to_radians())
                     .collect();
-                points = crate::geometry::conformal_camber(&d.meridional, &betas).ok_or_else(
-                    || DesignError::Input("la polilínea (x, β) no genera un plano conforme válido".into()),
-                )?;
+                points =
+                    crate::geometry::conformal_camber(&d.meridional, &betas).ok_or_else(|| {
+                        DesignError::Input(
+                            "la polilínea (x, β) no genera un plano conforme válido".into(),
+                        )
+                    })?;
             }
         }
-        assign_thickness(&mut points, &result.selection, d.leading_thick, d.trailing_thick);
+        assign_thickness(
+            &mut points,
+            &result.selection,
+            d.leading_thick,
+            d.trailing_thick,
+        );
         let curvature_tm = discrete_conformal_curvature(&points);
         let has_inflection = detect_inflection(&curvature_tm);
         let wrap_angle = points.last().map_or(0.0, |p| p.theta) - points[0].theta;
@@ -1488,9 +1522,7 @@ fn build_polyline_spans(
 
 fn sample_polyline(pts: &[[f64; 2]], x: f64) -> f64 {
     let x = x.clamp(pts[0][0], pts[pts.len() - 1][0]);
-    let upper = pts
-        .partition_point(|p| p[0] < x)
-        .clamp(1, pts.len() - 1);
+    let upper = pts.partition_point(|p| p[0] < x).clamp(1, pts.len() - 1);
     let a = pts[upper - 1];
     let b = pts[upper];
     let t = (x - a[0]) / (b[0] - a[0]);
@@ -1510,7 +1542,10 @@ fn apply_stacking(
         mid.points.last().map_or(0.0, |p| p.theta)
     } else {
         let a = spans[0].points.last().map_or(0.0, |p| p.theta);
-        let b = spans[spans.len() - 1].points.last().map_or(0.0, |p| p.theta);
+        let b = spans[spans.len() - 1]
+            .points
+            .last()
+            .map_or(0.0, |p| p.theta);
         0.5 * (a + b)
     };
 
@@ -1799,10 +1834,9 @@ pub fn build_2d_plan_curve(
                     let mut beta_b = (beta1 + xi * (beta2 - beta1)).clamp(b_min, b_max);
                     for _ in 0..4 {
                         let tau = crate::blade_blockage(z_blades, e, 2.0 * r, beta_b);
-                        let bf = (tau * cm)
-                            .atan2((u - cu).max(0.08 * u))
-                            .clamp(b_min, b_max);
-                        beta_b = (bf + inc_off * inc_decay + slip_off * slip_ramp).clamp(b_min, b_max);
+                        let bf = (tau * cm).atan2((u - cu).max(0.08 * u)).clamp(b_min, b_max);
+                        beta_b =
+                            (bf + inc_off * inc_decay + slip_off * slip_ramp).clamp(b_min, b_max);
                     }
                     radii.push(r);
                     betas.push(beta_b);
@@ -1835,13 +1869,7 @@ pub fn build_2d_plan_curve(
                 .and_then(|ml| ml.conformal_spans.first().copied())
                 .unwrap_or_default();
             let wrap = params.wrap_angle_rad.unwrap_or_else(|| {
-                auto_wrap_angle_rad(
-                    result.nq,
-                    result.selection.blade_count,
-                    beta1,
-                    beta2,
-                    m_max,
-                )
+                auto_wrap_angle_rad(result.nq, result.selection.blade_count, beta1, beta2, m_max)
             });
             let (curve, _, _, _) = build_conformal_curve(m_max, beta1, beta2, wrap, params, None)?;
             // Anclar θ(r1) = 0 si r1 ∈ [r_min, r_max].
@@ -1988,7 +2016,10 @@ pub fn project_2d_blade_on_meridian(
 /// ajustando los puntos interiores de la Bézier `(x, β)` por mínimos cuadrados
 /// (error máximo objetivo `< 0.5°`).
 #[must_use]
-pub fn conformal_to_blade_angle(span: &SpanCamber, abscissa: BladeAbscissa) -> BladeAngleSpanParams {
+pub fn conformal_to_blade_angle(
+    span: &SpanCamber,
+    abscissa: BladeAbscissa,
+) -> BladeAngleSpanParams {
     let pts = &span.points;
     if pts.len() < 3 {
         return BladeAngleSpanParams::default();
@@ -2016,7 +2047,8 @@ pub fn conformal_to_blade_angle(span: &SpanCamber, abscissa: BladeAbscissa) -> B
     if best_err > 0.4_f64.to_radians() {
         let quartic_ls = fit_quartic_angle_ls(&xs, &target_betas, beta1, beta2);
         if quartic_ls.valid() {
-            let quartic = refine_angle_controls(&xs, &target_betas, beta1, beta2, quartic_ls.clone());
+            let quartic =
+                refine_angle_controls(&xs, &target_betas, beta1, beta2, quartic_ls.clone());
             for cand in [quartic_ls, quartic] {
                 let err = max_angle_error(&xs, &target_betas, beta1, beta2, &cand);
                 if err < best_err {
@@ -2146,11 +2178,14 @@ pub fn blade_angle_to_conformal(span: &SpanCamber) -> ConformalSpanParams {
 
     // Si el error angular máximo supera 0.35°, activar el 5.º punto libre `central_point`.
     let max_err = |p: ConformalSpanParams| -> f64 {
-        build_conformal_curve(m_max, beta1, beta2, wrap, p, None).map_or(f64::INFINITY, |(c, _, _, _)| {
-            pts.iter()
-                .map(|pt| (c.eval_at_m(pt.m).1 - pt.beta).abs())
-                .fold(0.0_f64, f64::max)
-        })
+        build_conformal_curve(m_max, beta1, beta2, wrap, p, None).map_or(
+            f64::INFINITY,
+            |(c, _, _, _)| {
+                pts.iter()
+                    .map(|pt| (c.eval_at_m(pt.m).1 - pt.beta).abs())
+                    .fold(0.0_f64, f64::max)
+            },
+        )
     };
     if max_err(best) > 0.35_f64.to_radians() {
         let mut q = ConformalSpanParams {
@@ -2211,7 +2246,10 @@ fn fit_cubic_angle_ls(xs: &[f64], betas: &[f64], beta1: f64, beta2: f64) -> Blad
             ((a11 * b2 - a12 * b1) / det).clamp(min_b, max_b),
         )
     } else {
-        (beta1 + (beta2 - beta1) / 3.0, beta1 + 2.0 * (beta2 - beta1) / 3.0)
+        (
+            beta1 + (beta2 - beta1) / 3.0,
+            beta1 + 2.0 * (beta2 - beta1) / 3.0,
+        )
     };
     BladeAngleSpanParams {
         control_points: vec![[1.0 / 3.0, c1], [2.0 / 3.0, c2]],
@@ -2383,7 +2421,12 @@ fn bezier_deriv(ctrl: &[[f64; 2]], u: f64) -> [f64; 2] {
     let deg = ctrl.len() - 1;
     let d_ctrl: Vec<[f64; 2]> = ctrl
         .windows(2)
-        .map(|w| [deg as f64 * (w[1][0] - w[0][0]), deg as f64 * (w[1][1] - w[0][1])])
+        .map(|w| {
+            [
+                deg as f64 * (w[1][0] - w[0][0]),
+                deg as f64 * (w[1][1] - w[0][1]),
+            ]
+        })
         .collect();
     bezier_eval(&d_ctrl, u)
 }
@@ -2395,7 +2438,12 @@ fn bezier_second_deriv(ctrl: &[[f64; 2]], u: f64) -> [f64; 2] {
     }
     let d1: Vec<[f64; 2]> = ctrl
         .windows(2)
-        .map(|w| [deg as f64 * (w[1][0] - w[0][0]), deg as f64 * (w[1][1] - w[0][1])])
+        .map(|w| {
+            [
+                deg as f64 * (w[1][0] - w[0][0]),
+                deg as f64 * (w[1][1] - w[0][1]),
+            ]
+        })
         .collect();
     bezier_deriv(&d1, u)
 }
@@ -3047,8 +3095,9 @@ mod tests {
             let p0 = [0.0, 0.0];
             let p3 = [wrap, m_max];
 
-            let (p_int, l0, l3) = ray_intersection(p0, p3, b1, b2)
-                .unwrap_or_else(|| panic!("ray_intersection devolvió None para {beta1_deg}°/{beta2_deg}°"));
+            let (p_int, l0, l3) = ray_intersection(p0, p3, b1, b2).unwrap_or_else(|| {
+                panic!("ray_intersection devolvió None para {beta1_deg}°/{beta2_deg}°")
+            });
             assert!(l0 > 0.0 && l3 > 0.0, "λ inválidos: l0={l0}, l3={l3}");
 
             let q0 = [p0[0] + l0 * b1.cos(), p0[1] + l0 * b1.sin()];
@@ -3082,8 +3131,8 @@ mod tests {
         use hm_geometry::blade_setup::{BladeShape, MeanLineSetup};
 
         use crate::{
-            AUTO_BLADE_2D_MAX_NQ, CYLINDRICAL_BLADE_MAX_NQ, DesignOptions, ImpellerKind,
-            SlipModel, blade_diagnostics::geometry_diagnostics, design_with_options,
+            AUTO_BLADE_2D_MAX_NQ, CYLINDRICAL_BLADE_MAX_NQ, DesignOptions, ImpellerKind, SlipModel,
+            blade_diagnostics::geometry_diagnostics, design_with_options,
             geometry::geometry_with_meridian, meridian::meridional_model, resolve_blade_shape,
         };
 
@@ -3126,9 +3175,33 @@ mod tests {
         );
 
         let radial_cases = [
-            ("120 m3/h", "45 m", "1450 rpm", BladeShape::Free2d, 145.0_f64, 162.0_f64, true),
-            ("240 m3/h", "45 m", "1450 rpm", BladeShape::Free2d, 120.0_f64, 140.0_f64, true),
-            ("120 m3/h", "45 m", "2900 rpm", BladeShape::Free3d, 140.0_f64, 166.0_f64, false),
+            (
+                "120 m3/h",
+                "45 m",
+                "1450 rpm",
+                BladeShape::Free2d,
+                145.0_f64,
+                162.0_f64,
+                true,
+            ),
+            (
+                "240 m3/h",
+                "45 m",
+                "1450 rpm",
+                BladeShape::Free2d,
+                120.0_f64,
+                140.0_f64,
+                true,
+            ),
+            (
+                "120 m3/h",
+                "45 m",
+                "2900 rpm",
+                BladeShape::Free3d,
+                140.0_f64,
+                166.0_f64,
+                false,
+            ),
         ];
 
         for (q, h, n, expected_shape, wrap_lo, wrap_hi, check_055) in radial_cases {
@@ -3200,7 +3273,8 @@ mod tests {
         assert_eq!(semi_res.selection.blade_shape, BladeShape::Free3d);
         let semi_mer = meridional_model(&semi_res).unwrap();
         let semi_geom = geometry_with_meridian(&semi_in, &semi_res, &semi_mer).unwrap();
-        let semi_diags = geometry_diagnostics(&semi_in, &semi_res, &semi_geom.impeller, Some(&semi_mer));
+        let semi_diags =
+            geometry_diagnostics(&semi_in, &semi_res, &semi_geom.impeller, Some(&semi_mer));
         let semi_codes: Vec<&str> = semi_diags.iter().map(|d| d.code.as_str()).collect();
         let semi_wrap = semi_geom.impeller.effective_wrap_angle().to_degrees();
         let semi_ov = f64::from(semi_res.selection.blade_count) * semi_wrap / 360.0;
@@ -3209,7 +3283,10 @@ mod tests {
             semi_res.nq, semi_res.selection.blade_shape, semi_res.selection.blade_count
         );
         for (k, sp) in semi_geom.impeller.spans.iter().enumerate() {
-            assert!(!sp.has_inflection, "semiaxial span {k} presentó inflexión en S");
+            assert!(
+                !sp.has_inflection,
+                "semiaxial span {k} presentó inflexión en S"
+            );
         }
         assert!(
             !semi_codes.contains(&"HM-DES-057") && !semi_codes.contains(&"HM-DES-061"),

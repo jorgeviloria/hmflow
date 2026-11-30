@@ -359,7 +359,7 @@ pub(crate) struct CadScene {
     pub batches: Vec<GroupBatch>,
     pub edge_segments: Vec<CadEdgeSegment>,
     pub isocurves: Vec<CadEdgeSegment>,
-    /// Contornos cerrados `(PS + LE + SS)` de los perfiles por span en los `Z` álabes (estilo CFturbo).
+    /// Contornos cerrados `(PS + LE + SS)` de los perfiles por span en los `Z` álabes.
     pub span_profiles: Vec<CadEdgeSegment>,
     pub fibers: Vec<FiberCurve>,
     pub meridian_curves: Vec<MeridianCurve>,

@@ -1,6 +1,6 @@
 # Prototipo de rodetes con SolidCore
 
-El ejecutable construye un STEP AP242 desde las rejillas que HMFlow entrega a OCCT. SolidCore interpola las caras de presión y succión, crea las tapas regladas, cose el álabe, revoluciona la envolvente y el canal, corta las copias rotadas y mecaniza el diámetro exterior. OCCT abre los dos STEP y aplica las mismas sondas de caras, espesor y garganta. La comparación geométrica usa el método del [punto 9](../../alabe.md#9-verificar-el-step-dentro-de-su-alcance-actual--p2).
+El ejecutable construye un STEP AP242 desde las rejillas que HMFlow entrega a OCCT. SolidCore interpola las caras de presión y succión, crea las tapas regladas, cose el álabe, revoluciona la envolvente y el canal, corta las copias rotadas y mecaniza el diámetro exterior. OCCT abre los dos STEP y aplica las mismas sondas de caras, espesor y garganta. La comparación mide el desplazamiento de ambas caras y la variación de espesor con sondas de presión a succión. Los cortes de descarga permiten medir la garganta y comprobar el número y la periodicidad de los pasos libres.
 
 ## Reproducción
 
@@ -29,7 +29,7 @@ Máximos de las tres secciones medidos en mm. Cada par muestra OCCT → SolidCor
 
 Los tres STEP de SolidCore reabrieron en OCCT como sólidos únicos válidos. Mantuvieron los diámetros exteriores y los agujeros del eje, los **7, 7 y 6 pasos libres** y su periodicidad en los tres cortes. Las diferencias de volumen SolidCore − OCCT fueron **−0,91**, **+1,90** y **+18,90 mm³**, respectivamente, todas inferiores al **0,001 %** en valor absoluto. El volumen se compara con la misma integración adaptativa en ambos archivos para que el tipo de superficie STEP no sesgue la cuadratura.
 
-SolidCraft 0.48.1 abrió los tres STEP generados por SolidCore, incluido el radial de gran caudal cuyo STEP de OCCT había rechazado. El resultado cubre estos tres radiales y la revisión de SolidCore fijada en el manifiesto. La fidelidad entre estaciones sigue limitada por la interpolación de las caras. La aceptación para fabricación depende de las tolerancias del plano.
+Un visor STEP externo abrió los tres STEP generados por SolidCore, incluido el radial de gran caudal cuyo STEP de OCCT había rechazado. El resultado cubre estos tres radiales y la revisión de SolidCore fijada en el manifiesto. La fidelidad entre estaciones sigue limitada por la interpolación de las caras. La aceptación para fabricación depende de las tolerancias del plano.
 
 ## Rodete semiaxial
 

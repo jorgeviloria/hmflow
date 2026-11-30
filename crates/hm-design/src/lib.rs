@@ -139,7 +139,7 @@ impl DesignSelection {
 
 /// Límite de velocidad específica `nq` hasta el cual la selección automática
 /// (`BladeShape::Automatic`) usa álabe cilíndrico 2D (`Free2d`), siguiendo
-/// Gülich §7.2.2 / CFturbo para rodetes radiales de bajo `nq` y canal estrecho.
+/// Gülich §7.2.2 para rodetes radiales de bajo `nq` y canal estrecho.
 /// Por encima se utiliza geometría tridimensional (`Free3d`).
 pub const AUTO_BLADE_2D_MAX_NQ: f64 = 25.0;
 
@@ -1588,7 +1588,8 @@ impl DesignOptions {
         {
             return Err(FieldError {
                 name: "thickness_law",
-                message: "`thickness_law` tiene puntos de control Bézier fuera de rango".to_string(),
+                message: "`thickness_law` tiene puntos de control Bézier fuera de rango"
+                    .to_string(),
             });
         }
 
@@ -2831,15 +2832,8 @@ fn outlet_span_with_meridian(
         target_momentum
     };
     let finish = |beta: f64, matched: bool| -> Result<OutletSpan, DesignError> {
-        let (cu, slip) = span_triangle(
-            registry,
-            shared,
-            eps,
-            beta,
-            diameter,
-            u,
-            static_moment_star,
-        )?;
+        let (cu, slip) =
+            span_triangle(registry, shared, eps, beta, diameter, u, static_moment_star)?;
         let beta_f = shared.cm2.atan2(u - cu);
         let momentum = cu * radius;
         let reached = matched
@@ -3723,13 +3717,11 @@ fn design_once(
         mean_line: options.mean_line.clone(),
         thickness_law: options.thickness_law,
         thickness_direction: options.thickness_direction,
-        beta_abscissa: options
-            .beta_abscissa
-            .unwrap_or(if blade_shape.is_3d() {
-                geometry::BladeAbscissa::Arc
-            } else {
-                geometry::BladeAbscissa::Radius
-            }),
+        beta_abscissa: options.beta_abscissa.unwrap_or(if blade_shape.is_3d() {
+            geometry::BladeAbscissa::Arc
+        } else {
+            geometry::BladeAbscissa::Radius
+        }),
         impeller,
     };
     if options.blade_shape != BladeShape::LegacyByNq
@@ -5831,9 +5823,9 @@ fn diagnostics_for(
     }
 
     let g = 9.806_65;
-    let euler_head =
-        result.eta_h * (result.u2.si * result.cu2.si - result.inlet_mean.u * result.inlet_mean.cu)
-            / g;
+    let euler_head = result.eta_h
+        * (result.u2.si * result.cu2.si - result.inlet_mean.u * result.inlet_mean.cu)
+        / g;
     let head_error = euler_head / input.h.si - 1.0;
     if head_error.abs() > EULER_HEAD_TOLERANCE {
         diagnostics.push(
@@ -6260,7 +6252,9 @@ fn diagnostics_for(
                         1.0 / (1.0 - BLADE_BLOCKAGE_LIMIT)
                     ),
                 )
-                .with_hint("Reduce el espesor de álabe, Z o aumenta el diámetro/ángulo en ese borde."),
+                .with_hint(
+                    "Reduce el espesor de álabe, Z o aumenta el diámetro/ángulo en ese borde.",
+                ),
             );
         } else if metal_max > 0.25 {
             diagnostics.push(

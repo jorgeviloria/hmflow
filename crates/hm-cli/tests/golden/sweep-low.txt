@@ -29,8 +29,14 @@ Diseño preliminar end-suction OH1/OH2
         sugerencia: Riesgo de cavitación a caudal alto: sube β1B o el área de entrada. Si conoces la incidencia real, fíjala con `incidence_deg` (0..4°, p. 411).
 [Info] HM-DES-034: Z = 8: Gülich no recomienda 8 o más álabes por la estabilidad de la curva Q-H (p. 408)
         sugerencia: Con 5..7 álabes β2 se sale de 15..45°; revisa ψ, φ o el ojo.
+[Warning] HM-DES-056: bloqueo de álabe elevado en entrada media: 35.7 % > 25 % (pérdidas de entrada/salida y riesgo de cavitación)
+        sugerencia: Revisa el espesor del álabe, el diámetro de entrada o Z.
 [Warning] HM-DES-012: NPSHa no indicado; no se evaluó el margen de cavitación
         sugerencia: Indica el NPSH disponible de la instalación (--npsha en design, npsha en [operating]).
+[Warning] HM-DES-055: solape excesivo Z·Δθ/(2π) = 3.95 (medio 3.95) por encima de 2.60 para nq = 9.7: pérdidas elevadas por fricción en el canal
+        sugerencia: Reduce el envolvimiento Δφ o el número de álabes Z.
+[Warning] HM-DES-060: distribución de carga B'(M) desfavorable (deceleración estimada en succión w_SS,máx/w2 = 3.44, objetivo ≤ 1,60)
+        sugerencia: Suaviza la distribución de β(M) o usa el modo inverso (x, B') para equilibrar la carga del álabe.
 [Info] HM-DES-028: nq = 9.7 fuera de la fig. 9.46 de Gülich (nq 10..95): kR0 se tomó en el extremo
 escrito sweep-low.hmf
 # stderr

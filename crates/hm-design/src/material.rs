@@ -617,7 +617,10 @@ mod tests {
         // Flat y Conical producen una recta exacta de 2 nodos en la cara trasera.
         assert_eq!(flat.hub.outer.len(), 2);
         assert!((flat.hub.outer[0][0] - flat.hub.outer[1][0]).abs() < 1e-12);
-        assert_eq!(flat.hub.editable_contour().face.segments, vec![Segment::Line]);
+        assert_eq!(
+            flat.hub.editable_contour().face.segments,
+            vec![Segment::Line]
+        );
 
         assert_eq!(conical.hub.outer.len(), 2);
         assert!(conical.hub.outer[0][0] > conical.hub.outer[1][0] + 2.5);

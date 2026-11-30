@@ -233,9 +233,13 @@ mod tests {
                 ]
             };
             let solved = solve(stations, cells, point, |_, _| 1.0).unwrap();
-            let expected_factor = 1.0e6 / (std::f64::consts::PI * (3.0_f64.powi(2) - 2.0_f64.powi(2)));
+            let expected_factor =
+                1.0e6 / (std::f64::consts::PI * (3.0_f64.powi(2) - 2.0_f64.powi(2)));
             for &factor in &solved.cell_cm_factor {
-                assert!((factor / expected_factor - 1.0).abs() < 1e-4, "{factor} vs {expected_factor}");
+                assert!(
+                    (factor / expected_factor - 1.0).abs() < 1e-4,
+                    "{factor} vs {expected_factor}"
+                );
             }
             solved
                 .psi

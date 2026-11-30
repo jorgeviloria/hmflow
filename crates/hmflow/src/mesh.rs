@@ -21,6 +21,7 @@ use hm_design::meridian::{ChannelStation, MeridionalModel};
 use hm_design::special_rotor::{PolarPoint, RotorGeometry};
 
 mod edge_guides;
+#[cfg(test)]
 mod inlet;
 mod outlet;
 #[cfg(test)]
@@ -68,10 +69,6 @@ struct BladeMetal {
 }
 
 impl ImpellerMesh {
-    pub(crate) fn has_step_profiles(&self) -> bool {
-        self.metal.is_some()
-    }
-
     /// Si la malla dispone de rejillas de metal de presión/succión para SolidCore
     /// (tanto álabes cilíndricos como álabes 3D por fibras / semiaxiales).
     pub(crate) fn has_solidcore_profiles(&self) -> bool {
@@ -494,7 +491,7 @@ impl ImpellerMesh {
     }
 
     /// Devuelve el contorno cerrado `[PS + LE + SS]` de cada span en marco canónico eje `Z`
-    /// (mm, `f32`) para mostrar la capa «Perfiles por span» en el visor 3D (estilo CFturbo).
+    /// (mm, `f32`) para mostrar la capa «Perfiles por span» en el visor 3D.
     pub(crate) fn span_profile_loops(&self) -> Vec<(f32, Vec<[f32; 3]>)> {
         let Some(metal) = self.metal.as_ref().or(self.cad_metal.as_ref()) else {
             return Vec::new();
@@ -550,6 +547,7 @@ impl ImpellerMesh {
 
     /// Apertura mecanizada en la fibra media, en mm, y su radio. `fraction`
     /// recorre la cuerda de ataque a salida sobre el metal ya cortado.
+    #[cfg(test)]
     pub(crate) fn machined_opening_mm(&self, fraction: f32) -> Option<(f32, f32)> {
         let metal = self.metal.as_ref()?;
         let span = metal.span;
@@ -589,6 +587,7 @@ impl ImpellerMesh {
     }
 
     /// Canto de salida en la fibra media: presión y succión, ya mecanizado.
+    #[cfg(test)]
     pub(crate) fn outlet_mean_tips(&self) -> Option<[Vec3; 2]> {
         let metal = self.metal.as_ref()?;
         let span = metal.span;
@@ -680,15 +679,7 @@ impl ImpellerMesh {
         Some(builder.finish())
     }
 
-    pub(crate) fn write_step(
-        &self,
-        material: &hm_design::material::ImpellerMaterial,
-        count: u32,
-        path: &std::path::Path,
-    ) -> Result<hm_cad_occt::impeller::Inspection, hm_cad_occt::CadError> {
-        self.write_step_with_chord_stride(material, count, path, 1)
-    }
-
+    #[cfg(test)]
     pub(super) fn write_step_with_chord_stride(
         &self,
         material: &hm_design::material::ImpellerMaterial,
@@ -2722,6 +2713,7 @@ impl Builder {
     }
 }
 
+#[cfg(test)]
 fn mean_span_point(face: &[Vec3], span: usize, station: usize) -> Vec3 {
     let row = &face[station * span..(station + 1) * span];
     let position = 0.5 * (span - 1) as f32;

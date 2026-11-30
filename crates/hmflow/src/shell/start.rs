@@ -9,6 +9,8 @@ use crate::app::App;
 use crate::design::DesignPoint;
 use crate::kit::{tokens, widgets};
 
+type Curve = Vec<[f64; 2]>;
+
 struct SamplePreview {
     meridian_walls: [Vec<[f64; 2]>; 2],
     meridian_edges: Vec<Vec<[f64; 2]>>,
@@ -19,15 +21,34 @@ struct SamplePreview {
 }
 
 fn sample_previews() -> &'static [Option<SamplePreview>] {
+    type StoredPreview = ([Curve; 2], Vec<Curve>, Curve, Curve, Vec<Curve>, f64);
     static PREVIEWS: OnceLock<Vec<Option<SamplePreview>>> = OnceLock::new();
     PREVIEWS.get_or_init(|| {
-        crate::design::SAMPLES
-            .iter()
-            .map(|(_, _, point)| build_sample_preview(*point))
+        let stored = serde_json::from_str::<Vec<Option<StoredPreview>>>(include_str!(
+            "../../assets/start-previews.json"
+        ))
+        .expect("las miniaturas empaquetadas son JSON válido");
+        stored
+            .into_iter()
+            .map(|preview| {
+                preview.map(
+                    |(meridian_walls, meridian_edges, plan_d1, plan_d2, plan_blades, nq)| {
+                        SamplePreview {
+                            meridian_walls,
+                            meridian_edges,
+                            plan_d1,
+                            plan_d2,
+                            plan_blades,
+                            nq,
+                        }
+                    },
+                )
+            })
             .collect()
     })
 }
 
+#[cfg(test)]
 fn build_sample_preview(point: DesignPoint) -> Option<SamplePreview> {
     let mut case = crate::project::case_from_point(&point).ok()?;
     if case.design.mean_line.is_none() {
@@ -74,227 +95,99 @@ fn build_sample_preview(point: DesignPoint) -> Option<SamplePreview> {
 
 pub(crate) fn show(app: &mut App, ui: &mut egui::Ui, view: egui::Rect) {
     let t = tokens::of(ui.ctx());
-    let safe = egui::Rect::from_min_max(
-        pos2(view.left() + 16.0, view.top() + 8.0),
-        pos2(view.right() - 16.0, view.bottom() - 8.0),
-    );
-    let width = (safe.width() - 32.0).clamp(680.0, 980.0);
-    let height = (safe.height() - 24.0).clamp(380.0, 560.0);
-    let rect = egui::Rect::from_center_size(safe.center(), vec2(width, height));
+    let width = (view.width() - 48.0).min(1100.0).max(1.0);
+    let preferred_height = if app.state.recents.is_empty() && width >= 1030.0 {
+        522.0
+    } else {
+        680.0
+    };
+    let compact = view.height() < 630.0;
+    let margin_y = if compact { 24.0 } else { 48.0 };
+    let height = (view.height() - margin_y).min(preferred_height).max(1.0);
+    let rect = egui::Rect::from_center_size(view.center(), vec2(width, height));
 
     widgets::card(ui, rect, |ui| {
+        egui::Frame::new().inner_margin(egui::Margin::same(10)).show(ui, |ui| {
         egui::ScrollArea::vertical()
             .id_salt("hmflow_start_scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                ui.add_space(4.0);
-                header_bar(app, ui, &t);
-                ui.add_space(12.0);
-                workflow_strip(ui, &t);
-                ui.add_space(14.0);
-
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new("Plantillas hidráulicas")
-                            .size(12.5)
-                            .family(FontFamily::Name(Arc::from("InterSemiBold")))
-                            .color(t.text),
-                    );
-                    ui.add_space(8.0);
-                    ui.label(
-                        RichText::new(
-                            "Un clic genera el rodete completo para inspeccionar el meridiano, editar álabes o exportar STEP.",
-                        )
-                        .size(10.5)
-                        .color(t.text_weak),
-                    );
-                });
+                header_bar(app, ui, t);
+                ui.add_space(if compact { 12.0 } else { 18.0 });
+                recents(app, ui, t, compact);
+                ui.heading("Plantillas hidráulicas");
+                ui.label(RichText::new("Abre un ejemplo editable con el punto de operación y el rodete calculados.").size(12.0).color(t.text_weak));
                 ui.add_space(8.0);
-
-                let colors = [t.accent, t.copper, t.axis_z, t.ok, t.accent];
-                let samples = crate::design::SAMPLES;
-                let previews = sample_previews();
-                let available = ui.available_width();
-                let columns = if available >= 800.0 {
-                    5
-                } else if available >= 540.0 {
-                    3
-                } else {
-                    2
-                };
-                let gap = 10.0;
-                let card_width = (available - gap * (columns - 1) as f32) / columns as f32;
-                for (chunk_index, chunk) in samples.chunks(columns).enumerate() {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = gap;
-                        for (index, (title, _detail, point)) in chunk.iter().enumerate() {
-                            let sample_idx = chunk_index * columns + index;
-                            let color = colors[sample_idx % colors.len()];
-                            let preview = previews.get(sample_idx).and_then(|p| p.as_ref());
-                            sample_card(app, ui, card_width, title, color, *point, preview);
-                        }
-                    });
-                    ui.add_space(gap);
+                templates(app, ui, t, compact);
+                ui.add_space(8.0);
+                if ui
+                    .add(egui::Link::new(RichText::new("Guía del primer estudio").size(12.0).underline()))
+                    .clicked()
+                {
+                    app.start_guide_open = true;
                 }
-
-                ui.add_space(2.0);
-                ui.separator();
-                ui.add_space(8.0);
-                recents_bar(app, ui, &t);
             });
+        });
     });
 }
 
 fn header_bar(app: &mut App, ui: &mut egui::Ui, t: &tokens::Tokens) {
-    ui.horizontal(|ui| {
-        ui.vertical(|ui| {
-            ui.label(
-                RichText::new("ESPACIO DE DISEÑO · BOMBAS CENTRÍFUGAS Y MIXTAS")
-                    .size(9.5)
-                    .family(FontFamily::Name(Arc::from("InterSemiBold")))
-                    .color(t.accent),
-            );
-            ui.add_space(2.0);
-            ui.label(
-                RichText::new("Nuevo estudio hidráulico")
-                    .size(21.0)
-                    .family(FontFamily::Name(Arc::from("InterSemiBold")))
-                    .color(t.text),
-            );
-            ui.label(
-                RichText::new("Del punto de operación al sólido CAD listo para fabricación.")
-                    .size(11.0)
-                    .color(t.text_weak),
-            );
-        });
-
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            if ui
-                .add(
-                    egui::Button::new(
-                        RichText::new("+  Nuevo proyecto")
-                            .size(12.0)
-                            .strong()
-                            .color(Color32::WHITE),
-                    )
-                    .fill(t.accent)
-                    .corner_radius(6.0)
-                    .min_size(vec2(146.0, 34.0)),
+    let (new_shortcut, open_shortcut) = if cfg!(target_os = "macos") {
+        ("⌘N", "⌘O")
+    } else {
+        ("Ctrl+N", "Ctrl+O")
+    };
+    ui.label(RichText::new("Proyectos").size(27.0).strong().color(t.text));
+    ui.label(
+        RichText::new("Diseña rodetes y exporta geometría STEP.")
+            .size(13.0)
+            .color(t.text_weak),
+    );
+    ui.add_space(9.0);
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .add(
+                egui::Button::new(
+                    RichText::new("Nuevo proyecto")
+                        .size(14.0)
+                        .strong()
+                        .color(t.on_accent),
                 )
-                .on_hover_text("Define caudal Q, altura H, velocidad n y fluido (IAPWS)")
-                .clicked()
-            {
-                app.state.open_new_project();
-            }
-            if ui
-                .add(
-                    egui::Button::new(RichText::new("Abrir .hmf…").size(11.5).color(t.text))
-                        .fill(t.panel_alt)
-                        .stroke(Stroke::new(1.0, t.border))
-                        .corner_radius(6.0)
-                        .min_size(vec2(108.0, 34.0)),
-                )
-                .on_hover_text("Abrir un proyecto guardado (.hmf)")
-                .clicked()
-            {
-                app.command("Abrir…");
-            }
-            if let Some(first) = crate::design::SAMPLES.first().copied() {
-                if ui
-                    .add(
-                        egui::Button::new(
-                            RichText::new("Ejemplo rápido")
-                                .size(11.5)
-                                .color(t.accent),
-                        )
-                        .fill(t.accent.gamma_multiply(0.10))
-                        .stroke(Stroke::new(1.0, t.accent.gamma_multiply(0.35)))
-                        .corner_radius(6.0)
-                        .min_size(vec2(118.0, 34.0)),
-                    )
-                    .on_hover_text("Carga Bomba 120/45 inmediatamente")
-                    .clicked()
-                {
-                    app.load_sample(first.2);
-                }
-            }
-        });
+                .shortcut_text(RichText::new(new_shortcut).color(t.on_accent))
+                .fill(t.accent)
+                .corner_radius(6.0)
+                .min_size(vec2(176.0, 36.0)),
+            )
+            .clicked()
+        {
+            app.state.open_new_project();
+        }
+        if open_project_button(ui, t, open_shortcut).clicked() {
+            app.command("Abrir…");
+        }
     });
 }
 
-fn workflow_strip(ui: &mut egui::Ui, t: &tokens::Tokens) {
-    let steps = [
-        ("1", "Punto y fluido", "Q, H, n, NPSHa · IAPWS"),
-        ("2", "Meridiano", "D1, D2, b2 · fibras"),
-        ("3", "Álabe moderno", "β(x), espesor · 2D/3D"),
-        ("4", "Voluta y CAD", "Discos, empalmes · STEP"),
-    ];
-    let avail = ui.available_width();
-    let bar_h = 46.0;
-    let (rect, _) = ui.allocate_exact_size(vec2(avail, bar_h), egui::Sense::hover());
-    let painter = ui.painter();
-    painter.rect_filled(rect, 8.0, t.panel_alt);
-    painter.rect_stroke(rect, 8.0, Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
-
-    let col_w = rect.width() / steps.len() as f32;
-    for (idx, (num, title, sub)) in steps.iter().enumerate() {
-        let cell = egui::Rect::from_min_size(
-            pos2(rect.left() + idx as f32 * col_w, rect.top()),
-            vec2(col_w, bar_h),
-        );
-        let badge = egui::Rect::from_center_size(
-            pos2(cell.left() + 20.0, cell.center().y),
-            vec2(20.0, 20.0),
-        );
-        painter.rect_filled(badge, 5.0, t.accent.gamma_multiply(0.14));
-        painter.rect_stroke(
-            badge,
-            5.0,
-            Stroke::new(1.0, t.accent.gamma_multiply(0.4)),
-            egui::StrokeKind::Inside,
-        );
-        painter.text(
-            badge.center(),
-            egui::Align2::CENTER_CENTER,
-            num,
-            FontId::new(10.0, FontFamily::Name(Arc::from("InterSemiBold"))),
-            t.accent,
-        );
-        painter.text(
-            pos2(badge.right() + 8.0, cell.center().y - 6.5),
-            egui::Align2::LEFT_CENTER,
-            title,
-            FontId::new(11.0, FontFamily::Name(Arc::from("InterSemiBold"))),
-            t.text,
-        );
-        painter.text(
-            pos2(badge.right() + 8.0, cell.center().y + 7.5),
-            egui::Align2::LEFT_CENTER,
-            sub,
-            FontId::new(9.2, FontFamily::Proportional),
-            t.text_weak,
-        );
-
-        if idx + 1 < steps.len() {
-            let x = cell.right();
-            painter.line_segment(
-                [pos2(x, rect.top() + 10.0), pos2(x, rect.bottom() - 10.0)],
-                Stroke::new(1.0, t.border),
-            );
-            painter.text(
-                pos2(x, rect.center().y),
-                egui::Align2::CENTER_CENTER,
-                "›",
-                FontId::new(13.0, FontFamily::Proportional),
-                t.text_weak,
-            );
-        }
-    }
+fn open_project_button(ui: &mut egui::Ui, t: &tokens::Tokens, shortcut: &str) -> egui::Response {
+    ui.scope(|ui| {
+        let visuals = &mut ui.visuals_mut().widgets;
+        // Keep the frame layout identical across pointer and keyboard states.
+        visuals.inactive.bg_stroke = Stroke::new(1.0, t.border);
+        visuals.hovered.bg_stroke = Stroke::new(1.0, t.accent);
+        visuals.active.bg_stroke = visuals.hovered.bg_stroke;
+        ui.add(
+            egui::Button::new(RichText::new("Abrir proyecto…").size(14.0).color(t.text))
+                .shortcut_text(shortcut)
+                .fill(t.panel_alt)
+                .corner_radius(6.0)
+                .min_size(vec2(176.0, 36.0)),
+        )
+    })
+    .inner
 }
 
-fn recents_bar(app: &mut App, ui: &mut egui::Ui, t: &tokens::Tokens) {
-    let visible_recents: Vec<_> = app
+fn recents(app: &mut App, ui: &mut egui::Ui, t: &tokens::Tokens, compact: bool) {
+    let visible: Vec<_> = app
         .state
         .recents
         .iter()
@@ -303,56 +196,130 @@ fn recents_bar(app: &mut App, ui: &mut egui::Ui, t: &tokens::Tokens) {
                 .file_name()
                 .and_then(|n| n.to_str())
                 .unwrap_or_default();
-            path.exists() || (!name.starts_with("hmflow-state-") && !name.starts_with("hmflow-dirty-"))
+            app.state.recent_available(path) != Some(false)
+                || !(name.starts_with("hmflow-state-") || name.starts_with("hmflow-dirty-"))
         })
         .take(5)
         .cloned()
         .collect();
+    if visible.is_empty() {
+        return;
+    }
 
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
-        ui.label(
-            RichText::new("Recientes:")
-                .size(10.5)
-                .family(FontFamily::Name(Arc::from("InterSemiBold")))
-                .color(t.text_weak),
-        );
-        if visible_recents.is_empty() {
-            ui.label(
-                RichText::new("Los proyectos que abras o guardes aparecerán aquí.")
-                    .size(10.5)
-                    .color(t.text_weak),
-            );
-            return;
-        }
-        for path in visible_recents {
-            let exists = path.exists();
+    ui.heading("Proyectos recientes");
+    ui.add_space(4.0);
+    for path in visible {
+        ui.push_id(&path, |ui| {
+            let missing = app.state.recent_available(&path) == Some(false);
             let name = path
                 .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("proyecto.hmf");
-            let label = if exists {
-                name.to_string()
-            } else {
-                format!("{name} (no encontrado)")
-            };
-            let btn = egui::Button::new(RichText::new(label).size(10.0).color(if exists {
-                t.text
-            } else {
-                t.text_weak
-            }))
-            .fill(t.panel_alt)
-            .stroke(Stroke::new(1.0, t.border))
-            .corner_radius(5.0);
-            if ui
-                .add(btn)
-                .on_hover_text(path.display().to_string())
-                .clicked()
-            {
-                app.state.request_open_path(path);
+                .map(|name| name.to_string_lossy())
+                .unwrap_or_default();
+            let folder = path.parent().map_or_else(String::new, |parent| {
+                if let Some(folder) = parent.file_name()
+                    && let Some(container) = parent.parent().and_then(std::path::Path::file_name)
+                {
+                    format!(
+                        "…/{}",
+                        std::path::Path::new(container).join(folder).display()
+                    )
+                } else {
+                    parent.display().to_string()
+                }
+            });
+            egui::Frame::new()
+                .fill(t.panel)
+                .stroke(Stroke::new(1.0, t.border))
+                .corner_radius(6.0)
+                .inner_margin(egui::Margin::symmetric(9, 3))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let label = if missing {
+                            format!("{name} · No encontrado")
+                        } else {
+                            name.to_string()
+                        };
+                        let title_width = (ui.available_width() * 0.35).clamp(145.0, 280.0);
+                        let button = egui::Button::new(RichText::new(label).size(13.0).strong())
+                            .truncate()
+                            .frame(false)
+                            .right_text("")
+                            .min_size(vec2(title_width, 25.0));
+                        if ui
+                            .add_enabled(!missing, button)
+                            .on_hover_text(path.display().to_string())
+                            .on_disabled_hover_text("Usa Localizar… para encontrar el archivo")
+                            .clicked()
+                        {
+                            app.state.request_open_path(path.clone());
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.menu_button("⋯", |ui| {
+                                if ui.button("Quitar de recientes").clicked() {
+                                    app.state.remove_recent(&path);
+                                    ui.close();
+                                }
+                            })
+                            .response
+                            .on_hover_text("Opciones del proyecto reciente");
+                            if missing && ui.button("Localizar…").clicked() {
+                                app.state.request_locate(path.clone());
+                            }
+                            ui.add_sized(
+                                [ui.available_width(), 24.0],
+                                egui::Label::new(
+                                    RichText::new(folder).size(12.0).color(t.text_weak),
+                                )
+                                .truncate()
+                                .halign(egui::Align::Min),
+                            )
+                            .on_hover_text(path.display().to_string());
+                        });
+                    });
+                });
+        });
+    }
+    ui.add_space(if compact { 12.0 } else { 18.0 });
+}
+
+fn templates(app: &mut App, ui: &mut egui::Ui, t: &tokens::Tokens, compact: bool) {
+    let colors = [t.accent, t.copper, t.axis_z, t.ok, t.accent];
+    let samples = crate::design::SAMPLES;
+    let previews = sample_previews();
+    let available = ui.available_width();
+    let columns = if available >= 980.0 {
+        5
+    } else if available >= 600.0 {
+        3
+    } else if available >= 400.0 {
+        2
+    } else {
+        1
+    };
+    let gap = 10.0;
+    let thumb_height = if compact { 64.0 } else { 94.0 };
+    let card_width = (available - gap * (columns - 1) as f32) / columns as f32;
+    for (row, chunk) in samples.chunks(columns).enumerate() {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for (column, sample) in chunk.iter().enumerate() {
+                let index = row * columns + column;
+                let preview = previews.get(index).and_then(Option::as_ref);
+                if sample_card(
+                    ui,
+                    card_width,
+                    *sample,
+                    colors[index % colors.len()],
+                    preview,
+                    index == 0,
+                    thumb_height,
+                ) {
+                    app.state.request_sample(index);
+                }
             }
-        }
-    });
+        });
+        ui.add_space(gap);
+    }
 }
 
 fn specific_speed_nq(point: DesignPoint) -> f64 {
@@ -374,65 +341,85 @@ fn regime_label(nq: f64) -> &'static str {
 }
 
 fn sample_card(
-    app: &mut App,
     ui: &mut egui::Ui,
     width: f32,
-    title: &str,
+    sample: (&str, &str, DesignPoint),
     color: Color32,
-    point: DesignPoint,
     preview: Option<&SamplePreview>,
-) {
+    recommended: bool,
+    thumb_height: f32,
+) -> bool {
     let t = tokens::of(ui.ctx());
-    let height = 228.0;
+    let (title, detail, point) = sample;
+    let height = thumb_height + 137.0;
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
-    let hovered = response.hovered();
+    let highlighted = response.hovered() || response.has_focus();
     ui.painter().rect(
         rect,
         9.0,
-        if hovered { t.panel_alt } else { t.card },
-        Stroke::new(if hovered { 1.4 } else { 1.0 }, if hovered { color } else { t.border }),
+        if highlighted { t.panel_alt } else { t.card },
+        Stroke::new(
+            if highlighted { 1.4 } else { 1.0 },
+            if highlighted { color } else { t.border },
+        ),
         egui::StrokeKind::Inside,
     );
 
-    let nq = preview.map(|p| p.nq).unwrap_or_else(|| specific_speed_nq(point));
-    let thumb = egui::Rect::from_min_size(rect.min + vec2(8.0, 8.0), vec2(width - 16.0, 94.0));
+    let nq = preview
+        .map(|p| p.nq)
+        .unwrap_or_else(|| specific_speed_nq(point));
+    let thumb =
+        egui::Rect::from_min_size(rect.min + vec2(8.0, 8.0), vec2(width - 16.0, thumb_height));
     thumbnail(ui, thumb, color, preview);
 
     let left = rect.left() + 11.0;
     ui.painter().text(
-        pos2(left, rect.top() + 112.0),
+        pos2(left, thumb.bottom() + 10.0),
         egui::Align2::LEFT_TOP,
         title,
-        FontId::new(11.5, FontFamily::Name(Arc::from("InterSemiBold"))),
+        FontId::new(14.0, FontFamily::Name(Arc::from("InterSemiBold"))),
         t.text,
     );
     ui.painter().text(
-        pos2(left, rect.top() + 128.0),
+        pos2(left, thumb.bottom() + 31.0),
         egui::Align2::LEFT_TOP,
         format!("nq {:.0} · {}", nq, regime_label(nq)),
-        FontId::new(9.5, FontFamily::Name(Arc::from("InterMedium"))),
+        FontId::new(12.0, FontFamily::Name(Arc::from("InterMedium"))),
         color,
     );
 
     let col2 = left + (width - 22.0) * 0.52;
-    let row1 = rect.top() + 150.0;
-    let row2 = rect.top() + 172.0;
+    let row1 = thumb.bottom() + 52.0;
+    let row2 = thumb.bottom() + 73.0;
+    let flow = point.q_m3h.to_string().replace('.', ",");
     let specs = [
-        (left, row1, "Q", format!("{:.0} m³/h", point.q_m3h)),
+        (left, row1, "Q", format!("{flow} m³/h")),
         (col2, row1, "H", format!("{:.0} m", point.h_m)),
         (left, row2, "n", format!("{:.0} rpm", point.n_rpm)),
-        (col2, row2, "T", format!("{:.0} °C", point.temperature_c)),
+        (
+            col2,
+            row2,
+            if point.blade_count.is_some() {
+                "Z"
+            } else {
+                "T"
+            },
+            point.blade_count.map_or_else(
+                || format!("{:.0} °C", point.temperature_c),
+                |n| format!("{n} álabes"),
+            ),
+        ),
     ];
     for (x, y, key, val) in specs {
         ui.painter().text(
             pos2(x, y),
             egui::Align2::LEFT_TOP,
             key,
-            FontId::new(8.5, FontFamily::Proportional),
+            FontId::new(11.0, FontFamily::Proportional),
             t.text_weak,
         );
         ui.painter().text(
-            pos2(x + 13.0, y - 0.5),
+            pos2(x + 15.0, y - 0.5),
             egui::Align2::LEFT_TOP,
             val,
             FontId::new(9.5, FontFamily::Name(Arc::from("InterMedium"))),
@@ -441,31 +428,35 @@ fn sample_card(
     }
 
     ui.painter().line_segment(
-        [pos2(left, rect.bottom() - 28.0), pos2(rect.right() - 11.0, rect.bottom() - 28.0)],
+        [
+            pos2(left, rect.bottom() - 28.0),
+            pos2(rect.right() - 11.0, rect.bottom() - 28.0),
+        ],
         Stroke::new(1.0, t.border),
     );
     ui.painter().text(
         pos2(left, rect.bottom() - 15.0),
         egui::Align2::LEFT_CENTER,
-        "Cargar plantilla →",
-        FontId::new(9.5, FontFamily::Name(Arc::from("InterSemiBold"))),
-        if hovered { color } else { t.text_weak },
+        if recommended {
+            "Ejemplo recomendado →"
+        } else {
+            "Cargar plantilla →"
+        },
+        FontId::new(12.0, FontFamily::Name(Arc::from("InterSemiBold"))),
+        if highlighted { color } else { t.text_weak },
     );
 
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, title));
-    if response.clicked() {
-        app.load_sample(point);
-    }
+    response
+        .on_hover_text(format!(
+            "{detail}\nQ: caudal · H: altura · n: velocidad · T: temperatura · Z: álabes"
+        ))
+        .clicked()
 }
 
-fn thumbnail(
-    ui: &egui::Ui,
-    rect: egui::Rect,
-    color: Color32,
-    preview: Option<&SamplePreview>,
-) {
+fn thumbnail(ui: &egui::Ui, rect: egui::Rect, color: Color32, preview: Option<&SamplePreview>) {
     let t = tokens::of(ui.ctx());
-    let painter = ui.painter();
+    let painter = ui.painter().with_clip_rect(rect);
     let dark = ui.visuals().dark_mode;
     let top = if dark {
         Color32::from_rgb(24, 30, 37)
@@ -511,7 +502,10 @@ fn thumbnail(
         t.text_weak.gamma_multiply(0.45)
     };
     painter.line_segment(
-        [pos2(split_x, rect.top() + 8.0), pos2(split_x, rect.bottom() - 8.0)],
+        [
+            pos2(split_x, rect.top() + 8.0),
+            pos2(split_x, rect.bottom() - 8.0),
+        ],
         Stroke::new(1.0, ring_color.gamma_multiply(0.55)),
     );
 
@@ -524,14 +518,14 @@ fn thumbnail(
         pos2(rect.left() + 8.0, rect.top() + 8.0),
         pos2(split_x - 7.0, rect.bottom() - 8.0),
     );
-    draw_meridian_preview(painter, mer_box, preview, color, ring_color);
+    draw_meridian_preview(&painter, mer_box, preview, color, ring_color);
 
     // Panel derecho: vista en planta real (D1, D2 y álabes)
     let plan_box = egui::Rect::from_min_max(
         pos2(split_x + 7.0, rect.top() + 8.0),
         pos2(rect.right() - 8.0, rect.bottom() - 8.0),
     );
-    draw_plan_preview(painter, plan_box, preview, color, ring_color);
+    draw_plan_preview(&painter, plan_box, preview, color, ring_color);
 }
 
 fn draw_meridian_preview(
@@ -618,13 +612,19 @@ fn draw_plan_preview(
     ring_color: Color32,
 ) {
     let mut max_abs = 1e-6_f64;
-    for [x, y] in &preview.plan_d2 {
+    for [x, y] in preview
+        .plan_d1
+        .iter()
+        .chain(&preview.plan_d2)
+        .chain(preview.plan_blades.iter().flatten())
+    {
         max_abs = max_abs.max(x.abs()).max(y.abs());
     }
     let half = (box_rect.width().min(box_rect.height()) * 0.46) as f32;
     let scale = half / max_abs as f32;
     let c = box_rect.center();
-    let map = |[x, y]: [f64; 2]| -> egui::Pos2 { pos2(c.x + x as f32 * scale, c.y - y as f32 * scale) };
+    let map =
+        |[x, y]: [f64; 2]| -> egui::Pos2 { pos2(c.x + x as f32 * scale, c.y - y as f32 * scale) };
 
     if preview.plan_d2.len() >= 3 {
         let pts: Vec<egui::Pos2> = preview.plan_d2.iter().copied().map(map).collect();
@@ -644,4 +644,111 @@ fn draw_plan_preview(
         }
     }
     painter.circle_filled(c, half * 0.16, color.gamma_multiply(0.35));
+}
+
+#[cfg(test)]
+#[test]
+fn open_project_button_keeps_its_painted_bounds_on_hover() {
+    use egui::{Event, RawInput, Shape};
+
+    let ctx = egui::Context::default();
+    let draw = |events| {
+        let mut button = None;
+        let mut output = ctx.run_ui(
+            RawInput {
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                let t = tokens::of(ui.ctx());
+                button = Some(open_project_button(ui, t, "⌘O"));
+            },
+        );
+        output.textures_delta.clear();
+        let fill = tokens::of(&ctx).panel_alt;
+        let painted = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                Shape::Rect(rect) if rect.fill == fill => Some((rect.rect, rect.stroke.color)),
+                _ => None,
+            })
+            .expect("el botón debe pintar su fondo");
+        let label_position = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                Shape::Text(text) if text.galley.text() == "Abrir proyecto…" => Some(text.pos),
+                _ => None,
+            })
+            .expect("el botón debe pintar su etiqueta");
+        (button.unwrap(), painted, label_position)
+    };
+
+    let (idle, (idle_paint, _), idle_label) = draw(Vec::new());
+    draw(vec![Event::PointerMoved(idle.rect.center())]);
+    let (hover, (hover_paint, hover_border), hover_label) = draw(Vec::new());
+    assert!(hover.hovered(), "el cursor debe estar sobre el botón");
+    assert_eq!(hover.rect, idle.rect);
+    assert_eq!(hover_paint, idle_paint);
+    assert_eq!(hover_label, idle_label);
+    assert_eq!(hover_border, tokens::of(&ctx).accent);
+}
+
+#[cfg(test)]
+mod preview_assets {
+    use super::*;
+
+    fn generated() -> Vec<serde_json::Value> {
+        fn compact(curve: &[[f64; 2]]) -> Curve {
+            const LIMIT: usize = 48;
+            let steps = curve.len().min(LIMIT).saturating_sub(1);
+            (0..curve.len().min(LIMIT))
+                .map(|i| {
+                    let point = curve[i * (curve.len() - 1) / steps.max(1)];
+                    point.map(|v| (v * 1e4).round() / 1e4)
+                })
+                .collect()
+        }
+        crate::design::SAMPLES
+            .iter()
+            .map(|(_, _, point)| {
+                let p = build_sample_preview(*point).expect("la plantilla debe calcular");
+                serde_json::json!([
+                    p.meridian_walls.map(|c| compact(&c)),
+                    p.meridian_edges
+                        .iter()
+                        .map(|c| compact(c))
+                        .collect::<Vec<_>>(),
+                    compact(&p.plan_d1),
+                    compact(&p.plan_d2),
+                    p.plan_blades.iter().map(|c| compact(c)).collect::<Vec<_>>(),
+                    (p.nq * 1e4).round() / 1e4
+                ])
+            })
+            .collect()
+    }
+
+    #[test]
+    fn packaged_previews_match_the_engine() {
+        let stored: Vec<serde_json::Value> =
+            serde_json::from_str(include_str!("../../assets/start-previews.json")).unwrap();
+        assert_eq!(
+            stored,
+            generated(),
+            "regenera las miniaturas con regenerate_start_previews"
+        );
+    }
+
+    // cargo test --manifest-path crates/hmflow/Cargo.toml regenerate_start_previews -- --ignored
+    #[test]
+    #[ignore = "regenera el recurso empaquetado"]
+    fn regenerate_start_previews() {
+        let rows: Vec<_> = generated().iter().map(ToString::to_string).collect();
+        std::fs::write(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/assets/start-previews.json"),
+            format!("[\n{}\n]\n", rows.join(",\n")),
+        )
+        .unwrap();
+    }
 }

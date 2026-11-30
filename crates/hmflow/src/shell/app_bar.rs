@@ -24,7 +24,7 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
                 ui.label(RichText::new("HMFlow").strong().color(t.text_on_dark));
                 ui.add_space(4.0);
                 if widgets::bar_icon(ui, regular::HOUSE, "Inicio").clicked() {
-                    app.state.open_start();
+                    app.command("Inicio");
                 }
                 let bar_visuals = ui.visuals().clone();
                 ui.visuals_mut().widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
@@ -49,7 +49,7 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
                     ] {
                         if ui.button(label).clicked() {
                             match label {
-                                "Nuevo" => app.state.open_new_project(),
+                                "Nuevo" => app.command("Nuevo"),
                                 "Abrir…" => app.command("Abrir…"),
                                 "Guardar" => app.command("Guardar"),
                                 _ => app.command(label),
@@ -59,58 +59,61 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
                     }
                 });
                 *ui.visuals_mut() = bar_visuals;
-                if widgets::bar_icon(ui, regular::FLOPPY_DISK, "Guardar").clicked() {
-                    app.command("Guardar");
-                }
-                if widgets::bar_icon(ui, regular::ARROW_COUNTER_CLOCKWISE, "Deshacer").clicked() {
-                    app.undo();
-                }
-                if widgets::bar_icon(ui, regular::ARROW_CLOCKWISE, "Rehacer").clicked() {
-                    app.redo();
-                }
-                ui.add_space(6.0);
-                ui.separator();
-                ui.add_space(6.0);
-                egui::Frame::new()
-                    .fill(if dark {
-                        Color32::from_white_alpha(7)
-                    } else {
-                        t.panel_alt
-                    })
-                    .stroke(egui::Stroke::new(
-                        1.0,
-                        if dark {
-                            Color32::from_white_alpha(16)
+                if app.state.project.is_some() {
+                    if widgets::bar_icon(ui, regular::FLOPPY_DISK, "Guardar").clicked() {
+                        app.command("Guardar");
+                    }
+                    if widgets::bar_icon(ui, regular::ARROW_COUNTER_CLOCKWISE, "Deshacer").clicked()
+                    {
+                        app.undo();
+                    }
+                    if widgets::bar_icon(ui, regular::ARROW_CLOCKWISE, "Rehacer").clicked() {
+                        app.redo();
+                    }
+                    ui.add_space(6.0);
+                    ui.separator();
+                    ui.add_space(6.0);
+                    egui::Frame::new()
+                        .fill(if dark {
+                            Color32::from_white_alpha(7)
                         } else {
-                            t.border
-                        },
-                    ))
-                    .corner_radius(6.0)
-                    .inner_margin(egui::Margin::symmetric(12, 4))
-                    .show(ui, |ui| {
-                        ui.label(
-                            RichText::new(format!(
-                                "{}{}",
-                                app.state.project_name(),
-                                if app.state.dirty() { " ●" } else { "" }
-                            ))
-                            .size(10.5)
-                            .color(t.text_on_dark),
-                        );
-                    });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let generate = ui.add(
-                        egui::Button::new(
-                            RichText::new("Generar diseño")
-                                .strong()
-                                .color(Color32::WHITE),
-                        )
-                        .fill(t.accent)
+                            t.panel_alt
+                        })
+                        .stroke(egui::Stroke::new(
+                            1.0,
+                            if dark {
+                                Color32::from_white_alpha(16)
+                            } else {
+                                t.border
+                            },
+                        ))
                         .corner_radius(6.0)
-                        .min_size(vec2(142.0, 26.0)),
-                    );
-                    if generate.clicked() {
-                        app.primary_generate();
+                        .inner_margin(egui::Margin::symmetric(12, 4))
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new(format!(
+                                    "{}{}",
+                                    app.state.project_name(),
+                                    if app.state.dirty() { " ●" } else { "" }
+                                ))
+                                .size(10.5)
+                                .color(t.text_on_dark),
+                            );
+                        });
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if !app.state.start && !app.state.form_for_new && app.state.project.is_some() {
+                        let generate = ui.add(
+                            egui::Button::new(
+                                RichText::new("Generar diseño").strong().color(t.on_accent),
+                            )
+                            .fill(t.accent)
+                            .corner_radius(6.0)
+                            .min_size(vec2(142.0, 26.0)),
+                        );
+                        if generate.clicked() {
+                            app.primary_generate();
+                        }
                     }
                     if widgets::bar_icon(ui, regular::MAGNIFYING_GLASS, "Buscar (⌘K)").clicked() {
                         app.command("Buscar");

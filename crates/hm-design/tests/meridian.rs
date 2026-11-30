@@ -1792,8 +1792,16 @@ fn the_b1_automatic_edge_follows_the_formula() {
         p.shroud.min_radius,
         0.595 * p.inlet_width
     );
-    assert!((p.edge_points[1][0] - 43.9).abs() < 0.8, "z = {}", p.edge_points[1][0]);
-    assert!((p.edge_points[1][1] - 64.5).abs() < 2.5, "r = {}", p.edge_points[1][1]);
+    assert!(
+        (p.edge_points[1][0] - 43.9).abs() < 0.8,
+        "z = {}",
+        p.edge_points[1][0]
+    );
+    assert!(
+        (p.edge_points[1][1] - 64.5).abs() < 2.5,
+        "r = {}",
+        p.edge_points[1][1]
+    );
 }
 
 /// Un recorte que pasa del borde que da la fórmula en el cubo se rechaza
@@ -2259,8 +2267,14 @@ fn m1_axial_length_is_editable_and_validated() {
     let front_edit = points(&edited, "Tapa delantera");
     let rear_base = points(&base, "Tapa trasera");
     let rear_edit = points(&edited, "Tapa trasera");
-    assert!((front_edit[front_edit.len() - 1][0] - (front_base[front_base.len() - 1][0] + 10.0)).abs() < 1e-9);
-    assert!((rear_edit[rear_edit.len() - 1][0] - (rear_base[rear_base.len() - 1][0] + 10.0)).abs() < 1e-9);
+    assert!(
+        (front_edit[front_edit.len() - 1][0] - (front_base[front_base.len() - 1][0] + 10.0)).abs()
+            < 1e-9
+    );
+    assert!(
+        (rear_edit[rear_edit.len() - 1][0] - (rear_base[rear_base.len() - 1][0] + 10.0)).abs()
+            < 1e-9
+    );
 
     for bad in [0.0, -5.0, f64::NAN, f64::INFINITY] {
         let err = meridional_model_with(
@@ -2495,14 +2509,19 @@ fn m2_manual_wall_and_centerline_edits_remain_compatible() {
         },
     )
     .unwrap();
-    assert!((custom_wall.params.hub.start_length - (auto.params.hub.start_length + 4.0)).abs() < 1e-9);
+    assert!(
+        (custom_wall.params.hub.start_length - (auto.params.hub.start_length + 4.0)).abs() < 1e-9
+    );
     assert!((custom_wall.params.hub.end_length - (auto.params.hub.end_length - 2.0)).abs() < 1e-9);
 
     let shifted_shroud = meridional_model_with(
         &result,
         &MeridianEdits {
             shroud: WallEdit {
-                p2: Some([auto.params.shroud.points[2][0] - 3.0, auto.params.shroud.points[2][1] + 5.0]),
+                p2: Some([
+                    auto.params.shroud.points[2][0] - 3.0,
+                    auto.params.shroud.points[2][1] + 5.0,
+                ]),
                 ..WallEdit::default()
             },
             ..MeridianEdits::default()
@@ -2561,11 +2580,7 @@ fn m3_radial_leading_edge_scales_with_nq_and_balances_streamline_lengths() {
         let model = meridional_model(&result).unwrap();
         let p = &model.params;
         assert!(p.edge_auto.hub_auto);
-        assert!(
-            s_gap(p) < 1e-3,
-            "{flow} {speed}: S gap = {:.5}",
-            s_gap(p)
-        );
+        assert!(s_gap(p) < 1e-3, "{flow} {speed}: S gap = {:.5}", s_gap(p));
         assert!((p.edge_shroud - p.auto_edge_shroud).abs() < 1e-12);
         edge_shrouds.push(p.edge_shroud);
 

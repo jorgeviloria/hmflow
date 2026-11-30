@@ -6,6 +6,7 @@
 //! sin escribir un inverso para cada uno.
 
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -215,21 +216,34 @@ pub(crate) fn find(id: &str) -> Option<&'static CommandSpec> {
 }
 
 pub(crate) fn execute(app: &mut App, id: &str, params: Value) -> Result<Value, String> {
+    execute_with_clock(app, id, params, Instant::now)
+}
+
+fn execute_with_clock(
+    app: &mut App,
+    id: &str,
+    params: Value,
+    mut now: impl FnMut() -> Instant,
+) -> Result<Value, String> {
     let command = find(id).ok_or_else(|| format!("comando desconocido: {id}"))?;
     if !command.is_mutating() {
         return (command.run)(app, &params);
     }
+    let started_at = now();
     let before = Snapshot::take(app);
     let value = (command.run)(app, &params)?;
     let after = Snapshot::take(app);
-    app.journal.push(Entry {
-        id: command.id,
-        params,
-        before,
-        after,
-        at: std::time::Instant::now(),
-        count: 1,
-    });
+    app.journal.push(
+        Entry {
+            id: command.id,
+            params,
+            before,
+            after,
+            finished_at: now(),
+            count: 1,
+        },
+        started_at,
+    );
     Ok(value)
 }
 
@@ -243,7 +257,7 @@ struct Entry {
     params: Value,
     before: Snapshot,
     after: Snapshot,
-    at: std::time::Instant,
+    finished_at: Instant,
     count: usize,
 }
 
@@ -302,17 +316,18 @@ pub(crate) struct Journal {
 const MAX_ENTRIES: usize = 100;
 
 impl Journal {
-    fn push(&mut self, entry: Entry) {
+    fn push(&mut self, entry: Entry, started_at: Instant) {
         self.entries.truncate(self.cursor);
         if self.cursor == self.entries.len()
             && matches!(entry.id, "input.set_meridian" | "input.set_blade")
             && let Some(last) = self.entries.last_mut()
             && last.id == entry.id
-            && last.at.elapsed() < std::time::Duration::from_millis(600)
+            // Cuenta la pausa entre ediciones, sin sumar el recálculo de la nueva.
+            && started_at.duration_since(last.finished_at) < Duration::from_millis(600)
         {
             last.after = entry.after;
             last.params = entry.params;
-            last.at = entry.at;
+            last.finished_at = entry.finished_at;
             last.count += 1;
             self.cursor = self.entries.len();
             return;
@@ -909,8 +924,12 @@ mod tests {
     fn a_blade_drag_coalesces_into_one_journal_entry() {
         let mut app = app();
         let before = app.session.inputs.beta_bow1.clone();
-        for bow in ["1 deg", "2 deg", "3 deg"] {
-            execute(
+        let origin = Instant::now();
+        let mut edit = |bow, start, finish| {
+            let mut times = [start, finish]
+                .map(|ms| origin + Duration::from_millis(ms))
+                .into_iter();
+            execute_with_clock(
                 &mut app,
                 "input.set_blade",
                 json!({
@@ -919,13 +938,23 @@ mod tests {
                     "incidence": "2 deg",
                     "beta2": "20 deg",
                 }),
+                || times.next().unwrap(),
             )
             .unwrap();
-        }
-        assert_eq!(app.journal.len(), 1);
+        };
+
+        // Los recálculos duran más de 600 ms, pero la pausa entre arrastres es breve.
+        edit("1 deg", 0, 1_000);
+        edit("2 deg", 1_100, 2_100);
+        edit("3 deg", 2_200, 3_200);
+        edit("4 deg", 3_800, 4_800);
+
         let items = app.journal.items();
-        assert_eq!(items.len(), 1);
+        assert_eq!(items.len(), 2);
         assert_eq!(items[0].count, 3);
+        assert_eq!(items[1].count, 1);
+        execute(&mut app, "edit.undo", json!({})).unwrap();
+        assert_eq!(app.session.inputs.beta_bow1, "3 deg");
         execute(&mut app, "edit.undo", json!({})).unwrap();
         assert_eq!(app.session.inputs.beta_bow1, before);
     }

@@ -2,10 +2,15 @@
 
 use eframe::egui;
 use egui::{Color32, FontId, Margin, RichText, Sense, Stroke, pos2, vec2};
+use hm_design::geometry::Fiber;
+use hm_design::meridional_flow::{MeridionalFlow, VelocityTriangle};
+use hm_design::plan::PlanCurve;
 
 use crate::app::App;
 use crate::kit::{tokens, widgets};
 use crate::state::GeometryTab;
+
+const POTENTIAL_LABEL: &str = "Potencial (diseño)";
 
 /// Un dibujo de ingeniería: dos hues (agua y cobre) y grises de referencia.
 /// Los álabes comparten color porque son copias del mismo perfil.
@@ -18,6 +23,8 @@ pub(crate) fn style(name: &str, t: &tokens::Tokens) -> (Color32, f32) {
         "Lengua" => (t.text_weak.gamma_multiply(0.65), 1.0),
         "Voluta" => (t.text_weak.gamma_multiply(0.65), 1.4),
         "Borde de ataque" | "Borde de salida" => (t.text_weak, 1.2),
+        name if name.starts_with("Área efectiva") => (t.accent.gamma_multiply(0.75), 1.3),
+        name if name.starts_with(POTENTIAL_LABEL) => (t.copper, 1.3),
         name if name.starts_with("Álabe") => (t.copper, 1.35),
         _ => (t.text_weak, 1.2),
     }
@@ -35,6 +42,35 @@ pub(crate) fn show(app: &mut App, ctx: &egui::Context) {
     let tab = app.state.geometry_tab;
     let meridian = app.state.meridian.clone();
     let plan = app.state.plan.as_ref().map(crate::project::impeller_plan);
+    let impeller = app
+        .state
+        .project
+        .as_ref()
+        .and_then(|project| Some(&project.analysis.geometry.as_ref().ok()?.impeller));
+    let flow = impeller.and_then(|impeller| impeller.meridional_flow.as_ref());
+    let potential = impeller.and_then(|impeller| impeller.potential_meridional_flow.as_ref());
+    let potential_flow = potential.and_then(|solution| solution.as_ref().ok());
+    let meridian_curves = meridian.as_ref().map(|model| {
+        let mut curves = model.curves.clone();
+        if tab == GeometryTab::Meridian && flow.is_some() {
+            let channel = model.blade_meridian();
+            for (name, solution) in [("Área efectiva", flow), (POTENTIAL_LABEL, potential_flow)] {
+                let Some(solution) = solution else { continue };
+                if channel.stations.len() != solution.stations.len() {
+                    continue;
+                }
+                curves.extend([0.25, 0.5, 0.75].map(|fraction| {
+                    PlanCurve {
+                        name: format!("{name} · {:.0} % Qth", fraction * 100.0),
+                        points: (0..solution.stations.len())
+                            .map(|i| solution.point(&channel, i, fraction))
+                            .collect(),
+                    }
+                }));
+            }
+        }
+        curves
+    });
     let mut close = false;
     let mut edit = false;
     let mut export = false;
@@ -57,7 +93,7 @@ pub(crate) fn show(app: &mut App, ctx: &egui::Context) {
         .show(ctx, |ui| {
             ui.set_width(920.0);
             let curves: Option<&[hm_design::plan::PlanCurve]> = match tab {
-                GeometryTab::Meridian => meridian.as_ref().map(|model| model.curves.as_slice()),
+                GeometryTab::Meridian => meridian_curves.as_deref(),
                 GeometryTab::Plan => plan.as_ref().map(|model| model.curves.as_slice()),
             };
             let fingerprint = match tab {
@@ -164,7 +200,12 @@ pub(crate) fn show(app: &mut App, ctx: &egui::Context) {
             });
             ui.add_space(8.0);
             let width = ui.available_width();
-            let size = vec2(width, 470.0);
+            let height = if tab == GeometryTab::Meridian && flow.is_some() {
+                330.0
+            } else {
+                470.0
+            };
+            let size = vec2(width, height);
             match (tab, curves) {
                 (GeometryTab::Meridian, Some(curves)) => {
                     canvas(ui, size, curves, "z (mm)", "r (mm)", t)
@@ -183,6 +224,17 @@ pub(crate) fn show(app: &mut App, ctx: &egui::Context) {
             if let Some(curves) = curves {
                 ui.add_space(6.0);
                 legend(ui, curves, t);
+            }
+            if tab == GeometryTab::Meridian
+                && let Some(flow) = flow
+            {
+                section_triangles(ui, flow, potential_flow, t);
+                if let Some(Err(error)) = potential {
+                    ui.label(
+                        RichText::new(format!("Diseño por área efectiva. {error}"))
+                            .color(t.text_weak),
+                    );
+                }
             }
             ui.add_space(4.0);
             ui.label(
@@ -212,6 +264,131 @@ pub(crate) fn show(app: &mut App, ctx: &egui::Context) {
     } else if export_both {
         app.state.export_both_geometry();
     }
+}
+
+fn section_triangles(
+    ui: &mut egui::Ui,
+    flow: &MeridionalFlow,
+    potential: Option<&MeridionalFlow>,
+    t: &tokens::Tokens,
+) {
+    ui.collapsing("Triángulos por sección", |ui| {
+        let id = ui.scope_id().with("triangle_fiber");
+        let mut fiber = ui
+            .data(|data| data.get_temp::<Fiber>(id))
+            .unwrap_or(Fiber::Mean);
+        if flow.triangles(fiber).is_none() {
+            fiber = Fiber::Mean;
+        }
+        let label = |fiber| match fiber {
+            Fiber::Hub => "Cubo",
+            Fiber::Quarter => "25 % del caudal",
+            Fiber::Mean => "50 % del caudal",
+            Fiber::ThreeQuarter => "75 % del caudal",
+            Fiber::Shroud => "Tapa",
+        };
+        egui::ComboBox::from_id_salt(id)
+            .selected_text(label(fiber))
+            .show_ui(ui, |ui| {
+                for section in Fiber::SECTIONS {
+                    if flow.triangles(section).is_some() {
+                        ui.selectable_value(&mut fiber, section, label(section));
+                    }
+                }
+            });
+        ui.data_mut(|data| data.insert_temp(id, fiber));
+        let Some(reference) = flow.triangles(fiber) else {
+            return;
+        };
+        let comparison = potential.and_then(|solution| solution.triangles(fiber));
+        let model_id = ui.scope_id().with("triangle_model_potential");
+        let mut show_potential = ui.data(|data| data.get_temp::<bool>(model_id)).unwrap_or(true);
+        let pair = if let Some(comparison) = comparison {
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut show_potential, false, "Área efectiva");
+                ui.selectable_value(&mut show_potential, true, POTENTIAL_LABEL);
+            });
+            ui.data_mut(|data| data.insert_temp(model_id, show_potential));
+            if show_potential { comparison } else { reference }
+        } else {
+            ui.strong("Área efectiva");
+            reference
+        };
+        ui.columns(2, |columns| {
+            let proposed = comparison.is_some() && !show_potential;
+            velocity_triangle(&mut columns[0], "Ataque", pair.inlet, proposed, t);
+            velocity_triangle(&mut columns[1], "Descarga", pair.outlet, false, t);
+            if let Some(comparison) = comparison {
+                for (column, base, solved) in [
+                    (0, reference.inlet, comparison.inlet),
+                    (1, reference.outlet, comparison.outlet),
+                ] {
+                    columns[column].label(format!(
+                        "Potencial − área efectiva  Δr {:+.2} mm · ΔCm {:+.2} m/s · Δβ flujo {:+.2}°",
+                        (solved.radius_m - base.radius_m) * 1000.0,
+                        solved.cm - base.cm,
+                        (solved.beta_flow - base.beta_flow).to_degrees(),
+                    ));
+                }
+            }
+        });
+    });
+}
+
+fn velocity_triangle(
+    ui: &mut egui::Ui,
+    label: &str,
+    v: VelocityTriangle,
+    proposed: bool,
+    t: &tokens::Tokens,
+) {
+    ui.strong(label);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 82.0), Sense::hover());
+    let left = v.cu.min(0.0);
+    let right = v.u.max(v.cu);
+    let scale = ((f64::from(rect.width()) - 28.0) / (right - left)).min(50.0 / v.cm) as f32;
+    let origin = pos2(
+        rect.left() + 14.0 - left as f32 * scale,
+        rect.bottom() - 19.0,
+    );
+    let absolute = vec2(v.cu as f32 * scale, -v.cm as f32 * scale);
+    let peripheral = vec2(v.u as f32 * scale, 0.0);
+    let painter = ui.painter();
+    for (start, vector, color, name) in [
+        (origin, absolute, t.accent, "c"),
+        (origin + peripheral, absolute - peripheral, t.copper, "w"),
+        (origin, peripheral, t.text_weak, "u"),
+    ] {
+        painter.arrow(start, vector, Stroke::new(1.4, color));
+        painter.text(
+            start + vector * 0.5,
+            egui::Align2::CENTER_TOP,
+            name,
+            FontId::proportional(10.0),
+            color,
+        );
+    }
+    ui.label(format!(
+        "r {:.1} mm · Cm {:.2} · Cu {:.2} · U {:.2} m/s",
+        v.radius_m * 1000.0,
+        v.cm,
+        v.cu,
+        v.u
+    ));
+    let slip = v
+        .slip
+        .map_or(String::new(), |gamma| format!(" · γ {gamma:.3}"));
+    let metal = if proposed {
+        "β metal propuesto"
+    } else {
+        "β metal"
+    };
+    ui.label(format!(
+        "β flujo {:.1}° · {metal} {:.1}° · τ {:.3}{slip}",
+        v.beta_flow.to_degrees(),
+        v.beta_blade.to_degrees(),
+        v.tau,
+    ));
 }
 
 pub(crate) fn canvas(
@@ -318,7 +495,12 @@ pub(crate) fn canvas(
         }
         let (color, width) = style(&curve.name, t);
         let points: Vec<egui::Pos2> = curve.points.iter().map(|point| map(*point)).collect();
-        painter.add(egui::Shape::line(points, Stroke::new(width, color)));
+        let stroke = Stroke::new(width, color);
+        if curve.name.starts_with(POTENTIAL_LABEL) {
+            painter.extend(egui::Shape::dashed_line(&points, stroke, 6.0, 3.5));
+        } else {
+            painter.add(egui::Shape::line(points, stroke));
+        }
     }
 
     painter.text(

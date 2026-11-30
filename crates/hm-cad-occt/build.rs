@@ -5,10 +5,13 @@ use std::path::{Path, PathBuf};
 
 /// Toolkits que el puente referencia, de arriba abajo, para el enlazador de una pasada.
 const OCCT_LIBS: &[&str] = &[
+    "TKDESTEP",
+    "TKXSBase",
     "TKDESTL",
     "TKDE",
     "TKMesh",
     "TKShHealing",
+    "TKBool",
     "TKBO",
     "TKPrim",
     "TKTopAlgo",
@@ -29,6 +32,8 @@ fn main() {
     println!("cargo:rerun-if-changed=src/bridge.rs");
     println!("cargo:rerun-if-changed=cpp/cylinder.hxx");
     println!("cargo:rerun-if-changed=cpp/cylinder.cpp");
+    println!("cargo:rerun-if-changed=cpp/impeller.hxx");
+    println!("cargo:rerun-if-changed=cpp/impeller.cpp");
 
     let Some(prefix) = occt_prefix() else {
         println!(
@@ -53,6 +58,7 @@ fn main() {
 
     cxx_build::bridge("src/bridge.rs")
         .file("cpp/cylinder.cpp")
+        .file("cpp/impeller.cpp")
         .include(&crates_dir)
         .include(&include)
         .std("c++17")

@@ -1,0 +1,281 @@
+schema = 4
+
+[project]
+name = "Barske · nq bajo"
+
+[design]
+pump_type = "end_suction"
+stages = 1
+standard = "ISO 2858"
+method = "end_suction_v0.10"
+
+[design.blade_setup]
+shape = "by_application"
+blockage = "tangential"
+draft_anchor = "hub"
+slip_model = "gulich_wiesner"
+
+[design.blade_setup.special]
+diameter_mm = 225.0
+inner_diameter_mm = 74.0
+length_mm = 12.4
+thickness_mm = 2.25
+blade_count = 16
+
+[design.blade_setup.special.law]
+family = "barske"
+
+[operating]
+Q = "30 m3/h"
+H = "80 m"
+n = "2900 rpm"
+fluid = "water"
+temperature = "20 degC"
+
+[params.A]
+mode = "manual"
+value = "4.5"
+
+[params.J]
+mode = "manual"
+value = "1.0803040403181026"
+
+[params.a360]
+mode = "auto"
+formula = "design.volute_throat_area_ratio"
+value = "0.00036148664295901307 m2"
+
+[params.b1]
+mode = "auto"
+formula = "design.b1"
+value = "0.01510932715710729 m"
+
+[params.b2]
+mode = "auto"
+formula = "design.b2"
+value = "0.010385453593578644 m"
+
+[params.b3]
+mode = "auto"
+formula = "design.volute_width"
+value = "0.022703692554675477 m"
+
+[params.balance_holes]
+mode = "manual"
+value = "0"
+
+[params.beta2]
+mode = "manual"
+value = "21.314708393715534 deg"
+
+[params.blade_count]
+mode = "manual"
+value = "9"
+
+[params.c0]
+mode = "manual"
+value = "2.7496413543183107 m/s"
+
+[params.c3]
+mode = "auto"
+formula = "design.volute_inlet_velocity"
+value = "28.816186903613346 m/s"
+
+[params.cm0]
+mode = "manual"
+value = "2.7496413543183107 m/s"
+
+[params.cm2]
+mode = "auto"
+formula = "design.cm2"
+value = "1.1452866620418802 m/s"
+
+[params.cu2]
+mode = "auto"
+formula = "design.cu2"
+value = "28.793418451544206 m/s"
+
+[params.d0]
+mode = "auto"
+formula = "design.d0"
+value = "0.06529066869724416 m"
+
+[params.d1]
+mode = "auto"
+formula = "design.d1"
+value = "0.07053377318870353 m"
+
+[params.d2]
+mode = "auto"
+formula = "design.d2"
+value = "0.24636477922193661 m"
+
+[params.d360]
+mode = "auto"
+formula = "design.volute_throat_diameter"
+value = "0.023599014753541328 m"
+
+[params.dn]
+mode = "auto"
+formula = "design.specific_diameter"
+value = "63.97634609893767"
+
+[params.eta]
+mode = "auto"
+formula = "design.loss_efficiency"
+value = "0.5498988567993855"
+
+[params.eta_h]
+mode = "auto"
+formula = "design.statistical_hydraulic_efficiency"
+value = "0.7283534691549302"
+
+[params.eta_m]
+mode = "manual"
+value = "0.9749393119493119"
+
+[params.eta_v]
+mode = "auto"
+formula = "design.volumetric_efficiency_gulich"
+value = "0.9052125958652965"
+
+[params.eta_v_fixed]
+mode = "manual"
+value = "0"
+
+[params.h0]
+mode = "auto"
+formula = "design.shutoff_head"
+value = "86.57960334018085 m"
+
+[params.impeller_roughness]
+mode = "manual"
+value = "0 m"
+
+[params.incidence_deg]
+mode = "manual"
+value = "2 deg"
+
+[params.k3]
+mode = "manual"
+value = "1.0603316634586242"
+
+[params.k_eff]
+mode = "manual"
+value = "1.1"
+
+[params.margin]
+mode = "manual"
+value = "1.1"
+
+[params.mm]
+mode = "manual"
+value = "0.001 m"
+
+[params.npshr_d]
+mode = "auto"
+formula = "design.npsh3_inlet"
+value = "1.6708028010330982 m"
+
+[params.nq]
+mode = "auto"
+formula = "similarity.nq"
+value = "9.896688127320367"
+
+[params.p_disk_loss]
+mode = "auto"
+formula = "design.disk_friction_loss"
+value = "1672.0765471542868 W"
+
+[params.p_hyd]
+mode = "auto"
+formula = "perf.hydraulic_power"
+value = "6526.025702029901 W"
+
+[params.p_hyd_loss]
+mode = "auto"
+formula = "design.hydraulic_loss"
+value = "2433.9449418961894 W"
+
+[params.p_max]
+mode = "auto"
+formula = "design.max_power"
+value = "15839.380316159537 W"
+
+[params.p_mech_loss]
+mode = "auto"
+formula = "design.bearing_seal_loss"
+value = "297.4123192058374 W"
+
+[params.p_shaft]
+mode = "auto"
+formula = "design.shaft_power"
+value = "11867.68370462485 W"
+
+[params.p_vol_loss]
+mode = "auto"
+formula = "design.volumetric_loss"
+value = "938.2241943386354 W"
+
+[params.phi]
+mode = "manual"
+value = "0.030615331225260983"
+
+[params.psi]
+mode = "manual"
+value = "1.1212182989403505"
+
+[params.qth]
+mode = "auto"
+formula = "design.qth"
+value = "0.009205940539710968 m3/s"
+
+[params.r3]
+mode = "auto"
+formula = "design.volute_base_radius"
+value = "0.13061418808500638 m"
+
+[params.r4]
+mode = "auto"
+formula = "design.volute_outer_radius"
+value = "0.14241369546177704 m"
+
+[params.rho]
+mode = "manual"
+value = "998.204 kg/m3"
+
+[params.sigma]
+mode = "auto"
+formula = "design.thoma_sigma"
+value = "0.025497705002991523"
+
+[params.slip]
+mode = "auto"
+formula = "design.slip_factor"
+value = "0.8530879709775461"
+
+[params.torque]
+mode = "auto"
+formula = "mech.shaft_torque"
+value = "39.078631544321 N*m"
+
+[params.u2]
+mode = "auto"
+formula = "design.u2"
+value = "37.40892605783386 m/s"
+
+[params.volute_c]
+mode = "manual"
+value = "0.05"
+
+[params.volute_channels]
+mode = "manual"
+value = "1"
+
+[params.volute_ratio]
+mode = "manual"
+value = "0.8"
+
+[params.volute_wrap_deg]
+mode = "manual"
+value = "0 deg"

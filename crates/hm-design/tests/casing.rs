@@ -236,6 +236,22 @@ fn a_roomy_neck_leaves_the_best_eye() {
 }
 
 #[test]
+fn an_explicit_eye_respects_the_casing_limit_and_annular_area() {
+    let limit = free_eye() * 0.9;
+    let mut options = with_eye_limit(limit);
+    options.eye_diameter = Some(limit + 0.001);
+    let error = design_with_options(&input(), &options).unwrap_err();
+    assert!(error.to_string().contains("intervalo admisible"));
+
+    options.eye_diameter = Some(limit);
+    let result = design_with_options(&input(), &options).unwrap();
+    let hub = options.casing.as_ref().unwrap().hub_diameter;
+    let area = std::f64::consts::PI * (limit * limit - hub * hub) / 4.0;
+    assert!((result.d1.si - limit).abs() < 1e-10);
+    assert!((result.selection.cm0 * area - result.qth.si).abs() < 1e-10);
+}
+
+#[test]
 fn the_eye_search_uses_the_casing_hub() {
     let thick = CasingFit {
         hub_diameter: 0.050,

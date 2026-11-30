@@ -3,6 +3,7 @@
 use hm_core::Diagnostic;
 use hm_design::geometry::Geometry;
 use hm_design::mechanics::Mechanics;
+use hm_design::meridian::MeridionalModel;
 use hm_design::{CurvePoint, DesignError, DesignInput, DesignResult, ViscousCorrection};
 
 use crate::error::{EngineError, Stage};
@@ -44,6 +45,7 @@ pub struct Analysis {
     pub result: DesignResult,
     pub curve: Vec<CurvePoint>,
     pub geometry: Result<Geometry, DesignError>,
+    pub meridian: Result<MeridionalModel, DesignError>,
     pub mechanics: Result<Mechanics, DesignError>,
     pub viscous: Result<Option<ViscousCorrection>, DesignError>,
     pub diagnostics: Vec<Diagnostic>,

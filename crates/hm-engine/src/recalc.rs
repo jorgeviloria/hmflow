@@ -11,8 +11,8 @@ use crate::audit::{NQ_SELECTIONS, selection_diagnostics};
 use crate::case::Case;
 use crate::changes::{ChangeKind, ParamChange};
 use crate::convert::{
-    ManualDefaults, case_from_project, casing_results, casing_volute, design_params, eye_is_fixed,
-    is_eye_selection, param_value,
+    ManualDefaults, case_from_project, casing_volute, derived_selections, design_params,
+    eye_is_fixed, is_eye_selection, param_value,
 };
 use crate::dispatch::analyze;
 use crate::error::EngineError;
@@ -69,7 +69,7 @@ pub fn recalc(mut project: Project, reselect: bool) -> Result<Recalculated, Engi
         Vec::new()
     };
     // Se rehacen con el punto actual: el archivo no debe conservar unos viejos.
-    let copied: Vec<_> = casing_results(&project)
+    let copied: Vec<_> = derived_selections(&project)
         .into_iter()
         .chain(casing_volute(&project))
         .collect();

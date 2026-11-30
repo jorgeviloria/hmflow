@@ -2766,7 +2766,13 @@ fn a_semi_axial_outlet_closes_the_hub_from_gulich() {
         &hm_design::meridian::MeridianEdits::default(),
     )
     .unwrap();
-    let hub_end = meridian.params.hub.points[4];
+    let outlet = meridian.outlet();
+    let hub_end = outlet.hub;
+    assert_eq!(
+        meridian.curve("Borde de salida").unwrap().points,
+        [outlet.hub, outlet.shroud]
+    );
+    close(outlet.width() / 1000.0, semi.b2.si, 1e-12);
     close(hub_end[1], semi.outlet_hub.radius * 1000.0, 1e-9);
     let delta_r = (semi.outlet_shroud.radius - semi.outlet_hub.radius) * 1000.0;
     let expected_dz = ((semi.b2.si * 1000.0).powi(2) - delta_r * delta_r).sqrt();
@@ -2779,6 +2785,36 @@ fn a_semi_axial_outlet_closes_the_hub_from_gulich() {
     let expected = 90.0 - hm_design::semi_axial_outlet_angle_deg(semi.nq);
     close(meridian.params.shroud.end_angle, expected, 1e-9);
     close(meridian.params.hub.end_angle, expected, 1e-9);
+}
+
+#[test]
+fn free_3d_mixed_flow_can_discharge_obliquely_on_both_sides_of_nq_40() {
+    for (height, above_threshold) in [("32 m", false), ("30 m", true)] {
+        let point = input("120 m3/h", height, "2900 rpm");
+        let options = DesignOptions {
+            impeller: Some(ImpellerKind::SemiAxial),
+            blade_shape: hm_design::BladeShape::Free3d,
+            ..DesignOptions::default()
+        };
+        let auto = design_with_options(&point, &options).unwrap();
+        assert_eq!(auto.nq > CYLINDRICAL_BLADE_MAX_NQ, above_threshold);
+        assert!(auto.outlet_hub.radius < auto.outlet_shroud.radius);
+        let edited = design_with_options(
+            &point,
+            &DesignOptions {
+                outlet_hub_radius: Some(auto.outlet_hub.radius * 0.995),
+                outlet_width: Some(auto.b2.si),
+                ..options
+            },
+        )
+        .unwrap();
+        assert!(edited.cm2.si > auto.cm2.si);
+        let meridian = hm_design::meridian::meridional_model(&edited).unwrap();
+        let exit = meridian.channel().pop().unwrap();
+        close(exit.cm(edited.qth.si), edited.cm2.si, 1e-10);
+        assert!(meridian.outlet().edge_angle_deg() > 0.0);
+        assert!(meridian.outlet().shroud_angle_deg < 90.0);
+    }
 }
 
 #[test]

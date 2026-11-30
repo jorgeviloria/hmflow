@@ -8,6 +8,7 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
+hm-geometry = { path = "../hm-geometry" }
 cxx = { workspace = true }
 thiserror = { workspace = true }
 

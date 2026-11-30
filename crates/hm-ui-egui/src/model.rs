@@ -82,6 +82,7 @@ pub struct Inputs {
     pub draft_angle: String,
     /// Radio de salida del cubo (nq > 40).
     pub outlet_hub_radius: String,
+    pub outlet_width: String,
     /// Abscisa de β: vacío (la del motor), `radius`, `arc` o `conformal`.
     pub beta_abscissa: String,
     /// Tipo de rodete: vacío (radial), `radial` o `semi_axial`.
@@ -329,6 +330,7 @@ impl Default for Inputs {
             thickness_shroud: String::new(),
             draft_angle: String::new(),
             outlet_hub_radius: String::new(),
+            outlet_width: String::new(),
             beta_abscissa: String::new(),
             impeller: String::new(),
             meridian: Meridian::default(),
@@ -459,6 +461,7 @@ fn edits_from(inputs: &Inputs) -> Result<DesignEdits, (Field, String)> {
         thickness_shroud: inputs.thickness_shroud.clone(),
         draft_angle: inputs.draft_angle.clone(),
         outlet_hub_radius: inputs.outlet_hub_radius.clone(),
+        outlet_width: inputs.outlet_width.clone(),
         beta_abscissa: inputs.beta_abscissa.clone(),
         impeller: inputs.impeller.clone(),
     })
@@ -952,6 +955,7 @@ pub fn open_loaded(project: Project) -> Result<OpenedFile, String> {
     inputs
         .outlet_hub_radius
         .clone_from(&opened.edits.outlet_hub_radius);
+    inputs.outlet_width.clone_from(&opened.edits.outlet_width);
     inputs.beta_abscissa.clone_from(&opened.edits.beta_abscissa);
     inputs.impeller.clone_from(&opened.edits.impeller);
     inputs.meridian = project.meridian.clone().unwrap_or_default();

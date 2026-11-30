@@ -1,14 +1,14 @@
 //! Sólidos con OpenCASCADE, enlazado como biblioteca aparte (LGPL-2.1 con excepción).
 //!
-//! Esta primera operación no diseña una bomba: construye un cilindro cerrado,
-//! mide su volumen en el B-Rep y escribe la malla de ese mismo sólido a STL.
-//! El rodete y la voluta se apoyan aquí cuando el modelo geométrico exista.
+//! Construcción y exportación de sólidos a partir de la geometría del motor.
 
 #![deny(clippy::print_stdout, clippy::print_stderr, clippy::exit)]
 
 use std::path::Path;
 
 use thiserror::Error;
+
+pub mod impeller;
 
 #[cfg(hm_occt)]
 mod bridge;
@@ -29,7 +29,7 @@ pub enum CadError {
     #[error("la deflexión de la malla tiene que ser finita y mayor que cero")]
     BadDeflection,
 
-    #[error("la ruta del STL no es UTF-8")]
+    #[error("la ruta de exportación no es UTF-8")]
     PathNotUtf8,
 
     #[error(

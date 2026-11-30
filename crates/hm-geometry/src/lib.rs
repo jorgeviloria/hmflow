@@ -9,6 +9,10 @@
 
 use std::fmt;
 
+pub mod blade_edges;
+pub mod blade_setup;
+pub mod material_profile;
+
 /// Punto del plano.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Point {

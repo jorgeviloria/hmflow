@@ -44,6 +44,16 @@ const ENTRIES: &[Entry] = &[
         command: "Editar álabe",
     },
     Entry {
+        label: "Material del rodete",
+        hint: "Espesor, agujero y resalte",
+        command: "Material",
+    },
+    Entry {
+        label: "Exportar rodete a STEP",
+        hint: "Sólido mecanizado a D₂",
+        command: "Exportar STEP…",
+    },
+    Entry {
         label: "Curvas",
         hint: "H(Q), η(Q), NPSHr(Q) y P(Q) del proyecto",
         command: "Curvas",

@@ -1523,6 +1523,9 @@ dependencies = [
 [[package]]
 name = "hm-geometry"
 version = "0.0.1"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "hm-math"
@@ -1537,6 +1540,7 @@ version = "0.0.1"
 dependencies = [
  "hm-core",
  "hm-formula",
+ "hm-geometry",
  "hm-units",
  "serde",
  "thiserror 2.0.21",

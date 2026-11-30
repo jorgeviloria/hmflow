@@ -1,0 +1,586 @@
+schema = 4
+
+[project]
+name = "Perfil meridional · cubo y tapa"
+
+[design]
+pump_type = "end_suction"
+stages = 1
+standard = "ISO 2858"
+method = "end_suction_v0.10"
+
+[operating]
+Q = "45 m3/h"
+H = "14.5 m"
+n = "1450 rpm"
+fluid = "water"
+temperature = "20 degC"
+
+[meridian]
+hub_diameter = "28 mm"
+
+[meridian.shroud]
+p2_z = "20.5538 mm"
+p2_r = "56.2414 mm"
+start_angle_deg = "0"
+start_length = "16.589 mm"
+end_angle_deg = "85"
+end_length = "1.6285 mm"
+
+[meridian.hub]
+p2_z = "38.951 mm"
+p2_r = "16.8398 mm"
+start_angle_deg = "0"
+start_length = "23.5605 mm"
+end_angle_deg = "90"
+end_length = "77.0449 mm"
+
+[impeller_material]
+hub_thickness = 0.0038
+shroud_thickness = 0.0037
+bore_diameter = 0.01
+boss_diameter = 0.039
+boss_length = 0.02
+
+[material_profiles.hub.face]
+nodes = [
+    [
+    90.2,
+    19.5,
+],
+    [
+    56.2,
+    19.5,
+],
+    [
+    56.2,
+    32.5,
+],
+    [
+    43.2019,
+    41.5,
+],
+    [
+    43.2019,
+    109.8118,
+],
+]
+segments = [
+    "line",
+    "line",
+    { spline = { interior = [
+    [
+    55.0634,
+    32.5154,
+],
+    [
+    53.965,
+    32.563,
+],
+    [
+    52.9069,
+    32.6451,
+],
+    [
+    51.8914,
+    32.764,
+],
+    [
+    50.9206,
+    32.9219,
+],
+    [
+    49.9967,
+    33.121,
+],
+    [
+    49.1219,
+    33.3636,
+],
+    [
+    48.2983,
+    33.652,
+],
+    [
+    47.5281,
+    33.9884,
+],
+    [
+    46.8135,
+    34.375,
+],
+    [
+    46.1566,
+    34.8141,
+],
+    [
+    45.5596,
+    35.308,
+],
+    [
+    45.0248,
+    35.8589,
+],
+    [
+    44.5542,
+    36.469,
+],
+    [
+    44.15,
+    37.1406,
+],
+    [
+    43.8145,
+    37.876,
+],
+    [
+    43.5497,
+    38.6774,
+],
+    [
+    43.3579,
+    39.547,
+],
+    [
+    43.2413,
+    40.4871,
+],
+] } },
+    "line",
+]
+
+[material_profiles.hub.mount]
+nodes = [
+    [
+    90.2,
+    19.5,
+],
+    [
+    90.2,
+    17.2,
+],
+    [
+    89.0,
+    17.2,
+],
+    [
+    89.0,
+    14.0,
+],
+    [
+    43.2019,
+    14.0,
+],
+    [
+    43.2019,
+    5.0,
+],
+    [
+    0.0,
+    5.0,
+],
+]
+segments = [
+    "line",
+    "line",
+    "line",
+    "line",
+    "line",
+    "line",
+]
+
+[material_profiles.shroud.face]
+nodes = [
+    [
+    -8.0,
+    47.0,
+],
+    [
+    -8.0,
+    51.5,
+],
+    [
+    1.5,
+    51.5,
+],
+    [
+    1.5,
+    56.0,
+],
+    [
+    10.5,
+    56.0,
+],
+    [
+    20.2295,
+    109.8118,
+],
+]
+segments = [
+    "line",
+    "line",
+    "line",
+    "line",
+    { spline = { interior = [
+    [
+    11.0587,
+    56.681,
+],
+    [
+    11.5994,
+    57.5191,
+],
+    [
+    12.1222,
+    58.5066,
+],
+    [
+    12.6275,
+    59.6362,
+],
+    [
+    13.1156,
+    60.9002,
+],
+    [
+    13.5867,
+    62.2913,
+],
+    [
+    14.0411,
+    63.8017,
+],
+    [
+    14.4791,
+    65.4242,
+],
+    [
+    14.901,
+    67.1511,
+],
+    [
+    15.3071,
+    68.9748,
+],
+    [
+    15.6976,
+    70.888,
+],
+    [
+    16.0729,
+    72.8831,
+],
+    [
+    16.4331,
+    74.9526,
+],
+    [
+    16.7787,
+    77.089,
+],
+    [
+    17.1098,
+    79.2847,
+],
+    [
+    17.4268,
+    81.5322,
+],
+    [
+    17.7299,
+    83.8241,
+],
+    [
+    18.0194,
+    86.1528,
+],
+    [
+    18.2957,
+    88.5108,
+],
+    [
+    18.5589,
+    90.8906,
+],
+    [
+    18.8093,
+    93.2847,
+],
+    [
+    19.0473,
+    95.6855,
+],
+    [
+    19.2732,
+    98.0856,
+],
+    [
+    19.4871,
+    100.4774,
+],
+    [
+    19.6894,
+    102.8534,
+],
+    [
+    19.8804,
+    105.2062,
+],
+    [
+    20.0603,
+    107.5282,
+],
+] } },
+]
+
+[params.A]
+mode = "manual"
+value = "4.5"
+
+[params.J]
+mode = "manual"
+value = "1.0223643336531916"
+
+[params.a360]
+mode = "auto"
+formula = "design.volute_throat_area_ratio"
+value = "0.0015587268976889562 m2"
+
+[params.b1]
+mode = "auto"
+formula = "design.b1"
+value = "0.02248311499757832 m"
+
+[params.b2]
+mode = "auto"
+formula = "design.b2"
+value = "0.015472368846148127 m"
+
+[params.b3]
+mode = "auto"
+formula = "design.volute_width"
+value = "0.026453547514091277 m"
+
+[params.balance_holes]
+mode = "manual"
+value = "0"
+
+[params.beta2]
+mode = "manual"
+value = "17.30709435604486 deg"
+
+[params.blade_count]
+mode = "manual"
+value = "7"
+
+[params.c0]
+mode = "manual"
+value = "1.9383294181806128 m/s"
+
+[params.c3]
+mode = "auto"
+formula = "design.volute_inlet_velocity"
+value = "10.024206307831333 m/s"
+
+[params.cm0]
+mode = "manual"
+value = "1.9383294181806128 m/s"
+
+[params.cm2]
+mode = "auto"
+formula = "design.cm2"
+value = "1.2055248279032416 m/s"
+
+[params.cu2]
+mode = "auto"
+formula = "design.cu2"
+value = "9.951453260266781 m/s"
+
+[params.d0]
+mode = "auto"
+formula = "design.d0"
+value = "0.09194373953178893 m"
+
+[params.d1]
+mode = "auto"
+formula = "design.d1"
+value = "0.094 m"
+
+[params.d2]
+mode = "auto"
+formula = "design.d2"
+value = "0.219623573358863 m"
+
+[params.d360]
+mode = "auto"
+formula = "design.volute_throat_diameter"
+value = "0.04900413857983555 m"
+
+[params.dn]
+mode = "auto"
+formula = "design.specific_diameter"
+value = "92.26985767103088"
+
+[params.eta]
+mode = "auto"
+formula = "design.loss_efficiency"
+value = "0.7600500980188123"
+
+[params.eta_h]
+mode = "auto"
+formula = "design.statistical_hydraulic_efficiency"
+value = "0.856952188742247"
+
+[params.eta_m]
+mode = "manual"
+value = "0.9737659413208886"
+
+[params.eta_v]
+mode = "auto"
+formula = "design.volumetric_efficiency_gulich"
+value = "0.9712884351550121"
+
+[params.eta_v_fixed]
+mode = "manual"
+value = "0"
+
+[params.eye_diameter]
+mode = "manual"
+value = "94 mm"
+
+[params.h0]
+mode = "auto"
+formula = "design.shutoff_head"
+value = "16.59683820339629 m"
+
+[params.impeller_roughness]
+mode = "manual"
+value = "0 m"
+
+[params.incidence_deg]
+mode = "manual"
+value = "2 deg"
+
+[params.k3]
+mode = "manual"
+value = "1.0855559252866487"
+
+[params.k_eff]
+mode = "manual"
+value = "1.1"
+
+[params.margin]
+mode = "manual"
+value = "1.1"
+
+[params.mm]
+mode = "manual"
+value = "0.001 m"
+
+[params.npshr_d]
+mode = "auto"
+formula = "design.npsh3_inlet"
+value = "0.7683875534211438 m"
+
+[params.nq]
+mode = "auto"
+formula = "similarity.nq"
+value = "21.81709923698598"
+
+[params.p_disk_loss]
+mode = "auto"
+formula = "design.disk_friction_loss"
+value = "141.5251746640327 W"
+
+[params.p_hyd]
+mode = "auto"
+formula = "perf.hydraulic_power"
+value = "1774.2632377393797 W"
+
+[params.p_hyd_loss]
+mode = "auto"
+formula = "design.hydraulic_loss"
+value = "296.1711004276943 W"
+
+[params.p_max]
+mode = "auto"
+formula = "design.max_power"
+value = "2915.7149818918256 W"
+
+[params.p_mech_loss]
+mode = "auto"
+formula = "design.bearing_seal_loss"
+value = "61.240865585538096 W"
+
+[params.p_shaft]
+mode = "auto"
+formula = "design.shaft_power"
+value = "2334.403011543937 W"
+
+[params.p_vol_loss]
+mode = "auto"
+formula = "design.volumetric_loss"
+value = "61.20263312729181 W"
+
+[params.phi]
+mode = "manual"
+value = "0.07229871545922945"
+
+[params.psi]
+mode = "manual"
+value = "1.022886666588503"
+
+[params.qth]
+mode = "auto"
+formula = "design.qth"
+value = "0.01286950358675389 m3/s"
+
+[params.r3]
+mode = "auto"
+formula = "design.volute_base_radius"
+value = "0.11920683569617035 m"
+
+[params.r4]
+mode = "auto"
+formula = "design.volute_outer_radius"
+value = "0.14370890498608813 m"
+
+[params.rho]
+mode = "manual"
+value = "998.2041322005837 kg/m3"
+
+[params.sigma]
+mode = "auto"
+formula = "design.thoma_sigma"
+value = "0.07315498441609969"
+
+[params.slip]
+mode = "auto"
+formula = "design.slip_factor"
+value = "0.843102382762473"
+
+[params.torque]
+mode = "auto"
+formula = "mech.shaft_torque"
+value = "15.373728763689284 N*m"
+
+[params.u2]
+mode = "auto"
+formula = "design.u2"
+value = "16.674221944967456 m/s"
+
+[params.volute_c]
+mode = "manual"
+value = "0.05"
+
+[params.volute_channels]
+mode = "manual"
+value = "1"
+
+[params.volute_ratio]
+mode = "manual"
+value = "0.8"
+
+[params.volute_wrap_deg]
+mode = "manual"
+value = "0 deg"

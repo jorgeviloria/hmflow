@@ -1,6 +1,7 @@
 //! Corte meridional del rodete: tapas delantera y trasera y los dos bordes.
 //!
-//! Cada tapa es una Bézier de grado 4 con 5 puntos (Gülich 2020, §7.2.2.1,
+//! En la edición por paredes, cada tapa es una Bézier de grado 4 con 5 puntos
+//! (Gülich 2020, §7.2.2.1,
 //! pp. 416-418, fig. 7.4, con el borde de ataque en el ojo). Ejes en mm: `z`
 //! axial en el sentido del flujo, 0 en el borde de ataque, como mide Gülich
 //! zE; `r` radial. Cada punto es `[z, r]`. Como la planta, es lo único que
@@ -16,6 +17,8 @@
 //! En el diseño del motor los brazos son axial a la entrada y radial a la
 //! salida y P2 está en la esquina: P1 y P3 quedan sobre las rectas a P2 y la
 //! curvatura es nula en los extremos. Si se inclina un brazo ya no lo es.
+//! El modo de línea central usa las Bézier automáticas como referencia y
+//! reconstruye las paredes con desplazamientos del centro y áreas editables.
 
 use hm_geometry::{Bezier, Curve, Point};
 
@@ -30,6 +33,11 @@ pub const RDS_RATIO: f64 = 0.7;
 pub const ZE_A: f64 = 0.75;
 pub const ZE_X: f64 = -0.05;
 
+/// Factor mínimo `z_e / r_ds` en rodetes radiales (`!tilted`) para que una
+/// Bézier cuártica con curvatura nula en extremos alcance `min_radius ≈ 0.71·z_e`
+/// dentro de la banda Gülich `0.65–0.80·b1` (ec. 7.2) sin aplastar el codo delantero.
+pub const ZE_MIN_RDS_FACTOR: f64 = 1.24;
+
 /// Límites del ángulo de un brazo, en grados: sin volver hacia atrás ni hacia
 /// el eje.
 pub const ANGLE_RANGE: (f64, f64) = (-90.0, 90.0);
@@ -42,6 +50,31 @@ pub const AUTO_END_ANGLE: f64 = 90.0;
 /// Dónde puede estar un extremo del borde de ataque sobre su curva, como
 /// fracción de su longitud desde la entrada: 0 es el plano de entrada.
 pub const EDGE_FRACTION_RANGE: (f64, f64) = (0.0, 0.9);
+
+/// Fracción automática mínima del borde de ataque en la tapa delantera para
+/// rodetes radiales (evita que la nariz nazca al ras del filo libre `z = 0`
+/// de la tapa, mejorando incidencia/cavitación y solidez CAD/fundición).
+pub const AUTO_EDGE_SHROUD_MIN: f64 = 0.05;
+/// Fracción automática máxima del borde de ataque en la tapa delantera para
+/// rodetes radiales de bajo `nq` (transición de entrada al codo según Gülich
+/// §7.2.2.1 / CFturbo, evitando que el álabe cuelgue en el tramo axial muerto).
+pub const AUTO_EDGE_SHROUD_MAX: f64 = 0.075;
+/// Rango de `nq` en el que `auto_edge_shroud` transiciona suavemente desde
+/// `AUTO_EDGE_SHROUD_MAX` (radial puro) hasta `AUTO_EDGE_SHROUD_MIN`.
+pub const AUTO_EDGE_SHROUD_NQ_RANGE: (f64, f64) = (14.0, 40.0);
+
+#[must_use]
+pub fn auto_edge_shroud(nq: f64, tilted: bool) -> f64 {
+    if tilted || !nq.is_finite() {
+        return 0.0;
+    }
+    if nq >= AUTO_EDGE_SHROUD_NQ_RANGE.1 {
+        return AUTO_EDGE_SHROUD_MIN;
+    }
+    let span = AUTO_EDGE_SHROUD_NQ_RANGE.1 - AUTO_EDGE_SHROUD_NQ_RANGE.0;
+    let t = ((AUTO_EDGE_SHROUD_NQ_RANGE.1 - nq) / span).clamp(0.0, 1.0);
+    AUTO_EDGE_SHROUD_MIN + (AUTO_EDGE_SHROUD_MAX - AUTO_EDGE_SHROUD_MIN) * t * t * (3.0 - 2.0 * t)
+}
 
 /// Longitud mínima de un brazo al arrastrarlo, en mm.
 pub const MIN_ARM: f64 = 0.1;
@@ -233,12 +266,24 @@ impl EdgeExtent {
     }
 }
 
+/// Desplazamiento de la línea central y factores del área bruta del canal.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct CenterlineEdit {
+    /// Desplazamiento [z, r] en mm a mitad del recorrido de referencia.
+    pub offset: [f64; 2],
+    /// Factores del área automática al 25, 50 y 75 % del recorrido.
+    pub area_factors: [Option<f64>; 3],
+}
+
 /// Lo editado del corte.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct MeridianEdits {
     /// Diámetro del cubo en el plano de entrada, dH, en mm: de 0 (el cubo
     /// arranca en el eje) a menos que d1. `None` es el que da el área del 1D.
     pub hub_diameter: Option<f64>,
+    /// Longitud axial del rodete hasta la salida de la tapa delantera, zE, en mm (> 0).
+    /// `None` usa `auto_z_e`.
+    pub axial_length: Option<f64>,
     /// Posición del borde de ataque sobre la tapa delantera y sobre el cubo,
     /// como fracción de la longitud de cada curva desde el plano de entrada,
     /// dentro de [`EDGE_FRACTION_RANGE`]. En la tapa, `None` es 0 (el ojo); en
@@ -258,6 +303,7 @@ pub struct MeridianEdits {
     pub edge: EdgeEdit,
     pub shroud: WallEdit,
     pub hub: WallEdit,
+    pub centerline: Option<CenterlineEdit>,
     /// Recorte mecánico del cubo, sin efecto en el perfil hidráulico.
     pub hub_cut: HubCutEdit,
 }
@@ -378,6 +424,8 @@ pub struct MeridianParams {
     /// Dónde está el borde de ataque sobre la tapa delantera y sobre el cubo,
     /// como fracción de la longitud de cada curva.
     pub edge_shroud: f64,
+    /// Fracción automática calculada para la tapa delantera según `nq` y `tilted`.
+    pub auto_edge_shroud: f64,
     pub edge_hub: f64,
     /// El criterio S del borde de ataque: si la fracción del cubo fue
     /// automática, los dos S y el límite alcanzado, si lo hubo.
@@ -402,13 +450,18 @@ pub struct MeridianParams {
     /// de la curva (π·(r_tapa + r_cubo)·longitud si es recta). Con el borde
     /// radial y el dH del 1D es la del 1D.
     pub edge_area: f64,
-    /// Del borde de ataque al plano de salida de la tapa delantera.
+    /// Del borde de ataque al plano de salida de la tapa delantera, zE, en mm.
     pub z_e: f64,
+    /// Longitud axial automática calculada por el motor (`(ZE_A·b1·nq^ZE_X).max(ZE_MIN_RDS_FACTOR·r_ds)`), en mm.
+    pub auto_z_e: f64,
     /// Radio de la tapa delantera que recomienda Gülich, 0,7·b1 (ec. 7.2), de
-    /// referencia: con zE de la misma ecuación puede no caber.
+    /// referencia: `auto_z_e` reserva al menos `ZE_MIN_RDS_FACTOR·r_ds` para alojar la banda 0,6–0,8·b1.
     pub r_ds: f64,
     pub shroud: WallShape,
     pub hub: WallShape,
+    /// En este modo las Bézier de las paredes son la referencia automática.
+    /// Las paredes efectivas y sus secciones emparejadas están en las curvas.
+    pub centerline: Option<CenterlineEdit>,
     /// El recorte del cubo; `None` sin recorte.
     pub hub_cut: Option<HubCutShape>,
 }
@@ -449,6 +502,12 @@ pub const CUT_CONTROL: ControlPoint = ControlPoint {
     index: 8,
 };
 
+/// Punto central de la distribución de áreas.
+pub const CENTERLINE_CONTROL: ControlPoint = ControlPoint {
+    wall: Wall::Shroud,
+    index: 9,
+};
+
 /// Lo que se escribe al mover un punto de control.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Moved {
@@ -479,7 +538,42 @@ pub struct Handle {
     pub line: Option<([f64; 2], [f64; 2])>,
 }
 
+/// Extremos y tangentes de la descarga del canal. Coordenadas en mm y
+/// ángulos medidos desde el eje axial.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MeridianOutlet {
+    pub hub: [f64; 2],
+    pub shroud: [f64; 2],
+    pub hub_angle_deg: f64,
+    pub shroud_angle_deg: f64,
+}
+
+impl MeridianOutlet {
+    #[must_use]
+    pub fn width(self) -> f64 {
+        (self.hub[0] - self.shroud[0]).hypot(self.shroud[1] - self.hub[1])
+    }
+
+    /// Inclinación del borde desde la axial que une tapa con cubo.
+    #[must_use]
+    pub fn edge_angle_deg(self) -> f64 {
+        (self.shroud[1] - self.hub[1])
+            .atan2(self.hub[0] - self.shroud[0])
+            .to_degrees()
+    }
+}
+
 impl MeridionalModel {
+    #[must_use]
+    pub fn outlet(&self) -> MeridianOutlet {
+        MeridianOutlet {
+            hub: self.params.hub.points[4],
+            shroud: self.params.shroud.points[4],
+            hub_angle_deg: self.params.hub.end_angle,
+            shroud_angle_deg: self.params.shroud.end_angle,
+        }
+    }
+
     /// El punto arrastrable del recorte, `[z, hub_radius]`.
     #[must_use]
     pub fn cut_handle(&self) -> Option<[f64; 2]> {
@@ -507,12 +601,9 @@ impl MeridionalModel {
         format!("{:016x}", self.fingerprint())
     }
 
-    /// El canal a lo largo de la línea media, una estación por punto de la
-    /// tapa delantera. Cada estación une ese punto con el de la trasera que
-    /// está a la misma fracción de su longitud: en el borde de ataque une sus
-    /// extremos y en la salida, los de d2. El punto medio está en la línea
-    /// media, la distancia es la anchura b, y A = 2π·r·b (Gülich, p. 417). Es
-    /// geometría del corte, sin el bloqueo de los álabes.
+    /// Estaciones desde el ataque hasta la descarga. El punto medio de cada
+    /// sección está en la línea media y la distancia entre paredes es la
+    /// anchura b. El área geométrica es A = 2π·r·b (Gülich, p. 417).
     #[must_use]
     pub fn channel(&self) -> Vec<ChannelStation> {
         // Solo el canal a partir del borde de ataque: las curvas siguen aguas
@@ -530,52 +621,60 @@ impl MeridionalModel {
         stations
     }
 
+    /// Coordenadas de la superficie media del álabe sobre el canal.
+    #[must_use]
+    pub fn blade_meridian(&self) -> BladeMeridian<'_> {
+        let edge = self
+            .curve("Borde de ataque")
+            .map_or(&[][..], |line| line.points.as_slice());
+        let front = self
+            .curve("Tapa delantera")
+            .map_or(&[][..], |line| line.points.as_slice());
+        let rear = self
+            .curve("Tapa trasera")
+            .map_or(&[][..], |line| line.points.as_slice());
+        let upstream_shroud = cut_until(front, self.params.edge_shroud);
+        let upstream_hub = cut_until(rear, self.params.edge_hub);
+        let outlet_tangents = [end_tangent(rear), end_tangent(front)];
+        BladeMeridian {
+            stations: self.channel(),
+            edge,
+            edge_lengths: cumulative(edge),
+            upstream_shroud,
+            upstream_hub,
+            outlet_tangents,
+        }
+    }
+
     /// Lo mismo que [`Self::channel`] pero a partir de esas fracciones de la
     /// longitud de la tapa delantera y del cubo. Con (0, 0) es el canal entero,
     /// desde el plano de entrada, donde arrancan las dos curvas.
+    /// En edición por paredes se emparejan fracciones iguales de arco. En
+    /// edición por línea central se usan las secciones de la ley de áreas.
     #[must_use]
     pub fn channel_from(&self, shroud: f64, hub: f64) -> Vec<ChannelStation> {
         let (Some(front), Some(rear)) = (self.curve("Tapa delantera"), self.curve("Tapa trasera"))
         else {
             return Vec::new();
         };
+        if self.params.centerline.is_some() {
+            // Tras un ataque desplazado, el punto inicial de cada pared se
+            // toma en su fracción de arco y se empareja hasta la descarga.
+            let sections =
+                paired_wall_from(&front.points, shroud).zip(paired_wall_from(&rear.points, hub));
+            return channel_stations(sections);
+        }
         let front = cut_from(&front.points, shroud);
         let rear = cut_from(&rear.points, hub);
-        let front_length = cumulative(&front);
-        let rear_length = cumulative(&rear);
-        let (front_total, rear_total) = (
-            front_length[front_length.len() - 1],
-            rear_length[rear_length.len() - 1],
-        );
-        let mut stations: Vec<ChannelStation> = Vec::with_capacity(front.len());
-        let mut previous: Option<[f64; 2]> = None;
-        for (point, length) in front.iter().zip(&front_length) {
-            let partner = at_length(&rear, &rear_length, length / front_total * rear_total);
-            let middle = [(point[0] + partner[0]) / 2.0, (point[1] + partner[1]) / 2.0];
-            let width = (point[0] - partner[0]).hypot(point[1] - partner[1]);
-            let m = match (previous, stations.last()) {
-                (Some(before), Some(last)) => {
-                    last.m + (middle[0] - before[0]).hypot(middle[1] - before[1])
-                }
-                _ => 0.0,
-            };
-            previous = Some(middle);
-            stations.push(ChannelStation {
-                m,
-                z: middle[0],
-                shroud_point: *point,
-                hub_point: partner,
-                r: middle[1],
-                width,
-                area: 2.0 * std::f64::consts::PI * middle[1] * width,
-            });
-        }
-        stations
+        quasi_orthogonal_stations(&front, &rear)
     }
 
     /// Los seis puntos de control movibles: P1, P2 y P3 de cada tapa.
     #[must_use]
     pub fn handles(&self) -> Vec<Handle> {
+        if self.params.centerline.is_some() {
+            return Vec::new();
+        }
         let mut handles = Vec::with_capacity(6);
         for wall in Wall::ALL {
             let points = self.params.wall(wall).points;
@@ -593,6 +692,19 @@ impl MeridionalModel {
             }
         }
         handles
+    }
+
+    #[must_use]
+    pub fn centerline_handle(&self) -> Option<Handle> {
+        self.params.centerline?;
+        let middle = (CURVE_POINTS - 1) / 2;
+        let shroud = self.curve(Wall::Shroud.name())?.points.get(middle)?;
+        let hub = self.curve(Wall::Hub.name())?.points.get(middle)?;
+        Some(Handle {
+            control: CENTERLINE_CONTROL,
+            at: std::array::from_fn(|axis| (shroud[axis] + hub[axis]) / 2.0),
+            line: None,
+        })
     }
 
     /// Los puntos movibles del borde de ataque: sus dos extremos, sobre la tapa
@@ -644,6 +756,7 @@ impl MeridionalModel {
         self.handles()
             .into_iter()
             .chain(self.edge_handles())
+            .chain(self.centerline_handle())
             .find(|handle| handle.control == control)
             .map(|handle| handle.at)
     }
@@ -654,6 +767,13 @@ impl MeridionalModel {
     /// [`MIN_ARM`].
     #[must_use]
     pub fn moved(&self, control: ControlPoint, pointer: [f64; 2]) -> Moved {
+        if control == CENTERLINE_CONTROL
+            && let (Some(edit), Some(handle)) = (self.params.centerline, self.centerline_handle())
+        {
+            return Moved::Point(std::array::from_fn(|axis| {
+                edit.offset[axis] + pointer[axis] - handle.at[axis]
+            }));
+        }
         let shape = self.params.wall(control.wall);
         if control.index == 0 {
             let line = self
@@ -1003,6 +1123,8 @@ pub fn meridional_model_with(
             d1 / 4.0
         )));
     }
+    // En diseños 1D automáticos (`choose_inlet` excluye el cubo), `auto_d1i`
+    // coincide con `2 * result.inlet_hub.radius` (el diámetro mecánico del cubo).
     let auto_d1i = hub_squared.sqrt();
     let inlet_width = (d1 - auto_d1i) / 2.0;
     // El perfil es el de las fórmulas: sin dH escrito, el del 1D. Llevar el
@@ -1024,7 +1146,11 @@ pub fn meridional_model_with(
             )))
         }
     };
-    let edge_shroud = fraction(edits.edge_shroud, "sobre la tapa delantera")?;
+    let auto_shroud_edge = auto_edge_shroud(result.nq, tilted);
+    let edge_shroud = match edits.edge_shroud {
+        Some(value) => fraction(Some(value), "sobre la tapa delantera")?,
+        None => auto_shroud_edge,
+    };
     let written_hub = edits
         .edge_hub
         .map(|value| fraction(Some(value), "sobre el cubo"))
@@ -1043,8 +1169,19 @@ pub fn meridional_model_with(
                 .to_string(),
         ));
     }
-    let z_e = ZE_A * inlet_width * result.nq.powf(ZE_X);
     let r_ds = RDS_RATIO * inlet_width;
+    let base_z_e = ZE_A * inlet_width * result.nq.powf(ZE_X);
+    let auto_z_e = if tilted {
+        base_z_e
+    } else {
+        base_z_e.max(ZE_MIN_RDS_FACTOR * r_ds)
+    };
+    let z_e = edits.axial_length.unwrap_or(auto_z_e);
+    if !(z_e.is_finite() && z_e > 0.0) {
+        return Err(DesignError::Input(format!(
+            "meridiano: la longitud axial zE vale {z_e} mm y tiene que ser mayor que 0"
+        )));
+    }
 
     let shroud_ends = ([0.0, r1], [z_e, r_shroud]);
     let delta_r = r_shroud - r_hub;
@@ -1067,17 +1204,53 @@ pub fn meridional_model_with(
         AUTO_END_ANGLE
     };
 
-    let shroud = wall_shape(
+    let automatic = WallEdit::default();
+    let (shroud_edit, hub_edit) = if edits.centerline.is_some() {
+        (&automatic, &automatic)
+    } else {
+        (&edits.shroud, &edits.hub)
+    };
+    let shroud_fractions = smoothest_fractions(shroud_ends, shroud_corner)?;
+    let shroud = wall_shape_with_fractions(
         Wall::Shroud,
         shroud_ends,
         shroud_corner,
         auto_end,
-        &edits.shroud,
+        shroud_edit,
+        shroud_fractions,
     )?;
-    let hub = wall_shape(Wall::Hub, hub_ends, hub_corner, auto_end, &edits.hub)?;
+    // El acoplamiento Hub↔Shroud optimiza sobre la tapa delantera automática
+    // (sin editar) para preservar la independencia de ediciones manuales de tapa.
+    let auto_shroud_pts = arm_points(
+        shroud_ends,
+        shroud_corner,
+        (
+            AUTO_START_ANGLE,
+            shroud_fractions.0 * distance_2d(shroud_ends.0, shroud_corner),
+        ),
+        (
+            auto_end,
+            shroud_fractions.1 * distance_2d(shroud_ends.1, shroud_corner),
+        ),
+    );
+    let auto_front_coarse = sample_count(&auto_shroud_pts, COUPLED_SAMPLES)?;
+    let hub_fractions = coupled_hub_fractions(&auto_front_coarse, hub_ends, hub_corner, auto_end)?;
+    let hub = wall_shape_with_fractions(
+        Wall::Hub,
+        hub_ends,
+        hub_corner,
+        auto_end,
+        hub_edit,
+        hub_fractions,
+    )?;
 
     let front = sample(&shroud.points)?;
     let rear = sample(&hub.points)?;
+    let (front, rear) = if let Some(edit) = edits.centerline {
+        centerline_walls(&front, &rear, edit)?
+    } else {
+        (front, rear)
+    };
     // Con dH = 0 el cubo va sobre el eje: se admite hasta el redondeo.
     if rear.iter().any(|point| point[1] < -RANGE_TOLERANCE) {
         return Err(DesignError::Input(
@@ -1181,7 +1354,7 @@ pub fn meridional_model_with(
         },
         PlanCurve {
             name: "Borde de salida".to_string(),
-            points: vec![[z_e + b2, r_hub], [z_e, r_shroud]],
+            points: vec![hub_ends.1, shroud_ends.1],
         },
     ];
     if let Some(cut) = &hub_cut {
@@ -1197,6 +1370,7 @@ pub fn meridional_model_with(
             auto_d1i,
             inlet_width,
             edge_shroud,
+            auto_edge_shroud: auto_shroud_edge,
             edge_hub,
             edge_auto,
             edge_points,
@@ -1208,12 +1382,105 @@ pub fn meridional_model_with(
             edge_length,
             edge_area,
             z_e,
+            auto_z_e,
             r_ds,
             shroud,
             hub,
+            centerline: edits.centerline,
             hub_cut,
         },
     })
+}
+
+/// La referencia empareja las paredes automáticas por fracción de arco.
+/// Conserva la dirección transversal de cada sección. La ley escala su
+/// área de revolución y las paredes se reconstruyen alrededor del centro.
+fn centerline_walls(
+    front: &[[f64; 2]],
+    rear: &[[f64; 2]],
+    edit: CenterlineEdit,
+) -> Result<(Vec<[f64; 2]>, Vec<[f64; 2]>), DesignError> {
+    let error = |message: &str| DesignError::Input(format!("meridiano: {message}"));
+    if !edit.offset.iter().all(|value| value.is_finite()) {
+        return Err(error(
+            "el desplazamiento de la línea central debe ser finito",
+        ));
+    }
+    let [first, middle, last] = edit.area_factors.map(|value| value.unwrap_or(1.0));
+    let factors = [1.0, first, middle, last, 1.0];
+    if !factors
+        .iter()
+        .all(|value| value.is_finite() && *value > 0.0)
+    {
+        return Err(error(
+            "los factores de la ley de áreas deben ser positivos y finitos",
+        ));
+    }
+
+    let rear_lengths = cumulative(rear);
+    let hub_s = quasi_orthogonal_hub_lengths(front, rear);
+    let mut shroud = Vec::with_capacity(CURVE_POINTS);
+    let mut hub = Vec::with_capacity(CURVE_POINTS);
+    for k in 0..CURVE_POINTS {
+        if k == 0 || k == CURVE_POINTS - 1 {
+            let endpoint = if k == 0 { 0 } else { front.len() - 1 };
+            shroud.push(front[endpoint]);
+            hub.push(rear[endpoint]);
+            continue;
+        }
+        let t = k as f64 / (CURVE_POINTS - 1) as f64;
+        let a = front[k];
+        let b = at_length(rear, &rear_lengths, hub_s[k]);
+        let base_r = (a[1] + b[1]) / 2.0;
+        // El desplazamiento y sus dos primeras derivadas se anulan en los
+        // extremos. Lo mismo ocurre con el ajuste relativo de las áreas.
+        let weight = (4.0 * t * (1.0 - t)).powi(3);
+        let center = [
+            (a[0] + b[0]) / 2.0 + weight * edit.offset[0],
+            base_r + weight * edit.offset[1],
+        ];
+        let interval = (t * 4.0) as usize;
+        let u = t * 4.0 - interval as f64;
+        let blend = u.powi(3) * (10.0 + u * (-15.0 + 6.0 * u));
+        let factor = factors[interval] * (1.0 - blend) + factors[interval + 1] * blend;
+        let scale = factor * base_r / center[1];
+        if !scale.is_finite() || scale <= 0.0 {
+            return Err(error(
+                "la ley de áreas requiere una línea central con radio positivo",
+            ));
+        }
+        shroud.push(std::array::from_fn(|i| {
+            center[i] + scale * (a[i] - b[i]) / 2.0
+        }));
+        hub.push(std::array::from_fn(|i| {
+            center[i] - scale * (a[i] - b[i]) / 2.0
+        }));
+    }
+    if shroud.iter().chain(&hub).flatten().any(|x| !x.is_finite()) {
+        return Err(error(
+            "la línea central y la ley de áreas generan cotas fuera de rango",
+        ));
+    }
+    for (a, b) in shroud.windows(2).zip(hub.windows(2)) {
+        let section = [a[1][0] - b[1][0], a[1][1] - b[1][1]];
+        let previous = [a[0][0] - b[0][0], a[0][1] - b[0][1]];
+        if [a, b].iter().any(|wall| {
+            let dz = wall[1][0] - wall[0][0];
+            let dr = wall[1][1] - wall[0][1];
+            [previous, section]
+                .iter()
+                .any(|v| dz * v[1] - dr * v[0] <= 0.0)
+        }) {
+            return Err(error("la línea central y la ley de áreas pliegan el canal"));
+        }
+    }
+    if [&shroud, &hub]
+        .iter()
+        .any(|wall| (0..wall.len() - 3).any(|i| crosses(&wall[i..=i + 1], &wall[i + 2..])))
+    {
+        return Err(error("una pared del canal se cruza consigo misma"));
+    }
+    Ok((shroud, hub))
 }
 
 /// El contorno del recorte del cubo sobre la tapa trasera `rear`. `None` sin
@@ -1759,16 +2026,20 @@ fn bezier(points: &[[f64; 2]; 5]) -> Result<Bezier, DesignError> {
 }
 
 fn sample(points: &[[f64; 2]; 5]) -> Result<Vec<[f64; 2]>, DesignError> {
+    sample_count(points, CURVE_POINTS)
+}
+
+fn sample_count(points: &[[f64; 2]; 5], count: usize) -> Result<Vec<[f64; 2]>, DesignError> {
     let curve = bezier(points)?;
     let mut sampled: Vec<[f64; 2]> = curve
-        .sample(CURVE_POINTS)
+        .sample(count)
         .map_err(geometry_failed)?
         .into_iter()
         .map(|point| [point.x, point.y])
         .collect();
     // Los extremos, los del 1D sin redondeo.
     sampled[0] = points[0];
-    sampled[CURVE_POINTS - 1] = points[4];
+    sampled[count - 1] = points[4];
     Ok(sampled)
 }
 
@@ -1866,16 +2137,150 @@ fn smoothest_fractions(
     Ok(best)
 }
 
-fn wall_shape(
+const COUPLED_SAMPLES: usize = 33;
+
+fn distance_2d(a: [f64; 2], b: [f64; 2]) -> f64 {
+    (a[0] - b[0]).hypot(a[1] - b[1])
+}
+
+/// Optimiza las fracciones de brazo del cubo acoplado frente a la tapa delantera
+/// automática para lograr una progresión suave de área A(m) = 2π·r·b sin perder
+/// el radio de curvatura mínimo del cubo.
+fn coupled_hub_fractions(
+    auto_front_coarse: &[[f64; 2]],
+    ends: ([f64; 2], [f64; 2]),
+    corner: [f64; 2],
+    auto_end_angle: f64,
+) -> Result<(f64, f64), DesignError> {
+    let base = smoothest_fractions(ends, corner)?;
+    let d0 = distance_2d(ends.0, corner);
+    let d4 = distance_2d(ends.1, corner);
+    let base_pts = arm_points(
+        ends,
+        corner,
+        (AUTO_START_ANGLE, base.0 * d0),
+        (auto_end_angle, base.1 * d4),
+    );
+    let base_min_radius = min_radius_sampled(&base_pts, SEARCH_SAMPLES)?;
+    if !base_min_radius.is_finite() || base_min_radius <= 0.0 {
+        return Ok(base);
+    }
+
+    let area_cost = |p1: f64, p3: f64| -> Result<f64, DesignError> {
+        let pts = arm_points(
+            ends,
+            corner,
+            (AUTO_START_ANGLE, p1 * d0),
+            (auto_end_angle, p3 * d4),
+        );
+        let r_min = min_radius_sampled(&pts, SEARCH_SAMPLES)?;
+        if !r_min.is_finite() || r_min < 0.85 * base_min_radius {
+            return Ok(f64::INFINITY);
+        }
+        let cand_rear = sample_count(&pts, COUPLED_SAMPLES)?;
+        if cand_rear.iter().any(|point| point[1] < -RANGE_TOLERANCE)
+            || crosses(auto_front_coarse, &cand_rear)
+        {
+            return Ok(f64::INFINITY);
+        }
+        let stations = quasi_orthogonal_stations(auto_front_coarse, &cand_rear);
+        if stations.len() < 3 {
+            return Ok(f64::INFINITY);
+        }
+        let m_max = stations[stations.len() - 1].m;
+        if m_max <= 0.0 {
+            return Ok(f64::INFINITY);
+        }
+        let a0 = stations[0].area;
+        let a1 = stations[stations.len() - 1].area;
+        let a_scale = a0.max(a1).max(1.0);
+        let sign = (a1 - a0).signum();
+        let mut sq_sum = 0.0;
+        let mut max_area = 0.0_f64;
+        for st in &stations {
+            let lin = a0 + (st.m / m_max) * (a1 - a0);
+            let err = (st.area - lin).abs() / a_scale;
+            sq_sum += err * err;
+            max_area = max_area.max(err);
+        }
+        let rms_area = (sq_sum / stations.len() as f64).sqrt();
+
+        let b0 = stations[0].width;
+        let b1 = stations[stations.len() - 1].width;
+        let b_scale = b0.max(b1).max(1.0);
+        let narrows = b0 > b1;
+
+        let mut area_rev = 0.0;
+        let mut max_area_jump = 0.0_f64;
+        let mut width_inc = 0.0;
+        let mut max_width_inc = 0.0_f64;
+        for pair in stations.windows(2) {
+            let da = pair[1].area - pair[0].area;
+            if pair[0].area > 0.0 {
+                max_area_jump = max_area_jump.max(da.abs() / pair[0].area);
+            }
+            let wrong_dir = if sign != 0.0 {
+                (-sign * da / a_scale).max(0.0)
+            } else {
+                (da.abs() / a_scale - 0.01).max(0.0)
+            };
+            area_rev += wrong_dir;
+            if narrows && pair[1].width > pair[0].width {
+                let inc = (pair[1].width - pair[0].width) / b_scale;
+                width_inc += inc;
+                max_width_inc = max_width_inc.max(inc);
+            }
+        }
+        let curv_pen = (1.0 - (r_min / base_min_radius).min(1.0)).powi(2);
+        Ok(rms_area
+            + 0.5 * max_area
+            + 8.0 * area_rev
+            + 6.0 * width_inc
+            + 12.0 * max_width_inc
+            + 4.0 * (max_area_jump - 0.025).max(0.0)
+            + 0.05 * curv_pen)
+    };
+
+    let (low, high) = SEARCH_FRACTIONS;
+    let mut best = base;
+    let mut best_cost = area_cost(best.0, best.1)?;
+    if !best_cost.is_finite() {
+        return Ok(base);
+    }
+    for step in [0.2, 0.1, 0.05, 0.02, 0.01, 0.005] {
+        loop {
+            let mut improved = false;
+            for (d1, d3) in [(step, 0.0), (-step, 0.0), (0.0, step), (0.0, -step)] {
+                let candidate = (
+                    (best.0 + d1).clamp(low, high),
+                    (best.1 + d3).clamp(low, high),
+                );
+                let value = area_cost(candidate.0, candidate.1)?;
+                if value + 1e-9 < best_cost {
+                    best = candidate;
+                    best_cost = value;
+                    improved = true;
+                }
+            }
+            if !improved {
+                break;
+            }
+        }
+    }
+    Ok(best)
+}
+
+fn wall_shape_with_fractions(
     wall: Wall,
     ends: ([f64; 2], [f64; 2]),
     corner: [f64; 2],
     auto_end_angle: f64,
     edit: &WallEdit,
+    fractions: (f64, f64),
 ) -> Result<WallShape, DesignError> {
     let name = wall.name().to_lowercase();
-    let (fraction_1, fraction_3) = smoothest_fractions(ends, corner)?;
-    let distance = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]);
+    let (fraction_1, fraction_3) = fractions;
+    let distance = distance_2d;
     let auto_start_length = fraction_1 * distance(ends.0, corner);
     let auto_end_length = fraction_3 * distance(ends.1, corner);
 
@@ -1958,6 +2363,293 @@ fn crosses(first: &[[f64; 2]], second: &[[f64; 2]]) -> bool {
     })
 }
 
+/// Correspondencia meridional común a todas las secciones del álabe 3D.
+pub struct BladeMeridian<'a> {
+    pub stations: Vec<ChannelStation>,
+    edge: &'a [[f64; 2]],
+    edge_lengths: Vec<f64>,
+    upstream_shroud: Vec<[f64; 2]>,
+    upstream_hub: Vec<[f64; 2]>,
+    outlet_tangents: [[f64; 2]; 2],
+}
+
+/// Malla meridional extendida aguas arriba del ataque y aguas abajo de la
+/// descarga para resolver el flujo potencial sin singularidades de esquina.
+pub(crate) struct ExtendedMeridianGrid {
+    pub total_stations: usize,
+    pub upstream_stations: usize,
+    pub blade_stations: usize,
+    pub cells: usize,
+    points: Vec<[f64; 2]>,
+}
+
+impl ExtendedMeridianGrid {
+    #[must_use]
+    pub(crate) fn point(&self, station: usize, span: usize) -> [f64; 2] {
+        self.points[station * (self.cells + 1) + span]
+    }
+}
+
+impl BladeMeridian<'_> {
+    /// Malla extendida aguas arriba del borde de ataque (hasta una entrada
+    /// axial perpendicular a las paredes) y aguas abajo de la descarga
+    /// siguiendo las tangentes de salida. En descargas oblicuas o con
+    /// componente axial, prolonga más allá para alejar la frontera de Neumann
+    /// del borde de salida.
+    #[must_use]
+    pub(crate) fn extended_potential_grid(&self, cells: usize) -> ExtendedMeridianGrid {
+        const UPSTREAM_STATIONS: usize = 16;
+        const RADIAL_DOWNSTREAM_STATIONS: usize = 6;
+        const MIXED_DOWNSTREAM_STATIONS: usize = 12;
+
+        let blade_stations = self.stations.len();
+        let stride = cells + 1;
+        let blade_points: Vec<[f64; 2]> = (0..blade_stations)
+            .flat_map(|station| {
+                (0..=cells).map(move |span| self.point(station, span as f64 / cells as f64))
+            })
+            .collect();
+
+        let upstream = self.build_upstream_points(cells, UPSTREAM_STATIONS, &blade_points[..stride]);
+        let upstream_stations = upstream.len() / stride;
+
+        let exit_slice = &blade_points[(blade_stations - 1) * stride..];
+        let downstream_count = if self.has_radial_outlet() {
+            RADIAL_DOWNSTREAM_STATIONS
+        } else {
+            MIXED_DOWNSTREAM_STATIONS
+        };
+        let downstream = self.build_downstream_points(cells, downstream_count, exit_slice);
+        let downstream_stations = downstream.len() / stride;
+
+        let mut points = Vec::with_capacity(upstream.len() + blade_points.len() + downstream.len());
+        points.extend(upstream);
+        points.extend(blade_points);
+        points.extend(downstream);
+
+        ExtendedMeridianGrid {
+            total_stations: upstream_stations + blade_stations + downstream_stations,
+            upstream_stations,
+            blade_stations,
+            cells,
+            points,
+        }
+    }
+
+    fn build_upstream_points(
+        &self,
+        cells: usize,
+        count: usize,
+        le_points: &[[f64; 2]],
+    ) -> Vec<[f64; 2]> {
+        if count == 0 || self.upstream_shroud.is_empty() || self.upstream_hub.is_empty() {
+            return Vec::new();
+        }
+        let shroud_in = self.upstream_shroud[0];
+        let hub_in = self.upstream_hub[0];
+        let eye_span = (shroud_in[1] - hub_in[1]).abs();
+        if eye_span <= 1.0e-3 {
+            return Vec::new();
+        }
+        let le_hub = self.stations[0].hub_point;
+        let le_shroud = self.stations[0].shroud_point;
+        let mut max_excursion = 0.0_f64;
+        let mut min_le_z = le_hub[0].min(le_shroud[0]);
+        for (j, &p) in le_points.iter().enumerate() {
+            let f = j as f64 / cells as f64;
+            let chord_z = le_hub[0] + f * (le_shroud[0] - le_hub[0]);
+            max_excursion = max_excursion.max((chord_z - p[0]).abs());
+            min_le_z = min_le_z.min(p[0]);
+        }
+        let z_inlet = shroud_in[0].min(hub_in[0]);
+        let base_ext = (0.7 * eye_span).max(2.5 * max_excursion + 0.35 * eye_span);
+
+        for scale in [1.0, 2.0, 4.0] {
+            let ext = base_ext * scale;
+            let z_start = z_inlet.min(min_le_z) - ext;
+            let mut full_shroud = Vec::with_capacity(self.upstream_shroud.len() + 1);
+            full_shroud.push([z_start, shroud_in[1]]);
+            full_shroud.extend_from_slice(&self.upstream_shroud);
+            let mut full_hub = Vec::with_capacity(self.upstream_hub.len() + 1);
+            full_hub.push([z_start, hub_in[1]]);
+            full_hub.extend_from_slice(&self.upstream_hub);
+            let shroud_lens = cumulative(&full_shroud);
+            let hub_lens = cumulative(&full_hub);
+            let shroud_total = *shroud_lens.last().unwrap_or(&0.0);
+            let hub_total = *hub_lens.last().unwrap_or(&0.0);
+            if shroud_total <= 1.0e-6 || hub_total <= 1.0e-6 {
+                return Vec::new();
+            }
+
+            let stride = cells + 1;
+            let mut candidate = Vec::with_capacity(count * stride);
+            for k in 0..count {
+                let u = k as f64 / count as f64;
+                let h = at_length(&full_hub, &hub_lens, u * hub_total);
+                let s = at_length(&full_shroud, &shroud_lens, u * shroud_total);
+                for (j, &le_p) in le_points.iter().enumerate() {
+                    let f = j as f64 / cells as f64;
+                    let straight = [h[0] + f * (s[0] - h[0]), h[1] + f * (s[1] - h[1])];
+                    let le_chord = [
+                        le_hub[0] + f * (le_shroud[0] - le_hub[0]),
+                        le_hub[1] + f * (le_shroud[1] - le_hub[1]),
+                    ];
+                    candidate.push([
+                        straight[0] + u * (le_p[0] - le_chord[0]),
+                        straight[1] + u * (le_p[1] - le_chord[1]),
+                    ]);
+                }
+            }
+            if quads_valid(&candidate, Some(le_points), cells) {
+                return candidate;
+            }
+        }
+        Vec::new()
+    }
+
+    fn has_radial_outlet(&self) -> bool {
+        let Some(exit) = self.stations.last() else {
+            return true;
+        };
+        let delta_r = (exit.shroud_point[1] - exit.hub_point[1]).abs();
+        delta_r <= 0.15 * exit.width
+    }
+
+    fn build_downstream_points(
+        &self,
+        cells: usize,
+        count: usize,
+        exit_points: &[[f64; 2]],
+    ) -> Vec<[f64; 2]> {
+        if count == 0 || self.stations.is_empty() {
+            return Vec::new();
+        }
+        let exit = &self.stations[self.stations.len() - 1];
+        let delta_r = (exit.shroud_point[1] - exit.hub_point[1]).abs();
+        let base_len = if self.has_radial_outlet() {
+            0.25 * exit.width
+        } else {
+            (0.75 * exit.width).max(1.25 * delta_r)
+        };
+        if !base_len.is_finite() || base_len <= 1.0e-3 {
+            return Vec::new();
+        }
+        let [t_hub, t_shroud] = self.outlet_tangents;
+        let h_end = exit.hub_point;
+        let s_end = exit.shroud_point;
+
+        for scale in [1.0, 0.5, 0.25, 0.125] {
+            let len = base_len * scale;
+            let stride = cells + 1;
+            let mut candidate = Vec::with_capacity(count * stride);
+            for k in 1..=count {
+                let d = len * (k as f64 / count as f64);
+                let h = [h_end[0] + d * t_hub[0], h_end[1] + d * t_hub[1]];
+                let s = [s_end[0] + d * t_shroud[0], s_end[1] + d * t_shroud[1]];
+                for j in 0..=cells {
+                    let f = j as f64 / cells as f64;
+                    candidate.push([h[0] + f * (s[0] - h[0]), h[1] + f * (s[1] - h[1])]);
+                }
+            }
+            let mut check = Vec::with_capacity(stride + candidate.len());
+            check.extend_from_slice(exit_points);
+            check.extend_from_slice(&candidate);
+            if quads_valid(&check, None, cells) {
+                return candidate;
+            }
+        }
+        Vec::new()
+    }
+    /// Comprueba que la transición del ataque al interior conserva el orden
+    /// transversal. Evalúa las esquinas de cada celda sobre el meridiano.
+    pub(crate) fn validate_transition(&self) -> Result<(), DesignError> {
+        const SPANS: usize = 16;
+        let section = |station| {
+            std::array::from_fn::<_, { SPANS + 1 }, _>(|span| {
+                self.point(station, span as f64 / SPANS as f64)
+            })
+        };
+        let determinant = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| {
+            (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+        };
+        let mut previous = section(0);
+        for station in 1..self.stations.len() {
+            let next = section(station);
+            for span in 0..SPANS {
+                let corners = [
+                    previous[span],
+                    next[span],
+                    next[span + 1],
+                    previous[span + 1],
+                ];
+                if (0..4).any(|i| {
+                    determinant(corners[i], corners[(i + 1) % 4], corners[(i + 2) % 4])
+                        < -RANGE_TOLERANCE
+                }) {
+                    return Err(DesignError::Input(
+                        "meridiano: las secciones del álabe se pliegan entre el ataque y la salida"
+                            .into(),
+                    ));
+                }
+            }
+            previous = next;
+        }
+        Ok(())
+    }
+
+    /// Punto [z, r] en mm. La fracción transversal se mide desde el cubo.
+    /// En el ataque se mide por longitud de arco y la desviación respecto
+    /// de la cuerda se atenúa hacia la descarga con una transición cúbica.
+    #[must_use]
+    pub fn point(&self, station: usize, fraction: f64) -> [f64; 2] {
+        let chord = |station: &ChannelStation| {
+            std::array::from_fn(|i| {
+                station.hub_point[i] + fraction * (station.shroud_point[i] - station.hub_point[i])
+            })
+        };
+        let current = &self.stations[station];
+        let straight = chord(current);
+        if self.edge.len() <= 2 || fraction <= 0.0 || fraction >= 1.0 {
+            return straight;
+        }
+        let edge_length = self.edge_lengths[self.edge_lengths.len() - 1];
+        let attack = at_length(
+            self.edge,
+            &self.edge_lengths,
+            (1.0 - fraction) * edge_length,
+        );
+        let t = current.m / self.stations[self.stations.len() - 1].m;
+        let weight = (1.0 - t).powi(2) * (1.0 + 2.0 * t);
+        let inlet = chord(&self.stations[0]);
+        std::array::from_fn(|i| straight[i] + weight * (attack[i] - inlet[i]))
+    }
+
+    /// Área de revolución del ataque entre dos fracciones desde el cubo, mm².
+    #[must_use]
+    pub fn leading_area(&self, from: f64, to: f64) -> f64 {
+        let length = self.edge_lengths.last().copied().unwrap_or_default();
+        let start = (1.0 - to) * length;
+        let end = (1.0 - from) * length;
+        self.edge
+            .windows(2)
+            .zip(self.edge_lengths.windows(2))
+            .map(|(points, lengths)| {
+                let lo = lengths[0].max(start);
+                let hi = lengths[1].min(end);
+                if hi <= lo {
+                    return 0.0;
+                }
+                let radius = |s| {
+                    points[0][1]
+                        + (points[1][1] - points[0][1]) * (s - lengths[0])
+                            / (lengths[1] - lengths[0])
+                };
+                std::f64::consts::PI * (radius(lo) + radius(hi)) * (hi - lo)
+            })
+            .sum()
+    }
+}
+
 /// Una estación del canal sobre la línea media, en mm y mm².
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChannelStation {
@@ -1986,6 +2678,304 @@ impl ChannelStation {
     pub fn cm(&self, flow_m3s: f64) -> f64 {
         flow_m3s / (self.area * 1e-6)
     }
+}
+
+fn paired_wall_from(line: &[[f64; 2]], fraction: f64) -> impl Iterator<Item = [f64; 2]> + '_ {
+    let lengths = cumulative(line);
+    let last = line.len() - 1;
+    let target = fraction.clamp(0.0, 1.0) * lengths[last];
+    let i = lengths.partition_point(|length| *length < target).max(1);
+    let start = (i - 1) as f64 + (target - lengths[i - 1]) / (lengths[i] - lengths[i - 1]);
+    (0..line.len()).map(move |k| {
+        if k == last {
+            return line[last];
+        }
+        let position = start + (last as f64 - start) * (k as f64 / last as f64);
+        let i = (position as usize).min(last - 1);
+        std::array::from_fn(|axis| {
+            line[i][axis] + (position - i as f64) * (line[i + 1][axis] - line[i][axis])
+        })
+    })
+}
+
+/// Estaciones transversales cuasi-ortogonales entre `front` y `rear`: cada
+/// punto de `front` se empareja con su compañero sobre `rear` buscando que la
+/// cuerda `p_s - p_h` sea perpendicular a la tangente media `(t_s + t_h)`.
+fn quasi_orthogonal_stations(front: &[[f64; 2]], rear: &[[f64; 2]]) -> Vec<ChannelStation> {
+    if front.is_empty() || rear.is_empty() {
+        return Vec::new();
+    }
+    let rear_len = cumulative(rear);
+    let hub_s = quasi_orthogonal_hub_lengths(front, rear);
+    channel_stations(
+        front
+            .iter()
+            .zip(hub_s)
+            .map(|(&point, s)| (point, at_length(rear, &rear_len, s))),
+    )
+}
+
+fn polyline_tangents(line: &[[f64; 2]]) -> Vec<[f64; 2]> {
+    let n = line.len();
+    if n < 2 {
+        return vec![[1.0, 0.0]; n];
+    }
+    (0..n)
+        .map(|i| {
+            let a = line[i.saturating_sub(1)];
+            let b = line[(i + 1).min(n - 1)];
+            let (dz, dr) = (b[0] - a[0], b[1] - a[1]);
+            let len = dz.hypot(dr);
+            if len > 1e-12 {
+                [dz / len, dr / len]
+            } else {
+                [1.0, 0.0]
+            }
+        })
+        .collect()
+}
+
+fn tangent_at_length(tangents: &[[f64; 2]], lengths: &[f64], s: f64) -> [f64; 2] {
+    if tangents.is_empty() {
+        return [1.0, 0.0];
+    }
+    let last = tangents.len() - 1;
+    if s <= 0.0 || last == 0 {
+        return tangents[0];
+    }
+    if s >= lengths[last] {
+        return tangents[last];
+    }
+    let idx = lengths.partition_point(|l| *l < s).max(1).min(last);
+    let span = lengths[idx] - lengths[idx - 1];
+    let t = if span > 1e-12 {
+        (s - lengths[idx - 1]) / span
+    } else {
+        0.0
+    };
+    let tz = tangents[idx - 1][0] + t * (tangents[idx][0] - tangents[idx - 1][0]);
+    let tr = tangents[idx - 1][1] + t * (tangents[idx][1] - tangents[idx - 1][1]);
+    let len = tz.hypot(tr);
+    if len > 1e-12 {
+        [tz / len, tr / len]
+    } else {
+        tangents[idx]
+    }
+}
+
+fn quasi_orthogonal_hub_lengths(front: &[[f64; 2]], rear: &[[f64; 2]]) -> Vec<f64> {
+    let n = front.len();
+    let m = rear.len();
+    if n < 2 || m < 2 {
+        return vec![0.0; n];
+    }
+    let front_len = cumulative(front);
+    let rear_len = cumulative(rear);
+    let l_f = front_len[n - 1];
+    let l_r = rear_len[m - 1];
+    if l_f <= 0.0 || l_r <= 0.0 {
+        return vec![0.0; n];
+    }
+    let t_s = polyline_tangents(front);
+    let t_h = polyline_tangents(rear);
+    let dot = |a: [f64; 2], b: [f64; 2]| a[0] * b[0] + a[1] * b[1];
+    let add = |a: [f64; 2], b: [f64; 2]| [a[0] + b[0], a[1] + b[1]];
+    let sub = |a: [f64; 2], b: [f64; 2]| [a[0] - b[0], a[1] - b[1]];
+
+    let mut s_pure = Vec::with_capacity(n);
+    s_pure.push(0.0);
+    for i in 1..(n - 1) {
+        let u = front_len[i] / l_f;
+        let g_pure = |s: f64| {
+            let p_h = at_length(rear, &rear_len, s);
+            let th = tangent_at_length(&t_h, &rear_len, s);
+            dot(sub(front[i], p_h), add(t_s[i], th))
+        };
+        const SUBS: usize = 24;
+        let target_guess = u * l_r;
+        let mut best_bracket: Option<(f64, f64, f64, f64)> = None;
+        let mut prev_s = 0.0;
+        let mut prev_g = g_pure(0.0);
+        for k in 1..=SUBS {
+            let curr_s = (k as f64 / SUBS as f64) * l_r;
+            let curr_g = g_pure(curr_s);
+            if prev_g == 0.0 || curr_g == 0.0 || (prev_g * curr_g) <= 0.0 {
+                let mid = 0.5 * (prev_s + curr_s);
+                let dist = (mid - target_guess).abs();
+                if best_bracket.is_none_or(|b: (f64, f64, f64, f64)| dist < b.0) {
+                    best_bracket = Some((dist, prev_s, curr_s, prev_g));
+                }
+            }
+            prev_s = curr_s;
+            prev_g = curr_g;
+        }
+        let s_val = if let Some((_, mut lo, mut hi, g_lo)) = best_bracket {
+            let mut f_lo = g_lo;
+            for _ in 0..28 {
+                let mid = 0.5 * (lo + hi);
+                let f_mid = g_pure(mid);
+                if (f_lo <= 0.0 && f_mid <= 0.0) || (f_lo >= 0.0 && f_mid >= 0.0) {
+                    lo = mid;
+                    f_lo = f_mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            0.5 * (lo + hi)
+        } else if g_pure(0.0) <= 0.0 {
+            0.0
+        } else {
+            l_r
+        };
+        s_pure.push(s_val);
+    }
+    s_pure.push(l_r);
+
+    let ds_min = 0.05 * (l_r / (n - 1) as f64);
+    let det = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| {
+        (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+    };
+    let is_valid = |candidate: &[f64]| {
+        if candidate.windows(2).any(|w| w[1] - w[0] < ds_min) {
+            return false;
+        }
+        let mut h_prev = at_length(rear, &rear_len, candidate[0]);
+        for i in 1..n {
+            let h_curr = at_length(rear, &rear_len, candidate[i]);
+            let corners = [h_prev, h_curr, front[i], front[i - 1]];
+            if (0..4)
+                .any(|k| det(corners[k], corners[(k + 1) % 4], corners[(k + 2) % 4]) < -RANGE_TOLERANCE)
+            {
+                return false;
+            }
+            h_prev = h_curr;
+        }
+        true
+    };
+
+    let endpoint_skew = |p_s: [f64; 2], p_h: [f64; 2], ts: [f64; 2], th: [f64; 2]| -> f64 {
+        let c = sub(p_s, p_h);
+        let clen = c[0].hypot(c[1]);
+        let t = add(ts, th);
+        let tlen = t[0].hypot(t[1]);
+        if clen > 1.0e-12 && tlen > 1.0e-12 {
+            (dot(c, t) / (clen * tlen)).abs()
+        } else {
+            0.0
+        }
+    };
+    let skew_0 = endpoint_skew(front[0], rear[0], t_s[0], t_h[0]);
+    let skew_1 = endpoint_skew(front[n - 1], rear[m - 1], t_s[n - 1], t_h[m - 1]);
+
+    let no_step_jump = |candidate: &[f64]| {
+        (1..n).all(|i| {
+            let du = ((front_len[i] - front_len[i - 1]) / l_f).max(1.0e-9);
+            let ds = (candidate[i] - candidate[i - 1]) / l_r;
+            ds <= 4.5 * du
+        })
+    };
+    if skew_0 < 0.12 && skew_1 < 0.12 && is_valid(&s_pure) && no_step_jump(&s_pure) {
+        return s_pure;
+    }
+    if n <= 2 {
+        return vec![0.0, l_r];
+    }
+
+    // Transición elíptica suave (screened-Poisson 1D) para bordes inclinados u oblicuos.
+    const SCREENED_LAMBDA: f64 = 40.0;
+    let smooth = |x: f64, lo: f64, hi: f64| {
+        let t = ((x - lo) / (hi - lo)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    let m_sys = n - 2;
+    let mut sub_d = Vec::with_capacity(m_sys);
+    let mut diag = Vec::with_capacity(m_sys);
+    let mut sup_d = Vec::with_capacity(m_sys);
+    let mut rhs = Vec::with_capacity(m_sys);
+    for i in 1..(n - 1) {
+        let du_prev = ((front_len[i] - front_len[i - 1]) / l_f).max(1.0e-9);
+        let du_next = ((front_len[i + 1] - front_len[i]) / l_f).max(1.0e-9);
+        let du_mid = 0.5 * (du_prev + du_next);
+        let u = front_len[i] / l_f;
+        let w_in = if skew_0 >= 0.12 {
+            smooth(u, 0.35, 0.80)
+        } else {
+            1.0
+        };
+        let w_out = if skew_1 >= 0.12 {
+            smooth(1.0 - u, 0.10, 0.40)
+        } else {
+            1.0
+        };
+        let s_margin = (s_pure[i] / l_r).min((l_r - s_pure[i]) / l_r);
+        let w_s = smooth(s_margin, 0.01, 0.11);
+        let w_i = w_in * w_out * w_s;
+        let lambda = SCREENED_LAMBDA * w_i * du_mid;
+        sub_d.push(-1.0 / du_prev);
+        diag.push(1.0 / du_prev + 1.0 / du_next + lambda);
+        sup_d.push(-1.0 / du_next);
+        rhs.push(lambda * s_pure[i] + if i == n - 2 { l_r / du_next } else { 0.0 });
+    }
+    for k in 1..m_sys {
+        let factor = sub_d[k] / diag[k - 1];
+        diag[k] -= factor * sup_d[k - 1];
+        rhs[k] -= factor * rhs[k - 1];
+    }
+    let mut solved = vec![0.0; n];
+    solved[0] = 0.0;
+    solved[n - 1] = l_r;
+    solved[n - 2] = rhs[m_sys - 1] / diag[m_sys - 1];
+    for k in (0..(m_sys - 1)).rev() {
+        let i = k + 1;
+        solved[i] = (rhs[k] - sup_d[k] * solved[i + 1]) / diag[k];
+    }
+    if is_valid(&solved) {
+        return solved;
+    }
+
+    for alpha in [0.1, 0.25, 0.5, 0.75, 1.0] {
+        let blended: Vec<f64> = (0..n)
+            .map(|i| {
+                let u = front_len[i] / l_f;
+                (1.0 - alpha) * s_pure[i] + alpha * (u * l_r)
+            })
+            .collect();
+        if is_valid(&blended) {
+            return blended;
+        }
+    }
+    let mut clamped: Vec<f64> = (0..n)
+        .map(|i| (front_len[i] / l_f) * l_r)
+        .collect();
+    clamped[0] = 0.0;
+    clamped[n - 1] = l_r;
+    for i in 1..(n - 1) {
+        let max_allowed = l_r - ((n - 1 - i) as f64) * ds_min;
+        clamped[i] = clamped[i].max(clamped[i - 1] + ds_min).min(max_allowed);
+    }
+    clamped
+}
+
+fn channel_stations(sections: impl Iterator<Item = ([f64; 2], [f64; 2])>) -> Vec<ChannelStation> {
+    let mut stations: Vec<ChannelStation> = Vec::with_capacity(sections.size_hint().0);
+    for (shroud_point, hub_point) in sections {
+        let z = (shroud_point[0] + hub_point[0]) / 2.0;
+        let r = (shroud_point[1] + hub_point[1]) / 2.0;
+        let width = (shroud_point[0] - hub_point[0]).hypot(shroud_point[1] - hub_point[1]);
+        let m = stations
+            .last()
+            .map_or(0.0, |last| last.m + (z - last.z).hypot(r - last.r));
+        stations.push(ChannelStation {
+            m,
+            z,
+            r,
+            shroud_point,
+            hub_point,
+            width,
+            area: 2.0 * std::f64::consts::PI * r * width,
+        });
+    }
+    stations
 }
 
 /// Momento estático S = ∫ r ds de la polilínea `line` (puntos `[z, r]`) desde
@@ -2112,6 +3102,92 @@ fn cut_from(line: &[[f64; 2]], fraction: f64) -> Vec<[f64; 2]> {
         }
     }
     cut
+}
+
+/// La polilínea desde el inicio hasta la fracción `fraction` de su longitud.
+fn cut_until(line: &[[f64; 2]], fraction: f64) -> Vec<[f64; 2]> {
+    if line.is_empty() {
+        return Vec::new();
+    }
+    let lengths = cumulative(line);
+    let end = fraction.clamp(0.0, 1.0) * lengths[lengths.len() - 1];
+    let mut cut = Vec::new();
+    for (&point, &length) in line.iter().zip(&lengths) {
+        if length < end - 1.0e-12 {
+            cut.push(point);
+        }
+    }
+    let tip = at_length(line, &lengths, end);
+    if cut
+        .last()
+        .is_none_or(|last| (last[0] - tip[0]).hypot(last[1] - tip[1]) > 1.0e-12)
+    {
+        cut.push(tip);
+    }
+    cut
+}
+
+/// Tangente unitaria de salida de una pared meridional.
+fn end_tangent(line: &[[f64; 2]]) -> [f64; 2] {
+    let Some(&last) = line.last() else {
+        return [0.0, 1.0];
+    };
+    for &prev in line.iter().rev().skip(1) {
+        let dz = last[0] - prev[0];
+        let dr = last[1] - prev[1];
+        let len = dz.hypot(dr);
+        if len > 1.0e-9 {
+            return [dz / len, dr / len];
+        }
+    }
+    [0.0, 1.0]
+}
+
+/// Comprueba que todos los cuadriláteros de una franja de estaciones tienen
+/// jacobiano positivo y radio positivo en sus puntos interiores de Gauss.
+fn quads_valid(points: &[[f64; 2]], next_boundary: Option<&[[f64; 2]]>, cells: usize) -> bool {
+    let stride = cells + 1;
+    let stations = points.len() / stride;
+    if stations == 0 {
+        return false;
+    }
+    let gauss = [0.211_324_865_405_187_13, 0.788_675_134_594_812_9];
+    let check_pair = |prev: &[[f64; 2]], next: &[[f64; 2]]| -> bool {
+        for i in 0..cells {
+            let corners = [prev[i], next[i], next[i + 1], prev[i + 1]];
+            for a in gauss {
+                for b in gauss {
+                    let shape = [(1.0 - a) * (1.0 - b), a * (1.0 - b), a * b, (1.0 - a) * b];
+                    let da = [b - 1.0, 1.0 - b, b, -b];
+                    let db = [a - 1.0, -a, a, 1.0 - a];
+                    let radius: f64 = corners.iter().zip(shape).map(|(p, w)| p[1] * w).sum();
+                    let za: f64 = corners.iter().zip(da).map(|(p, w)| p[0] * w).sum();
+                    let zb: f64 = corners.iter().zip(db).map(|(p, w)| p[0] * w).sum();
+                    let ra: f64 = corners.iter().zip(da).map(|(p, w)| p[1] * w).sum();
+                    let rb: f64 = corners.iter().zip(db).map(|(p, w)| p[1] * w).sum();
+                    let det = za * rb - zb * ra;
+                    if !det.is_finite() || det <= 1.0e-9 || !radius.is_finite() || radius <= 0.0 {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
+    };
+    for s in 1..stations {
+        if !check_pair(
+            &points[(s - 1) * stride..s * stride],
+            &points[s * stride..(s + 1) * stride],
+        ) {
+            return false;
+        }
+    }
+    if let Some(boundary) = next_boundary
+        && !check_pair(&points[(stations - 1) * stride..], boundary)
+    {
+        return false;
+    }
+    true
 }
 
 /// El punto de la polilínea a esa longitud desde su inicio. En los extremos

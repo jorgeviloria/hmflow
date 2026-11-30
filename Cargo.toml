@@ -14,6 +14,7 @@ members = [
     "crates/hm-engine",
     "crates/hm-cli",
     "crates/hm-cad-occt",
+    "crates/hm-cad-solidcore",
     "crates/hm-geometry",
     "xtask",
 ]
@@ -33,6 +34,18 @@ clap = { version = "4", features = ["derive"] }
 thiserror = "2"
 cxx = "1"
 cxx-build = "1"
+
+[profile.dev.package.solidcore]
+opt-level = 2
+
+[profile.dev.package.solidcore-ops]
+opt-level = 2
+
+[profile.dev.package.solidcore-tess]
+opt-level = 2
+
+[profile.dev.package.solidcore-convert]
+opt-level = 2
 
 [profile.release]
 lto = "thin"

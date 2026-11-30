@@ -1,72 +1,121 @@
-//! Línea de comandos y estado.
+//! Barra de estado minimalista con alertas, errores y estado del diseño.
 
 use eframe::egui;
-use egui::{FontId, RichText};
+use egui::{Color32, RichText, vec2};
+use hm_core::Severity;
 
 use crate::app::App;
 use crate::kit::tokens;
 
 pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
     let t = tokens::of(ui.ctx());
+    let (diag_errors, diag_warnings, first_alert) = diagnostic_summary(app);
+
+    let (dot_color, text, text_color, clickable_diag) = if let Some(err) = &app.state.error {
+        (t.error, err.title.clone(), t.error, true)
+    } else if let Some(msg) = app.state.blade_errors.first() {
+        (t.error, msg.clone(), t.error, false)
+    } else if diag_errors > 0 {
+        let label = if let Some(first) = &first_alert {
+            format!("{diag_errors} error(es) · {first}")
+        } else {
+            format!("{diag_errors} error(es)")
+        };
+        (t.error, label, t.error, true)
+    } else if diag_warnings > 0 {
+        let label = if diag_warnings == 1 {
+            if let Some(first) = &first_alert {
+                format!("1 aviso · {first}")
+            } else {
+                "1 aviso".to_string()
+            }
+        } else {
+            format!("{diag_warnings} avisos hidráulicos")
+        };
+        (Color32::from_rgb(230, 168, 60), label, t.text_weak, true)
+    } else if let Some(status) = &app.state.status {
+        (t.ok, status.clone(), t.text_weak, false)
+    } else {
+        (t.ok, "Sin alertas".to_string(), t.text_weak, true)
+    };
+
     egui::Panel::bottom("hmflow_footer")
-        .exact_size(32.0)
+        .exact_size(24.0)
         .show_separator_line(false)
         .frame(
             egui::Frame::new()
                 .fill(t.panel_alt)
                 .stroke(egui::Stroke::new(1.0, t.border))
-                .inner_margin(egui::Margin::symmetric(10, 3)),
+                .inner_margin(egui::Margin::symmetric(10, 2)),
         )
         .show(ui, |ui| {
             ui.horizontal_centered(|ui| {
-                ui.label(RichText::new(">").monospace().size(11.0).color(t.text_weak));
-                let response = ui.add(
-                    egui::TextEdit::singleline(&mut app.state.command)
-                        .hint_text("Escribe un comando… (⌘K para buscar)")
-                        .desired_width(420.0)
-                        .font(FontId::proportional(10.0)),
-                );
-                if response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
-                    let command = app.state.command.trim().to_string();
-                    app.state.command.clear();
-                    match command.to_lowercase().as_str() {
-                        "" => {}
-                        "nuevo" => app.command("Nuevo"),
-                        "punto" | "fluido" => app.command("Punto"),
-                        "rodete" | "alabes" | "álabes" => app.command("Álabes"),
-                        "meridiano" | "editar meridiano" => app.command("Editar meridiano"),
-                        "alabe" | "álabe" => app.command("Álabe β(r)"),
-                        "resultados" | "voluta" => app.command("Resultados"),
-                        "curvas" => app.command("Curvas"),
-                        "diagnosticos" | "diagnósticos" => app.command("Diagnósticos"),
-                        "informe" => app.command("Informe"),
-                        "geometria" | "geometría" => app.command("Geometría 2D"),
-                        "resumen" => app.command("Resumen"),
-                        "generar" => app.command("Generar"),
-                        "recalcular" => app.command("Recalcular"),
-                        "reseleccionar" => app.command("Reseleccionar"),
-                        "inicio" => app.command("Inicio"),
-                        "buscar" => app.command("Buscar"),
-                        "abrir" => app.command("Abrir"),
-                        "guardar" => app.command("Guardar"),
-                        _ => app
-                            .state
-                            .say("No conozco ese comando. ⌘K abre la lista de los que sí existen."),
-                    }
+                let (dot_rect, _) = ui.allocate_exact_size(vec2(8.0, 8.0), egui::Sense::hover());
+                ui.painter().circle_filled(dot_rect.center(), 3.5, dot_color);
+                ui.add_space(2.0);
+
+                let status_btn = egui::Button::new(
+                    RichText::new(&text).size(10.0).color(text_color),
+                )
+                .frame(false);
+                let resp = ui.add(status_btn);
+                if clickable_diag
+                    && resp
+                        .on_hover_text("Abrir panel de diagnósticos")
+                        .clicked()
+                {
+                    app.command("Diagnósticos");
                 }
-                ui.separator();
+
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(
-                        RichText::new(
-                            app.state
-                                .status
-                                .clone()
-                                .unwrap_or_else(|| app.state.status_line()),
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new("⌘K").size(9.5).color(t.text_weak),
+                            )
+                            .frame(false),
                         )
-                        .size(9.0)
-                        .color(t.text_weak),
-                    );
+                        .on_hover_text("Buscar comandos (⌘K)")
+                        .clicked()
+                    {
+                        app.command("Buscar");
+                    }
+                    if !app.state.last_action.is_empty() {
+                        ui.label(
+                            RichText::new(&app.state.last_action)
+                                .size(9.5)
+                                .color(t.text_weak),
+                        );
+                    }
                 });
             });
         });
+}
+
+fn diagnostic_summary(app: &App) -> (usize, usize, Option<String>) {
+    let Some(workspace) = &app.state.project else {
+        return (0, 0, None);
+    };
+    let mut errors = 0usize;
+    let mut warnings = 0usize;
+    let mut first_msg = None;
+    for diag in &workspace.analysis.diagnostics {
+        match diag.severity {
+            Severity::Error | Severity::Blocking => {
+                errors += 1;
+                if first_msg.is_none() {
+                    first_msg = Some(diag.message.clone());
+                }
+            }
+            Severity::Warning => {
+                warnings += 1;
+                if first_msg.is_none() {
+                    first_msg = Some(diag.message.clone());
+                }
+            }
+            Severity::Info => {}
+        }
+    }
+    (errors, warnings, first_msg)
 }

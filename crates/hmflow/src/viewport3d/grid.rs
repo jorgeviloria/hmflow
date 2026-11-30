@@ -1,4 +1,4 @@
-//! Rejilla y ejes del visor vacío.
+//! Rejilla del plano de referencia del visor.
 
 use bytemuck::{Pod, Zeroable};
 
@@ -39,21 +39,6 @@ pub(crate) fn vertices() -> Vec<Vertex> {
             color: [base[0], base[1], base[2], vertical],
         });
         value += step;
-    }
-    // Ejes positivos.
-    for (end, color) in [
-        ([420.0, 0.0, 0.0], [0.89, 0.38, 0.33, 0.95]),
-        ([0.0, 420.0, 0.0], [0.36, 0.73, 0.48, 0.95]),
-        ([0.0, 0.0, 420.0], [0.34, 0.57, 0.89, 0.95]),
-    ] {
-        out.push(Vertex {
-            position: [0.0, 0.0, 0.0],
-            color,
-        });
-        out.push(Vertex {
-            position: end,
-            color,
-        });
     }
     out
 }

@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use hm_design::geometry::{BladeAbscissa, DEFAULT_INCIDENCE_DEG};
+use hm_design::geometry::{BladeAbscissa, BladeSectionAngles, DEFAULT_INCIDENCE_DEG, Fiber};
 use hm_design::{
     CasingFit, CasingLeakage, DEFAULT_K_EFF, DEFAULT_VOLUTE_C, DEFAULT_VOLUTE_RATIO, DesignError,
     DesignOptions, DesignResult, ImpellerKind, MODEL_VOLUTE_PARAMS, OPTIONAL_PARAMS, PARAM_SPECS,
@@ -77,6 +77,7 @@ direct_param!(get_psi, set_psi, psi);
 direct_param!(get_phi, set_phi, phi);
 direct_param!(get_c0, set_c0, c0);
 direct_param!(get_cm0, set_cm0, cm0);
+direct_param!(get_eye_diameter, set_eye_diameter, eye_diameter);
 direct_param!(get_a, set_a, a);
 direct_param!(get_j, set_j, j);
 direct_param!(get_margin, set_margin, margin);
@@ -132,6 +133,7 @@ direct_param!(
     set_outlet_hub_radius,
     outlet_hub_radius
 );
+direct_param!(get_outlet_width, set_outlet_width, outlet_width);
 direct_param!(get_nss, set_nss, suction_specific_speed);
 direct_param!(get_cm_ratio, set_cm_ratio, meridional_ratio);
 
@@ -425,11 +427,29 @@ pub const MANUAL_PARAMS: &[ManualParam] = &[
         set: set_draft_angle_deg,
     },
     ManualParam {
+        name: "outlet_width",
+        unit: "m",
+        decode: Decode::Float {
+            zero_is_none: false,
+        },
+        get: get_outlet_width,
+        set: set_outlet_width,
+    },
+    ManualParam {
         name: "outlet_hub_radius",
         unit: "m",
         decode: Decode::Float { zero_is_none: true },
         get: get_outlet_hub_radius,
         set: set_outlet_hub_radius,
+    },
+    ManualParam {
+        name: "eye_diameter",
+        unit: "m",
+        decode: Decode::Float {
+            zero_is_none: false,
+        },
+        get: get_eye_diameter,
+        set: set_eye_diameter,
     },
     ManualParam {
         name: "radial_inlet",
@@ -597,31 +617,32 @@ const EYE_SELECTIONS: [&str; 3] = ["c0", "cm0", "J"];
 
 /// Con carcasa, un valor del ojo en `locked` fija el ojo entero.
 pub(crate) fn eye_is_fixed(project: &Project) -> bool {
-    project.casing.is_some()
-        && EYE_SELECTIONS
-            .iter()
-            .any(|name| matches!(project.params.get(*name), Some(Param::Locked { .. })))
+    project.params.contains_key("eye_diameter")
+        || (project.casing.is_some()
+            && EYE_SELECTIONS
+                .iter()
+                .any(|name| matches!(project.params.get(*name), Some(Param::Locked { .. }))))
 }
 
 pub(crate) fn is_eye_selection(name: &str) -> bool {
     EYE_SELECTIONS.contains(&name)
 }
 
-/// Selecciones que, en este proyecto, son resultado y no decisión: ψ sale de
-/// D2 y el ojo del cuello. Las que `design` dejó como `manual` quedan viejas
-/// al cambiar el punto. `locked` es la decisión: ψ se fija solo, y un valor
-/// del ojo en `locked` conserva los otros dos, porque c0 sin J no es un ojo.
-pub(crate) fn casing_results(project: &Project) -> Vec<&'static str> {
-    if project.casing.is_none() {
-        return Vec::new();
-    }
-    let locked = |name: &str| matches!(project.params.get(name), Some(Param::Locked { .. }));
+/// Selecciones que se recalculan a partir de cotas fijas.
+pub(crate) fn derived_selections(project: &Project) -> Vec<&'static str> {
     let mut names = Vec::new();
-    if !locked("psi") {
+    let locked = |name: &str| matches!(project.params.get(name), Some(Param::Locked { .. }));
+    if project.casing.is_some() && !locked("psi") {
         names.push("psi");
     }
-    if !EYE_SELECTIONS.iter().any(|name| locked(name)) {
+    if project.params.contains_key("eye_diameter")
+        || (project.casing.is_some() && !eye_is_fixed(project))
+    {
         names.extend(EYE_SELECTIONS);
+    }
+    if project.design.impeller.trim() == "semi_axial" || project.params.contains_key("outlet_width")
+    {
+        names.extend(["phi", "beta2"].into_iter().filter(|name| !locked(name)));
     }
     names
 }
@@ -650,7 +671,7 @@ pub(crate) fn casing_volute(project: &Project) -> Vec<&'static str> {
 pub(crate) fn design_options(project: &Project) -> Result<DesignOptions, EngineError> {
     let mut options = DesignOptions::default();
 
-    let from_casing = [casing_results(project), casing_volute(project)].concat();
+    let from_casing = [derived_selections(project), casing_volute(project)].concat();
     for param in MANUAL_PARAMS {
         let value = decode(project, param)?;
         if !from_casing.contains(&param.name) {
@@ -663,8 +684,81 @@ pub(crate) fn design_options(project: &Project) -> Result<DesignOptions, EngineE
     }
     options.beta_abscissa = beta_abscissa(&project.design.beta_abscissa)?;
     options.impeller = impeller_kind(&project.design.impeller)?;
+    let setup = &project.design.blade_setup;
+    options.blade_shape = setup.shape;
+    options.mean_line = setup.mean_line.clone();
+    options.thickness_law = setup.thickness_law;
+    options.thickness_direction = setup.thickness_direction;
+    options.blockage_mode = setup.blockage;
+    options.shockless_ratio = setup.shockless_ratio;
+    options.pre_swirl = setup.pre_swirl;
+    options.draft_anchor = setup.draft_anchor;
+    options.trailing_hub = setup.trailing_hub;
+    options.trailing_shroud = setup.trailing_shroud;
+    options.slip_model = setup.slip_model;
+    options.slip_user = setup.slip_user;
+    options.pfleiderer_a = setup.pfleiderer_a;
+    if let Some(edges) = project.blade_edges {
+        if edges.leading.shape.filed() {
+            return Err(input_error(
+                CaseField::Param("blade_edges"),
+                "HM-PROJ-020",
+                "El limado por presión o succión se define en el borde de salida.",
+            ));
+        }
+        for (name, edge) in [("ataque", edges.leading), ("salida", edges.trailing)] {
+            if !edge.valid() {
+                return Err(input_error(
+                    CaseField::Param("blade_edges"),
+                    "HM-PROJ-020",
+                    format!(
+                        "Borde de {name}: longitud 2–20 %, asimetría −80–80 %, curvatura 10–85 % y espesor final 10–100 %."
+                    ),
+                ));
+            }
+        }
+        options.blade_edges = edges;
+    }
+    if let Some(sections) = &project.blade_sections {
+        let mut angles = [BladeSectionAngles::default(); 5];
+        for (fiber, section) in Fiber::SECTIONS.into_iter().zip(&sections.angles) {
+            angles[fiber.section_index()] = BladeSectionAngles {
+                leading_deg: blade_section_angle(fiber, "φ₀", &section.leading)?,
+                wrap_deg: blade_section_angle(fiber, "Δφ", &section.wrap)?,
+            };
+        }
+        options.blade_sections = Some(angles);
+    }
 
     Ok(options)
+}
+
+fn blade_section_angle(fiber: Fiber, label: &str, text: &str) -> Result<Option<f64>, EngineError> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let error = || {
+        input_error(
+            CaseField::Param("blade_sections"),
+            "HM-PROJ-020",
+            format!(
+                "el ángulo {label} de la sección {} debe escribirse en grados o radianes: {text}",
+                fiber.name()
+            ),
+        )
+    };
+    let quantity = parse_quantity(text).map_err(|_| error())?;
+    let value = match quantity.unit.symbol.as_str() {
+        "1" => quantity.si,
+        "deg" => leading_number(text).unwrap_or_else(|| quantity.si.to_degrees()),
+        "rad" => quantity.si.to_degrees(),
+        _ => return Err(error()),
+    };
+    if !value.is_finite() {
+        return Err(error());
+    }
+    Ok(Some(value))
 }
 
 /// El tipo de rodete de `[design]`. Vacío: radial.

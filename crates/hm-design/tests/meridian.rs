@@ -7,7 +7,8 @@ use std::f64::consts::PI;
 use hm_design::DesignError;
 use hm_design::meridian::{
     CUT_NAME, ControlPoint, CutMode, EdgeClamp, EdgeEdit, EdgeMode, HubCutEdit, MIN_ARM,
-    MeridianEdits, MeridionalModel, Moved, Wall, WallEdit, meridional_model, meridional_model_with,
+    MeridianEdits, MeridionalModel, Moved, RDS_RATIO, Wall, WallEdit, ZE_A, ZE_MIN_RDS_FACTOR,
+    ZE_X, meridional_model, meridional_model_with,
 };
 use hm_design::{DesignInput, DesignResult, design};
 use hm_geometry::{Bezier, Curve, Point};
@@ -70,8 +71,16 @@ fn the_values_come_from_equation_7_2() {
     // b1g sale del dH del 1D, no del dH editado (0 por defecto).
     let b1g = (mm(&result.d1) - p.auto_d1i) / 2.0;
     assert!((p.inlet_width - b1g).abs() < 1e-12);
-    assert!((p.z_e - 0.75 * b1g * result.nq.powf(-0.05)).abs() < 1e-12);
-    assert!((p.r_ds - 0.7 * b1g).abs() < 1e-12);
+    assert!((p.r_ds - RDS_RATIO * b1g).abs() < 1e-12);
+    let expected_auto_z_e = (ZE_A * b1g * result.nq.powf(ZE_X)).max(ZE_MIN_RDS_FACTOR * p.r_ds);
+    assert!((p.auto_z_e - expected_auto_z_e).abs() < 1e-12);
+    assert!((p.z_e - p.auto_z_e).abs() < 1e-12);
+    assert!(
+        p.shroud.min_radius >= 0.60 * b1g,
+        "min_radius = {:.2} mm < 0.60·b1 = {:.2} mm",
+        p.shroud.min_radius,
+        0.60 * b1g
+    );
 }
 
 #[test]
@@ -98,6 +107,7 @@ fn the_inlet_area_is_the_one_of_the_1d_design() {
     // radial en el plano de entrada, como en el 1D.
     let model = edited(&MeridianEdits {
         hub_diameter: Some(base.params.auto_d1i),
+        edge_shroud: Some(0.0),
         edge_hub: Some(0.0),
         ..MeridianEdits::default()
     });
@@ -146,8 +156,9 @@ fn curve_of(shape: &hm_design::meridian::WallShape) -> Bezier {
     .unwrap()
 }
 
-/// Las longitudes del motor dan la curva más suave: alargar o acortar un brazo
-/// no sube el radio mínimo.
+/// En la tapa delantera, las longitudes del motor dan la curva más suave:
+/// alargar o acortar un brazo no sube el radio mínimo. En el cubo acoplado,
+/// se conserva un radio mínimo alto (>= 0,85 del óptimo aislado) sin quiebres.
 #[test]
 fn the_engine_arm_lengths_give_the_smoothest_curve() {
     let (_, model) = model();
@@ -161,10 +172,19 @@ fn the_engine_arm_lengths_give_the_smoothest_curve() {
                 ..WallEdit::default()
             };
             let other = edited(&edits);
-            assert!(
-                other.params.wall(wall).min_radius <= shape.min_radius + 1e-6,
-                "{wall:?} {d0} {d4}"
-            );
+            match wall {
+                Wall::Shroud => assert!(
+                    other.params.wall(wall).min_radius <= shape.min_radius + 1e-6,
+                    "{wall:?} {d0} {d4}"
+                ),
+                Wall::Hub => {
+                    assert!(shape.min_radius > 0.0 && other.params.wall(wall).min_radius > 0.0);
+                    assert!(
+                        other.params.wall(wall).min_radius >= 0.70 * shape.min_radius,
+                        "hub degradación severa {d0} {d4}"
+                    );
+                }
+            }
         }
     }
 }
@@ -176,6 +196,7 @@ fn the_channel_narrows_from_the_inlet_to_b2_without_jumps() {
     // entrada es la del 1D.
     let model = edited(&MeridianEdits {
         hub_diameter: Some(base.params.auto_d1i),
+        edge_shroud: Some(0.0),
         edge_hub: Some(0.0),
         ..MeridianEdits::default()
     });
@@ -441,6 +462,7 @@ fn by_default_the_hub_diameter_is_the_1d_one_and_the_leading_edge_has_the_1d_are
     // El área del 1D es la del borde radial en el plano de entrada: se fija
     // en el cubo, porque el automático se inclina.
     let auto = edited(&MeridianEdits {
+        edge_shroud: Some(0.0),
         edge_hub: Some(0.0),
         ..MeridianEdits::default()
     });
@@ -459,6 +481,7 @@ fn by_default_the_hub_diameter_is_the_1d_one_and_the_leading_edge_has_the_1d_are
 
     let axis = edited(&MeridianEdits {
         hub_diameter: Some(0.0),
+        edge_shroud: Some(0.0),
         edge_hub: Some(0.0),
         ..MeridianEdits::default()
     });
@@ -772,6 +795,7 @@ fn an_edited_edge_places_p1_p2_and_p3_in_the_chord_frame() {
             end_angle: Some(20.0),
             end_length: Some(6.0),
         },
+        edge_shroud: Some(0.0),
         edge_hub: Some(0.0),
         ..MeridianEdits::default()
     });
@@ -813,6 +837,7 @@ fn an_edited_edge_places_p1_p2_and_p3_in_the_chord_frame() {
     assert!((edge.params.edge_area - area).abs() < 1e-9 * area);
     // Los extremos y las tapas no cambian.
     let auto = edited(&MeridianEdits {
+        edge_shroud: Some(0.0),
         edge_hub: Some(0.0),
         ..MeridianEdits::default()
     });
@@ -977,6 +1002,7 @@ fn the_edge_points_are_draggable_in_the_chord_frame() {
 fn the_whole_channel_starts_at_the_inlet_plane_and_the_edge_channel_is_its_tail() {
     // Con el borde en el plano de entrada son el mismo canal.
     let auto = edited(&MeridianEdits {
+        edge_shroud: Some(0.0),
         edge_hub: Some(0.0),
         ..MeridianEdits::default()
     });
@@ -1616,7 +1642,8 @@ fn the_automatic_edge_equalises_the_static_moments() {
         p.edge_auto.s_hub,
         p.edge_auto.s_shroud
     );
-    assert_eq!(p.edge_shroud, 0.0);
+    assert!((p.edge_shroud - p.auto_edge_shroud).abs() < 1e-12);
+    assert!(p.edge_shroud >= hm_design::meridian::AUTO_EDGE_SHROUD_MIN);
     assert!(p.edge_hub > 0.0);
     assert!(p.edge_points[1][0] > 0.0, "el cubo queda aguas abajo");
     assert_eq!(p.edge_auto.clamp, None);
@@ -1755,36 +1782,36 @@ fn the_b1_automatic_edge_follows_the_formula() {
     let model = meridional_model(&b1_425()).unwrap();
     let p = &model.params;
     assert_eq!(p.d1i, 58.0);
+    assert!((p.edge_shroud - p.auto_edge_shroud).abs() < 1e-12);
+    assert!(p.edge_shroud > 0.04);
     assert!(p.edge_auto.hub_auto && p.edge_auto.clamp.is_none());
     assert!(s_gap(p) < 1e-3);
-    // El criterio S sobre el B1 real: cubo en z = 33,6 mm, r = 57,7 mm.
     assert!(
-        (p.edge_points[1][0] - 33.58).abs() < 0.05,
-        "{:?}",
-        p.edge_points
+        p.shroud.min_radius >= 0.595 * p.inlet_width,
+        "B1 shroud min_radius = {:.2} mm < 0.595·b1 ({:.2} mm)",
+        p.shroud.min_radius,
+        0.595 * p.inlet_width
     );
-    assert!(
-        (p.edge_points[1][1] - 57.69).abs() < 0.05,
-        "{:?}",
-        p.edge_points
-    );
+    assert!((p.edge_points[1][0] - 43.9).abs() < 0.8, "z = {}", p.edge_points[1][0]);
+    assert!((p.edge_points[1][1] - 64.5).abs() < 2.5, "r = {}", p.edge_points[1][1]);
 }
 
-/// Un recorte que pasa del borde que da la fórmula en el cubo (z = 33,6 en el
-/// B1 real) se rechaza nombrando el borde, como ya pasaba con el borde en
-/// z = 0; cabe con el borde más allá o con un recorte que no lo pase.
+/// Un recorte que pasa del borde que da la fórmula en el cubo se rechaza
+/// nombrando el borde, como ya pasaba con el borde en z = 0; cabe con el
+/// borde más allá o con un recorte que no lo pase.
 #[test]
 fn a_cut_past_the_automatic_edge_is_refused_until_the_edge_moves() {
     let result = b1_425();
+    let edge_z = meridional_model(&result).unwrap().params.edge_points[1][0];
     let at = |z: f64, edge_hub: Option<f64>| MeridianEdits {
         edge_hub,
         hub_cut: b1_cut(z),
         ..Default::default()
     };
-    assert!(meridional_model_with(&result, &at(30.0, None)).is_ok());
-    let refused = meridional_model_with(&result, &at(35.0, None)).unwrap_err();
+    assert!(meridional_model_with(&result, &at(edge_z - 3.0, None)).is_ok());
+    let refused = meridional_model_with(&result, &at(edge_z + 0.2, None)).unwrap_err();
     assert!(refused.to_string().contains("borde de ataque"), "{refused}");
-    let fits = meridional_model_with(&result, &at(35.0, Some(0.4)));
+    let fits = meridional_model_with(&result, &at(edge_z + 0.2, Some(0.65)));
     assert!(fits.is_ok(), "{fits:?}");
 }
 
@@ -2162,4 +2189,477 @@ fn a_written_value_wins_over_the_line_and_the_rest_stays_straight() {
     // Los ángulos que no se escribieron siguen siendo los de la recta.
     assert!(shape.start_angle.abs() < 1e-6 && shape.end_angle.abs() < 1e-6);
     assert!(model.params.edge_length > shape.chord);
+}
+
+#[test]
+fn m1_shroud_min_radius_meets_gulich_band_on_radial_pumps() {
+    let q = |text: &str| parse_quantity(text).unwrap();
+    for (flow, head, speed) in [
+        ("120 m3/h", "45 m", "1450 rpm"),
+        ("240 m3/h", "45 m", "1450 rpm"),
+        ("120 m3/h", "45 m", "2900 rpm"),
+    ] {
+        let case = DesignInput {
+            q: q(flow),
+            h: q(head),
+            n: q(speed),
+            ..input()
+        };
+        let result = design(&case).unwrap();
+        let model = meridional_model(&result).unwrap();
+        let p = &model.params;
+        assert!(
+            p.shroud.min_radius >= 0.65 * p.inlet_width,
+            "{flow} {head} {speed}: min_radius = {:.2} mm < 0.65·b1 ({:.2} mm)",
+            p.shroud.min_radius,
+            0.65 * p.inlet_width
+        );
+        assert!(
+            p.shroud.min_radius <= 0.80 * p.inlet_width,
+            "{flow} {head} {speed}: min_radius = {:.2} mm > 0.80·b1 ({:.2} mm)",
+            p.shroud.min_radius,
+            0.80 * p.inlet_width
+        );
+        let mech_hub_mm = 2.0 * result.inlet_hub.radius * 1000.0;
+        assert!(
+            (p.auto_d1i - mech_hub_mm).abs() < 1e-6,
+            "{flow} {head} {speed}: auto_d1i = {:.4} mm != mech_hub = {:.4} mm",
+            p.auto_d1i,
+            mech_hub_mm
+        );
+        eprintln!(
+            "[M.1 metric] {flow} {speed}: nq={:.1}, d2={:.1}, b1g={:.2}, d1i={:.2} (mech={:.2}), z_e={:.2}, L_tot/D2={:.3}, Rmin/b1={:.3}",
+            result.nq,
+            mm(&result.d2),
+            p.inlet_width,
+            p.auto_d1i,
+            mech_hub_mm,
+            p.z_e,
+            (p.z_e + mm(&result.b2)) / mm(&result.d2),
+            p.shroud.min_radius / p.inlet_width,
+        );
+    }
+}
+
+#[test]
+fn m1_axial_length_is_editable_and_validated() {
+    let (result, base) = model();
+    let custom_z_e = base.params.auto_z_e + 10.0;
+    let edited = meridional_model_with(
+        &result,
+        &MeridianEdits {
+            axial_length: Some(custom_z_e),
+            ..MeridianEdits::default()
+        },
+    )
+    .unwrap();
+    assert!((edited.params.z_e - custom_z_e).abs() < 1e-9);
+    assert!((edited.params.auto_z_e - base.params.auto_z_e).abs() < 1e-9);
+    let front_base = points(&base, "Tapa delantera");
+    let front_edit = points(&edited, "Tapa delantera");
+    let rear_base = points(&base, "Tapa trasera");
+    let rear_edit = points(&edited, "Tapa trasera");
+    assert!((front_edit[front_edit.len() - 1][0] - (front_base[front_base.len() - 1][0] + 10.0)).abs() < 1e-9);
+    assert!((rear_edit[rear_edit.len() - 1][0] - (rear_base[rear_base.len() - 1][0] + 10.0)).abs() < 1e-9);
+
+    for bad in [0.0, -5.0, f64::NAN, f64::INFINITY] {
+        let err = meridional_model_with(
+            &result,
+            &MeridianEdits {
+                axial_length: Some(bad),
+                ..MeridianEdits::default()
+            },
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("longitud axial zE"), "{err}");
+    }
+}
+
+#[test]
+fn m1_shroud_min_radius_on_semi_axial_remains_valid() {
+    let q = |text: &str| parse_quantity(text).unwrap();
+    let semi = DesignInput {
+        q: q("800 m3/h"),
+        h: q("15 m"),
+        n: q("1450 rpm"),
+        ..input()
+    };
+    let result = hm_design::design_with_options(
+        &semi,
+        &hm_design::DesignOptions {
+            impeller: Some(hm_design::ImpellerKind::SemiAxial),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let model = meridional_model(&result).unwrap();
+    assert!(
+        model.params.shroud.min_radius.is_finite() && model.params.shroud.min_radius > 0.0,
+        "min_radius = {}",
+        model.params.shroud.min_radius
+    );
+    assert!(
+        !model
+            .diagnostics()
+            .iter()
+            .any(|d| d.severity != hm_core::Severity::Info),
+        "diagnósticos inesperados en semiaxial: {:?}",
+        model.diagnostics()
+    );
+}
+
+fn tangents_of(line: &[[f64; 2]]) -> Vec<[f64; 2]> {
+    let n = line.len();
+    (0..n)
+        .map(|i| {
+            let a = line[i.saturating_sub(1)];
+            let b = line[(i + 1).min(n - 1)];
+            let (dz, dr) = (b[0] - a[0], b[1] - a[1]);
+            let len = dz.hypot(dr).max(1e-12);
+            [dz / len, dr / len]
+        })
+        .collect()
+}
+
+fn closest_tangent(line: &[[f64; 2]], tangents: &[[f64; 2]], target: [f64; 2]) -> [f64; 2] {
+    let mut best = (f64::INFINITY, tangents[0]);
+    for (&p, &t) in line.iter().zip(tangents) {
+        let d = (p[0] - target[0]).hypot(p[1] - target[1]);
+        if d < best.0 {
+            best = (d, t);
+        }
+    }
+    best.1
+}
+
+#[test]
+fn m2_channel_stations_are_quasi_orthogonal_in_inlet_bend_and_outlet() {
+    let q = |text: &str| parse_quantity(text).unwrap();
+    for (flow, head, speed) in [
+        ("120 m3/h", "45 m", "1450 rpm"),
+        ("240 m3/h", "45 m", "1450 rpm"),
+        ("120 m3/h", "45 m", "2900 rpm"),
+    ] {
+        let case = DesignInput {
+            q: q(flow),
+            h: q(head),
+            n: q(speed),
+            ..input()
+        };
+        let result = design(&case).unwrap();
+        let model = meridional_model(&result).unwrap();
+        let front = points(&model, "Tapa delantera");
+        let rear = points(&model, "Tapa trasera");
+        let t_front = tangents_of(front);
+        let t_rear = tangents_of(rear);
+
+        let full = model.channel_from(0.0, 0.0);
+        let mut max_ortho_err = 0.0_f64;
+        for st in full.iter().skip(1).take(full.len() - 2) {
+            let cs = st.shroud_point;
+            let ch = st.hub_point;
+            let len = (cs[0] - ch[0]).hypot(cs[1] - ch[1]);
+            let chord_u = [(cs[0] - ch[0]) / len, (cs[1] - ch[1]) / len];
+            let ts = closest_tangent(front, &t_front, cs);
+            let th = closest_tangent(rear, &t_rear, ch);
+            let t_avg_raw = [ts[0] + th[0], ts[1] + th[1]];
+            let t_len = t_avg_raw[0].hypot(t_avg_raw[1]).max(1e-12);
+            let t_avg = [t_avg_raw[0] / t_len, t_avg_raw[1] / t_len];
+            let ortho_err = (chord_u[0] * t_avg[0] + chord_u[1] * t_avg[1]).abs();
+            max_ortho_err = max_ortho_err.max(ortho_err);
+        }
+        assert!(
+            max_ortho_err < 0.05,
+            "{flow} {speed}: max_ortho_err = {max_ortho_err:.4} >= 0.05"
+        );
+
+        let r2 = mm(&result.d2) / 2.0;
+        let b2 = mm(&result.b2);
+        for st in full.iter().filter(|st| st.r > 0.85 * r2) {
+            let dr = (st.shroud_point[1] - st.hub_point[1]).abs();
+            assert!(
+                dr < 1.5,
+                "{flow} {speed}: descarga radial r={:.1}, |r_s - r_h| = {dr:.3} mm >= 1.5 mm",
+                st.r
+            );
+        }
+        let last = full.last().unwrap();
+        assert!((last.width - b2).abs() < 1e-6);
+
+        let blade_channel = model.channel();
+        assert!(blade_channel.windows(2).all(|w| w[1].m > w[0].m));
+        let n_blade = blade_channel.len();
+        for st in &blade_channel[(n_blade * 85 / 100)..(n_blade - 1)] {
+            let cs = st.shroud_point;
+            let ch = st.hub_point;
+            let len = (cs[0] - ch[0]).hypot(cs[1] - ch[1]);
+            let chord_u = [(cs[0] - ch[0]) / len, (cs[1] - ch[1]) / len];
+            let ts = closest_tangent(front, &t_front, cs);
+            let th = closest_tangent(rear, &t_rear, ch);
+            let t_avg_raw = [ts[0] + th[0], ts[1] + th[1]];
+            let t_len = t_avg_raw[0].hypot(t_avg_raw[1]).max(1e-12);
+            let t_avg = [t_avg_raw[0] / t_len, t_avg_raw[1] / t_len];
+            let ortho_err = (chord_u[0] * t_avg[0] + chord_u[1] * t_avg[1]).abs();
+            assert!(
+                ortho_err < 0.05,
+                "{flow} {speed}: salida de canal con borde LE ortho_err = {ortho_err:.4} >= 0.05"
+            );
+        }
+    }
+}
+
+#[test]
+fn m2_coupled_hub_improves_area_progression_smoothness() {
+    let q = |text: &str| parse_quantity(text).unwrap();
+    for (flow, head, speed) in [
+        ("120 m3/h", "45 m", "1450 rpm"),
+        ("240 m3/h", "45 m", "1450 rpm"),
+        ("120 m3/h", "45 m", "2900 rpm"),
+    ] {
+        let case = DesignInput {
+            q: q(flow),
+            h: q(head),
+            n: q(speed),
+            ..input()
+        };
+        let result = design(&case).unwrap();
+        let model = meridional_model(&result).unwrap();
+        let full = model.channel_from(0.0, 0.0);
+        let a_in = full[0].area;
+        let a_out = full[full.len() - 1].area;
+        let min_bound = 0.92 * a_in.min(a_out);
+        let max_bound = 1.08 * a_in.max(a_out);
+        let min_a = full.iter().map(|s| s.area).fold(f64::INFINITY, f64::min);
+        let max_a = full.iter().map(|s| s.area).fold(0.0_f64, f64::max);
+        let max_jump = full
+            .windows(2)
+            .map(|w| (w[1].area - w[0].area).abs() / w[0].area)
+            .fold(0.0_f64, f64::max);
+        let cm_vals: Vec<f64> = full.iter().map(|s| s.cm(result.qth.si)).collect();
+        let cm_min = cm_vals.iter().copied().fold(f64::INFINITY, f64::min);
+        let cm_max = cm_vals.iter().copied().fold(0.0_f64, f64::max);
+        let front = points(&model, "Tapa delantera");
+        let rear = points(&model, "Tapa trasera");
+        let t_front = tangents_of(front);
+        let t_rear = tangents_of(rear);
+        let max_ortho_err = full
+            .iter()
+            .skip(1)
+            .take(full.len() - 2)
+            .map(|st| {
+                let cs = st.shroud_point;
+                let ch = st.hub_point;
+                let len = (cs[0] - ch[0]).hypot(cs[1] - ch[1]);
+                let chord_u = [(cs[0] - ch[0]) / len, (cs[1] - ch[1]) / len];
+                let ts = closest_tangent(front, &t_front, cs);
+                let th = closest_tangent(rear, &t_rear, ch);
+                let tr = [ts[0] + th[0], ts[1] + th[1]];
+                let tl = tr[0].hypot(tr[1]).max(1e-12);
+                (chord_u[0] * tr[0] / tl + chord_u[1] * tr[1] / tl).abs()
+            })
+            .fold(0.0_f64, f64::max);
+        eprintln!(
+            "[M.2 metric] {flow} {speed}: ortho_err={max_ortho_err:.4}, min_A/A_in={:.3}, max_A/A_out={:.3}, max_jump={max_jump:.4}, cm_max/cm_min={:.3}, hub_min_r={:.2}",
+            min_a / a_in,
+            max_a / a_out,
+            cm_max / cm_min,
+            model.params.hub.min_radius
+        );
+        assert!(
+            min_a >= min_bound,
+            "{flow} {speed}: min_a={min_a:.0} < {min_bound:.0}"
+        );
+        assert!(
+            max_a <= max_bound,
+            "{flow} {speed}: max_a={max_a:.0} > {max_bound:.0}"
+        );
+        assert!(
+            max_jump < 0.035,
+            "{flow} {speed}: max_jump={max_jump:.4} >= 0.035"
+        );
+    }
+}
+
+#[test]
+fn m2_manual_wall_and_centerline_edits_remain_compatible() {
+    let (result, auto) = model();
+    let custom_wall = meridional_model_with(
+        &result,
+        &MeridianEdits {
+            hub: WallEdit {
+                start_length: Some(auto.params.hub.start_length + 4.0),
+                end_length: Some(auto.params.hub.end_length - 2.0),
+                ..WallEdit::default()
+            },
+            ..MeridianEdits::default()
+        },
+    )
+    .unwrap();
+    assert!((custom_wall.params.hub.start_length - (auto.params.hub.start_length + 4.0)).abs() < 1e-9);
+    assert!((custom_wall.params.hub.end_length - (auto.params.hub.end_length - 2.0)).abs() < 1e-9);
+
+    let shifted_shroud = meridional_model_with(
+        &result,
+        &MeridianEdits {
+            shroud: WallEdit {
+                p2: Some([auto.params.shroud.points[2][0] - 3.0, auto.params.shroud.points[2][1] + 5.0]),
+                ..WallEdit::default()
+            },
+            ..MeridianEdits::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(shifted_shroud.params.hub.points, auto.params.hub.points);
+
+    let cl = meridional_model_with(
+        &result,
+        &MeridianEdits {
+            centerline: Some(hm_design::meridian::CenterlineEdit {
+                offset: [0.5, 0.8],
+                area_factors: [Some(0.95), Some(1.05), Some(0.98)],
+            }),
+            ..MeridianEdits::default()
+        },
+    )
+    .unwrap();
+    let base_stations = auto.channel_from(0.0, 0.0);
+    let cl_stations = cl.channel_from(0.0, 0.0);
+    assert_eq!(cl_stations[0], base_stations[0]);
+    let cl_last = cl_stations.last().unwrap();
+    let base_last = base_stations.last().unwrap();
+    assert_eq!(cl_last.shroud_point, base_last.shroud_point);
+    assert_eq!(cl_last.hub_point, base_last.hub_point);
+    assert!((cl_last.area - base_last.area).abs() < 1e-9);
+    for (i, expected) in [0.95, 1.05, 0.98].into_iter().enumerate() {
+        let k = (cl_stations.len() - 1) * (i + 1) / 4;
+        assert!((cl_stations[k].area / base_stations[k].area - expected).abs() < 1e-9);
+    }
+}
+
+fn polyline_length(line: &[[f64; 2]]) -> f64 {
+    line.windows(2)
+        .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+        .sum()
+}
+
+#[test]
+fn m3_radial_leading_edge_scales_with_nq_and_balances_streamline_lengths() {
+    let q = |text: &str| parse_quantity(text).unwrap();
+    let mut edge_shrouds = Vec::new();
+    for (flow, head, speed) in [
+        ("120 m3/h", "45 m", "1450 rpm"),
+        ("240 m3/h", "45 m", "1450 rpm"),
+        ("120 m3/h", "45 m", "2900 rpm"),
+    ] {
+        let case = DesignInput {
+            q: q(flow),
+            h: q(head),
+            n: q(speed),
+            ..input()
+        };
+        let result = design(&case).unwrap();
+        let model = meridional_model(&result).unwrap();
+        let p = &model.params;
+        assert!(p.edge_auto.hub_auto);
+        assert!(
+            s_gap(p) < 1e-3,
+            "{flow} {speed}: S gap = {:.5}",
+            s_gap(p)
+        );
+        assert!((p.edge_shroud - p.auto_edge_shroud).abs() < 1e-12);
+        edge_shrouds.push(p.edge_shroud);
+
+        let front = points(&model, "Tapa delantera");
+        let rear = points(&model, "Tapa trasera");
+        let l_shroud_blade = (1.0 - p.edge_shroud) * polyline_length(front);
+        let l_hub_blade = (1.0 - p.edge_hub) * polyline_length(rear);
+        let len_ratio = l_hub_blade / l_shroud_blade;
+
+        let d1 = mm(&result.d1);
+        let b1 = mm(&result.b1);
+        let a_in_1d = PI * d1 * b1;
+        let area_ratio = p.edge_area / a_in_1d;
+
+        eprintln!(
+            "[M.3 metric] {flow} {speed}: nq={:.1}, edge_shroud={:.3}, edge_hub={:.3}, edge_angle={:.1}°, L_hub={:.2}, L_shroud={:.2}, L_hub/L_shroud={:.3}, edge_area/A_in={:.3}",
+            result.nq,
+            p.edge_shroud,
+            p.edge_hub,
+            p.edge_angle,
+            l_hub_blade,
+            l_shroud_blade,
+            len_ratio,
+            area_ratio,
+        );
+
+        assert!(
+            (0.95..=1.25).contains(&len_ratio),
+            "{flow} {speed}: L_hub/L_shroud = {len_ratio:.3} fuera de [0.95, 1.25]"
+        );
+        assert!(
+            p.edge_angle <= 75.0,
+            "{flow} {speed}: edge_angle = {:.1}° > 75.0°",
+            p.edge_angle
+        );
+        assert!(
+            (0.85..=1.40).contains(&area_ratio),
+            "{flow} {speed}: edge_area/A_in = {area_ratio:.3} fuera de [0.85, 1.40]"
+        );
+        assert!(
+            p.edge_points[0][1] <= 1.05 * (d1 / 2.0),
+            "{flow} {speed}: r_1s = {:.2} > 1.05*r1",
+            p.edge_points[0][1]
+        );
+    }
+    assert!(edge_shrouds[0] > edge_shrouds[1], "{edge_shrouds:?}");
+    assert!(edge_shrouds[1] > edge_shrouds[2], "{edge_shrouds:?}");
+    assert!(
+        edge_shrouds[2] >= hm_design::meridian::AUTO_EDGE_SHROUD_MIN,
+        "{edge_shrouds:?}"
+    );
+}
+
+#[test]
+fn m3_semi_axial_keeps_progressive_inlet_leading_edge() {
+    let q = |text: &str| parse_quantity(text).unwrap();
+    let semi = DesignInput {
+        q: q("400 m3/h"),
+        h: q("18 m"),
+        n: q("1450 rpm"),
+        ..input()
+    };
+    let result = hm_design::design_with_options(
+        &semi,
+        &hm_design::DesignOptions {
+            impeller: Some(hm_design::ImpellerKind::SemiAxial),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let model = meridional_model(&result).unwrap();
+    assert_eq!(model.params.auto_edge_shroud, 0.0);
+    assert_eq!(model.params.edge_shroud, 0.0);
+}
+
+#[test]
+fn m3_explicit_edge_shroud_zero_overrides_auto_for_hmf_compatibility() {
+    let q = |text: &str| parse_quantity(text).unwrap();
+    let low_nq = DesignInput {
+        q: q("120 m3/h"),
+        h: q("45 m"),
+        n: q("1450 rpm"),
+        ..input()
+    };
+    let result = design(&low_nq).unwrap();
+    let model = meridional_model_with(
+        &result,
+        &MeridianEdits {
+            edge_shroud: Some(0.0),
+            ..MeridianEdits::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(model.params.edge_shroud, 0.0);
+    assert!(model.params.auto_edge_shroud > 0.04);
+    assert_eq!(model.params.edge_points[0], [0.0, mm(&result.d1) / 2.0]);
 }

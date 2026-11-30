@@ -103,11 +103,24 @@ fn loose(case: &Case, curve_points: usize) -> Loose {
     };
     let result = design_with_options(&input, &case.design).unwrap();
     let curve = performance_curve(&input, &result, curve_points);
-    let geometry = geometry(&input, &result).unwrap();
+    let meridian = hm_design::meridian::meridional_model(&result).ok();
+    let geometry = match &meridian {
+        Some(model) => hm_design::geometry::geometry_with_meridian(&input, &result, model).unwrap(),
+        None => geometry(&input, &result).unwrap(),
+    };
     let mechanics = mechanics(&input, &result, DEFAULT_SHAFT_SHEAR_STRESS).unwrap();
     let (viscous_diagnostics, viscous) = viscosity_effect(&case.fluid, &input, &result).unwrap();
 
     let mut diagnostics = result.diagnostics.clone().into_vec();
+    diagnostics.extend(
+        hm_design::blade_diagnostics::geometry_diagnostics(
+            &input,
+            &result,
+            &geometry.impeller,
+            meridian.as_ref(),
+        )
+        .into_vec(),
+    );
     diagnostics.extend(fluid_diagnostics(&case.fluid).into_vec());
     diagnostics.extend(npsh_fluid_diagnostics(&case.fluid, input.npsha.is_some()).into_vec());
     diagnostics.extend(viscous_diagnostics.into_vec());

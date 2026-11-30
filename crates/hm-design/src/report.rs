@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use hm_core::Diagnostic;
 use serde::{Deserialize, Serialize};
 
-use crate::geometry::Geometry;
+use crate::geometry::{Fiber, FiberCamber, Geometry};
 use crate::mechanics::Mechanics;
 use crate::{
     CasingFit, DesignInput, DesignResult, ImpellerLosses, METHOD, PARAM_SPECS, ViscousCorrection,
@@ -123,6 +123,7 @@ pub struct ReportConformalPoint {
 pub struct ReportFiber {
     /// `hub`, `mean` o `shroud`.
     pub fiber: String,
+    /// Envolvimiento de esta fibra, rad. No es el de la línea radial.
     pub wrap_angle: Measure,
     /// Z·Δθ/(2π).
     pub overlap: Measure,
@@ -130,11 +131,49 @@ pub struct ReportFiber {
     pub blade: Vec<ReportConformalPoint>,
 }
 
+/// Envolvimiento de las fibras cuando el rodete no es cilíndrico.
+///
+/// `mean` es la fibra media. `low` y `high` cierran el intervalo de todas
+/// las fibras publicadas. No sustituye a [`ReportImpeller::wrap_angle`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReportFiberWrap {
+    pub mean: Measure,
+    pub low: Measure,
+    pub high: Measure,
+}
+
+/// Carga del álabe `ξ_eff` evaluada sobre las fibras 3D reales (Gülich ec. 7.1.10–7.1.11).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReportBladeLoading3d {
+    pub mean: Measure,
+    pub worst: Measure,
+    pub allowable: Measure,
+}
+
 /// Rodete: ángulo de entrada, envolvimiento y línea media.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ReportImpeller {
     pub beta1b: Measure,
+    /// Envolvimiento de la línea radial, rad: θ de salida menos θ de entrada
+    /// de `blade`. Con fibras sigue siendo esa línea, no la de cubo, media
+    /// ni tapa. Esas van en `fibers` y en `fiber_wrap`.
     pub wrap_angle: Measure,
+    /// Qué línea mide `wrap_angle`. Siempre `radial`. Un informe anterior
+    /// no trae el campo y significa lo mismo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wrap_reference: Option<String>,
+    /// Envolvimiento efectivo del álabe (fibra media en 3D; radial en 2D).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effective_wrap_angle: Option<Measure>,
+    /// Fibra media e intervalo por fibras. Ausente en el álabe cilíndrico.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fiber_wrap: Option<ReportFiberWrap>,
+    /// Ángulo máximo de inclinación (*blade lean angle* `λ`) en 3D, en grados.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lean_max_deg: Option<Measure>,
+    /// Carga efectiva del álabe en 3D (fibra media, peor fibra y admisible).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blade_loading_3d: Option<ReportBladeLoading3d>,
     pub blade: Vec<ReportBladePoint>,
     /// Vacío con nq ≤ 40, y entonces no se escribe.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -159,6 +198,21 @@ pub struct ReportGeometry {
     /// De la voluta del modelo: ausente con carcasa, que tiene la suya.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub volute_outlet: Option<ReportVoluteOutlet>,
+}
+
+/// Media e intervalo de las fibras. `None` si no hay fibras o falta la media.
+fn fiber_wrap(fibers: &[FiberCamber]) -> Option<ReportFiberWrap> {
+    let mean = fibers.iter().find(|fiber| fiber.fiber == Fiber::Mean)?;
+    let (low, high) = fibers
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |span, fiber| {
+            (span.0.min(fiber.wrap_angle), span.1.max(fiber.wrap_angle))
+        });
+    Some(ReportFiberWrap {
+        mean: Measure::new(mean.wrap_angle, "rad"),
+        low: Measure::new(low, "rad"),
+        high: Measure::new(high, "rad"),
+    })
 }
 
 /// Pérdidas del rodete, referidas a u2²/2g. Contraste: sirven para comparar
@@ -480,7 +534,7 @@ impl DesignReport {
             })
             .collect();
 
-        let cylindrical = result.nq <= crate::CYLINDRICAL_BLADE_MAX_NQ;
+        let cylindrical = !result.selection.uses_blade_fibers();
 
         Self {
             format: REPORT_FORMAT.to_string(),
@@ -541,6 +595,12 @@ impl DesignReport {
             impeller: ReportImpeller {
                 beta1b: Measure::new(impeller.beta1b, "rad"),
                 wrap_angle: Measure::new(impeller.wrap_angle, "rad"),
+                wrap_reference: Some("radial".to_string()),
+                effective_wrap_angle: Some(Measure::new(impeller.effective_wrap_angle(), "rad")),
+                fiber_wrap: fiber_wrap(&impeller.fibers),
+                lean_max_deg: crate::blade_diagnostics::blade_lean_analysis(impeller)
+                    .map(|l| Measure::new(l.max_abs_lean_deg, "deg")),
+                blade_loading_3d: None,
                 blade: impeller
                     .blade
                     .iter()
@@ -585,6 +645,40 @@ impl DesignReport {
                 half_angle: Measure::new(model.half_angle, "rad"),
             }),
         });
+        self
+    }
+
+    /// Añade la geometría y enriquece el informe con carga y pérdidas 3D reales
+    /// (`effective_blade_loading_3d` y `effective_impeller_losses_3d`).
+    pub fn with_geometry_for(
+        mut self,
+        input: &DesignInput,
+        result: &DesignResult,
+        geometry: &Geometry,
+        meridian: Option<&crate::meridian::MeridionalModel>,
+    ) -> Self {
+        self = self.with_geometry(geometry);
+        if result.selection.uses_blade_fibers() {
+            if let Some(load3d) =
+                crate::blade_diagnostics::effective_blade_loading_3d(result, &geometry.impeller)
+                && let Some(ref mut g) = self.geometry
+            {
+                g.impeller.blade_loading_3d = Some(ReportBladeLoading3d {
+                    mean: Measure::new(load3d.mean_xi, "1"),
+                    worst: Measure::new(load3d.worst_xi, "1"),
+                    allowable: Measure::new(load3d.allowable_xi, "1"),
+                });
+            }
+            if let Ok(Some(losses3d)) = crate::blade_diagnostics::effective_impeller_losses_3d(
+                input,
+                result,
+                &geometry.impeller,
+                meridian,
+                0.0,
+            ) {
+                self.impeller_losses = Some(ReportImpellerLosses::new(&losses3d));
+            }
+        }
         self
     }
 

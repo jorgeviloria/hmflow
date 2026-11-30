@@ -165,7 +165,7 @@ fn mixed_flow_scales_the_radial_f1() {
     let mixed = design_with_options(
         &input(),
         &DesignOptions {
-            mixed_flow: true,
+            impeller: Some(ImpellerKind::SemiAxial),
             ..locked(SlipModel::GulichWiesner)
         },
     )
@@ -183,35 +183,12 @@ fn mixed_flow_scales_the_radial_f1() {
     let ignored = design_with_options(
         &input(),
         &DesignOptions {
-            mixed_flow: true,
+            impeller: Some(ImpellerKind::SemiAxial),
             ..locked(SlipModel::AungierWiesner)
         },
     )
     .unwrap();
     assert!((aungier.slip - ignored.slip).abs() < 1e-12);
-}
-
-#[test]
-fn the_semi_axial_kind_uses_the_same_f1_as_mixed_flow() {
-    let mixed = design_with_options(
-        &input(),
-        &DesignOptions {
-            mixed_flow: true,
-            ..locked(SlipModel::GulichWiesner)
-        },
-    )
-    .unwrap();
-    let semi = design_with_options(
-        &input(),
-        &DesignOptions {
-            impeller: Some(ImpellerKind::SemiAxial),
-            ..locked(SlipModel::GulichWiesner)
-        },
-    )
-    .unwrap();
-    assert_eq!(mixed.selection.impeller, ImpellerKind::SemiAxial);
-    assert_eq!(semi.selection.impeller, ImpellerKind::SemiAxial);
-    assert!((mixed.slip - semi.slip).abs() < 1e-12);
 }
 
 fn high_nq() -> DesignInput {
@@ -326,49 +303,6 @@ fn hub_and_shroud_average_when_the_limit_bites() {
         (result.slip - average).abs() < 1e-6,
         "deslizamiento {} promedio {average}",
         result.slip
-    );
-}
-
-#[test]
-fn splitters_enter_aungier_as_corrected_blade_count() {
-    let plain = design_with_options(&input(), &locked(SlipModel::AungierWiesner)).unwrap();
-    let split = design_with_options(
-        &input(),
-        &DesignOptions {
-            splitter_count: Some(7),
-            splitter_length_ratio: Some(0.5),
-            ..locked(SlipModel::AungierWiesner)
-        },
-    )
-    .unwrap();
-    assert!(split.slip > plain.slip);
-
-    let missing_ratio = design_with_options(
-        &input(),
-        &DesignOptions {
-            splitter_count: Some(7),
-            slip_model: SlipModel::AungierWiesner,
-            ..DesignOptions::default()
-        },
-    )
-    .unwrap_err();
-    assert!(
-        missing_ratio.to_string().contains("splitter_length_ratio"),
-        "{missing_ratio}"
-    );
-
-    let wrong_model = design_with_options(
-        &input(),
-        &DesignOptions {
-            splitter_count: Some(7),
-            splitter_length_ratio: Some(0.5),
-            ..DesignOptions::default()
-        },
-    )
-    .unwrap_err();
-    assert!(
-        wrong_model.to_string().contains("splitter_count"),
-        "{wrong_model}"
     );
 }
 

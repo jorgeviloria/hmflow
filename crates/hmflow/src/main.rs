@@ -3,9 +3,11 @@
 //! Fase 0: shell definitivo y visor 3D vacío. Sin cálculo ni proyecto.
 
 mod app;
+mod aspiration;
 mod catalogue;
 mod design;
 mod kit;
+mod material;
 mod mesh;
 mod project;
 mod shell;

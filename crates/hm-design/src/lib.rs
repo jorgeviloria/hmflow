@@ -10,19 +10,29 @@
 
 use std::collections::BTreeMap;
 
+pub mod blade_diagnostics;
+pub mod blade_flow;
+pub mod blade_loading;
+pub mod blade_loft;
+pub use hm_geometry::blade_edges;
 pub mod fluid;
 pub mod geometry;
+pub mod material;
+pub mod meanline;
 pub mod mechanics;
 pub mod meridian;
+pub mod meridional_flow;
 pub mod plan;
 mod report;
+pub mod special_rotor;
 mod viscous;
 
 pub use fluid::{WATER_DENSITY_RANGE_C, water_density};
 pub use report::{
-    DesignReport, Measure, REPORT_FORMAT, REPORT_VERSION, ReportBladePoint, ReportConformalPoint,
-    ReportFiber, ReportGeometry, ReportHydraulics, ReportImpeller, ReportImpellerLosses,
-    ReportMechanics, ReportPoint, ReportSection, ReportViscous, ReportVoluteOutlet,
+    DesignReport, Measure, REPORT_FORMAT, REPORT_VERSION, ReportBladeLoading3d, ReportBladePoint,
+    ReportConformalPoint, ReportFiber, ReportFiberWrap, ReportGeometry, ReportHydraulics,
+    ReportImpeller, ReportImpellerLosses, ReportMechanics, ReportPoint, ReportSection,
+    ReportViscous, ReportVoluteOutlet,
 };
 pub use viscous::{
     REFERENCE_WATER_NU, VISCOUS_EFFICIENCY_LOSS, VISCOUS_HEAD_LOSS, ViscousCorrection,
@@ -99,16 +109,54 @@ pub struct DesignSelection {
     pub blade_bow_hub_deg: (f64, f64),
     /// Desviación de β en la tapa. Sin desviación propia, la media.
     pub blade_bow_shroud_deg: (f64, f64),
+    /// Ajustes angulares para cinco secciones. Ausente: las tres fibras base.
+    pub blade_sections: Option<[geometry::BladeSectionAngles; 5]>,
+    pub blade_edges: blade_edges::BladeEdges,
     /// Fracción de la abscisa con β fijo en cada borde: (ataque, salida).
     /// (0, 0) es la curva de siempre. La misma fracción vale en el álabe
     /// cilíndrico y en las tres fibras. No es una página de Gülich.
     pub blade_hold: (f64, f64),
+    pub blade_shape: BladeShape,
+    /// Configuración moderna de línea media (`(t, m)`, `(x, β)`, apilamiento, spans).
+    pub mean_line: Option<MeanLineSetup>,
+    /// Ley de distribución de espesor de cuerpo (`None` conserva compatibilidad legacy).
+    pub thickness_law: Option<ThicknessLaw>,
+    /// Dirección en la que se aplica el espesor sobre la superficie media.
+    pub thickness_direction: ThicknessDirection,
     /// Abscisa sobre la que se reparte β: radio, arco meridional o m
     /// conforme ([`geometry::BladeAbscissa`]). Sin dato, el radio en el
-    /// álabe cilíndrico (nq ≤ 40) y el arco en las fibras (nq > 40).
+    /// álabe cilíndrico y el arco en las fibras de la forma 3D.
     pub beta_abscissa: geometry::BladeAbscissa,
     /// Tipo de rodete aplicado: radial o semiaxial.
     pub impeller: ImpellerKind,
+}
+
+impl DesignSelection {
+    pub fn uses_blade_fibers(&self) -> bool {
+        self.blade_shape.is_3d()
+    }
+}
+
+/// Límite de velocidad específica `nq` hasta el cual la selección automática
+/// (`BladeShape::Automatic`) usa álabe cilíndrico 2D (`Free2d`), siguiendo
+/// Gülich §7.2.2 / CFturbo para rodetes radiales de bajo `nq` y canal estrecho.
+/// Por encima se utiliza geometría tridimensional (`Free3d`).
+pub const AUTO_BLADE_2D_MAX_NQ: f64 = 25.0;
+
+/// Resuelve la forma elegida antes de calcular ángulos o construir superficies.
+/// El modelo de aguas residuales identifica la variante de rodete radial de 1–3 álabes.
+pub fn resolve_blade_shape(shape: BladeShape, nq: f64, slip: SlipModel) -> BladeShape {
+    match shape {
+        BladeShape::LegacyByNq if nq <= CYLINDRICAL_BLADE_MAX_NQ => BladeShape::Free2d,
+        BladeShape::Automatic if slip == SlipModel::Wastewater => BladeShape::Free2d,
+        BladeShape::Automatic if nq.is_finite() && nq <= AUTO_BLADE_2D_MAX_NQ => BladeShape::Free2d,
+        BladeShape::Automatic | BladeShape::LegacyByNq => BladeShape::Free3d,
+        BladeShape::Free2d
+        | BladeShape::CircularArc2d
+        | BladeShape::LogSpiral2d
+        | BladeShape::Free3d
+        | BladeShape::Ruled3d => shape,
+    }
 }
 
 /// Pérdidas del rodete de Gülich 2020, tabla 3.8 (1), referidas a u2²/2g.
@@ -138,11 +186,10 @@ pub struct ImpellerLosses {
 
 /// Triángulo de salida de una fibra.
 ///
-/// Sin [`DesignOptions::outlet_hub_radius`], las dos fibras comparten
-/// r2 = D2/2. Con él, y solo por encima de nq 40, el cubo sale a ese radio
-/// y la tapa sigue en D2/2: D2 es el diámetro exterior. `beta_b` es el ángulo
-/// del metal. Por encima de nq 40, y sin β2 escrito, es el que deja el mismo
-/// cu·r que el triángulo medio. Por debajo es el β2 único del álabe cilíndrico.
+/// La tapa sale en D2/2. La descarga oblicua usa un radio de cubo menor,
+/// calculado en el semiaxial o fijado por `outlet_hub_radius`.
+/// `beta_b` es el ángulo del metal. En forma 3D, con β2 automático, se busca
+/// el ángulo que conserva cu·r respecto del triángulo de dimensionamiento.
 /// Ángulos en radianes, desde la tangente. `cu` en m/s, `radius` en m,
 /// `angular_momentum` en m²/s.
 #[derive(Debug, Clone, Copy)]
@@ -166,16 +213,16 @@ pub struct OutletSpan {
     pub thickness: f64,
 }
 
-/// Triángulo de entrada de una fibra, sin prerrotación.
+/// Triángulo de entrada de una fibra.
 ///
-/// `beta_b` = atan(τ·cm/u) + i1, la misma incidencia en todas las fibras.
+/// `beta_b` = atan(τ·cm/(u − cu)) + i1.
 /// cm es la meridional media del ojo. u = ω·r. La fibra media es la que
 /// parte en dos el área libre. Ángulos en radianes, desde la tangente.
-/// `u` y `cm` en m/s, `radius` en m.
+/// `u`, `cu` y `cm` en m/s, `radius` en m.
 #[derive(Debug, Clone, Copy)]
 pub struct InletSpan {
     pub beta_b: f64,
-    /// Ángulo del flujo, atan(τ·cm/u).
+    /// Ángulo del flujo, atan(τ·cm/(u − cu)).
     pub beta_f: f64,
     pub incidence: f64,
     pub tau: f64,
@@ -184,9 +231,11 @@ pub struct InletSpan {
     /// degenerado guarda 0: τ se fuerza a 1 y el espesor no entra.
     pub thickness: f64,
     pub u: f64,
+    /// Componente tangencial absoluta de entrada c1u (prerrotación), m/s.
+    pub cu: f64,
     pub cm: f64,
     pub radius: f64,
-    /// Velocidad relativa, m/s: √(cm² + u²). Sin prerrotación.
+    /// Velocidad relativa, m/s: √(cm² + (u − cu)²).
     pub w: f64,
 }
 
@@ -202,6 +251,13 @@ pub struct DeHaller {
 /// Resultado del diseño preliminar.
 #[derive(Debug, Clone)]
 pub struct DesignResult {
+    blockage_mode: BlockageMode,
+    slip_context: SlipContext,
+    shockless_ratio: Option<f64>,
+    pre_swirl: Option<PreSwirl>,
+    outlet_beta_auto: bool,
+    /// Momento angular neto de Euler Δ(r·cu) = r2·cu2 − r1·c1u, m²/s.
+    euler_momentum_net: f64,
     pub nq: f64,
     pub specific_diameter_mm: f64,
     pub sigma: f64,
@@ -211,6 +267,11 @@ pub struct DesignResult {
     pub b1: Quantity,
     pub u2: Quantity,
     pub d2: Quantity,
+    /// Diámetro medio energético de salida d2m = √((d2a² + d2i²)/2) (Gülich §7.5).
+    /// En descarga cilíndrica coincide con `d2`.
+    pub d2m: Quantity,
+    /// Velocidad periférica en el diámetro medio energético d2m.
+    pub u2m: Quantity,
     pub qth: Quantity,
     pub cm2: Quantity,
     pub b2: Quantity,
@@ -331,6 +392,10 @@ pub struct DesignResult {
     pub eye_limited_from: Option<f64>,
     /// Carcasa con que se diseñó.
     pub casing: Option<CasingFit>,
+    /// Ángulo de desmoldeo solicitado, en grados (usado para calcular caída real con b_LE y b_TE).
+    draft_angle_deg: Option<f64>,
+    /// Pared de anclaje del desmoldeo.
+    draft_anchor: DraftAnchor,
     pub diagnostics: Diagnostics,
 }
 
@@ -610,7 +675,17 @@ pub const PARAM_SPECS: &[ParamSpec] = &[
         formula: None,
     },
     ParamSpec {
+        name: "outlet_width",
+        unit: "m",
+        formula: None,
+    },
+    ParamSpec {
         name: "outlet_hub_radius",
+        unit: "m",
+        formula: None,
+    },
+    ParamSpec {
+        name: "eye_diameter",
         unit: "m",
         formula: None,
     },
@@ -1051,29 +1126,12 @@ impl CasingFit {
     }
 }
 
-/// Modelo de deslizamiento del triángulo de salida.
-///
-/// El defecto es Gülich/Wiesner radial. Los demás son opciones del mismo γ
-/// que multiplica u2 en `design.cu2`. Un γ escrito no consulta el pack.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SlipModel {
-    /// Gülich 2020, tabla 3.2: Wiesner con f1 = 0,98. `design.slip_factor`.
-    #[default]
-    GulichWiesner,
-    /// Aungier 1995: Wiesner con f1 = 1 y otra corrección de radios.
-    AungierWiesner,
-    /// von Backström 2006: un torbellino relativo, F0 = 5.
-    Backstrom,
-    /// Pfleiderer: p = ψ′ r2²/(Z S), con S de la línea radial.
-    Pfleiderer,
-    /// γ escrito en [`DesignOptions::slip_user`].
-    User,
-    /// Agua sucia: el centro del intervalo de Gülich para Z = 1, 2 o 3.
-    /// Gülich publica la banda, no un solo número.
-    Wastewater,
-    /// Inductor: δ se convierte en el γ de `design.cu2`.
-    Inducer,
-}
+pub use hm_geometry::blade_setup::{
+    BladeAngleSpanParams, BladeLoadingSpanParams, BladeSetup, BladeShape, BlockageMode,
+    CONFORMAL_HANDLE_RANGE, CONST_BETA_MAX, ConformalSpanParams, DraftAnchor, MeanLineMode,
+    MeanLineSetup, PolylineInput, PreSwirl, RotorFamily, RotorLaw, SPAN_COUNT_RANGE, SlipModel,
+    SpanCoupling, SpecialRotor, StackingMode, ThicknessDirection, ThicknessLaw,
+};
 
 /// Tipo de rodete radial o semiaxial que se diseña.
 ///
@@ -1121,14 +1179,6 @@ pub fn semi_axial_outlet_angle_deg(nq: f64) -> f64 {
     (90.0 * (nq / SEMI_AXIAL_NQ_REF).powf(0.74)).clamp(0.0, 90.0)
 }
 
-/// d2b/d2a de un rodete semiaxial: el diámetro medio del área de salida,
-/// `d2b = (d2a + d2i)/2` (Gülich 2020, p. 185 y tabla 7.1, A2 = π·d2b·b2).
-/// No es el d2m de la ec. (7.13), que es una media cuadrática de la
-/// correlación del cubo.
-fn semi_axial_d2b_ratio(nq: f64) -> f64 {
-    0.5 * (1.0 + semi_axial_hub_ratio(nq))
-}
-
 /// d2i/d2a de un rodete semiaxial (Gülich 2020, ecs. 7.13 y 7.14): el
 /// diámetro de correlación d2m sale de la primera y el del cubo de la
 /// segunda. Con nq = 30 da 1 (radial); con 200, 0,52.
@@ -1149,9 +1199,6 @@ pub const PFLEIDERER_A_RANGE: (f64, f64) = (0.6, 1.2);
 /// t/L del inductor que admite el motor. Gülich no acota el cociente: el
 /// extremo superior es del motor. El 0 no entra.
 pub const INDUCER_PITCH_MAX: f64 = 5.0;
-
-/// Álabe partido de más que admite Aungier. El motor no deja pasar de aquí.
-const SPLITTER_COUNT_MAX: u32 = 12;
 
 /// f1 que ya multiplica `design.slip_factor`. El flujo mixto lo cambia por
 /// `design.slip_f1` sin reescribir la fórmula radial.
@@ -1205,6 +1252,9 @@ pub struct DesignOptions {
     /// Desviación de β en la tapa. Mismo criterio que la del cubo.
     pub beta_bow1_shroud_deg: Option<f64>,
     pub beta_bow2_shroud_deg: Option<f64>,
+    /// Ajustes opcionales de cubo a tapa, en el orden de `Fiber::SECTIONS`.
+    pub blade_sections: Option<[geometry::BladeSectionAngles; 5]>,
+    pub blade_edges: blade_edges::BladeEdges,
     /// Fracción de la abscisa en la que β se queda en β del borde de ataque.
     /// La abscisa es la de [`Self::beta_abscissa`]: sin dato, r en el álabe
     /// cilíndrico y el arco meridional en cada fibra. Sin dato, 0: no hay
@@ -1225,6 +1275,20 @@ pub struct DesignOptions {
     /// Sin dato, el nominal de Gülich (tabla 14.3). El bloqueo de esa fibra
     /// lo usa en la entrada; en la salida usa la mitad (ec. T14.3.2).
     pub blade_thickness_hub: Option<f64>,
+    pub blade_shape: BladeShape,
+    /// Configuración moderna de línea media (`(t, m)`, `(x, β)`, apilamiento, spans).
+    pub mean_line: Option<MeanLineSetup>,
+    /// Ley de distribución de espesor de cuerpo (`None` conserva compatibilidad legacy).
+    pub thickness_law: Option<ThicknessLaw>,
+    /// Dirección en la que se aplica el espesor sobre la superficie media.
+    pub thickness_direction: ThicknessDirection,
+    pub blockage_mode: BlockageMode,
+    pub shockless_ratio: Option<f64>,
+    /// Prerrotación del flujo a la entrada. `None` es entrada axial (`c1u = 0`).
+    pub pre_swirl: Option<PreSwirl>,
+    pub draft_anchor: DraftAnchor,
+    pub trailing_hub: Option<f64>,
+    pub trailing_shroud: Option<f64>,
     /// Espesor de metal del álabe en la tapa, m. Mismo criterio que el cubo.
     /// La fibra media lleva el promedio de los dos: el triángulo que
     /// dimensiona no privilegia un extremo. Ese promedio no es una página
@@ -1238,15 +1302,11 @@ pub struct DesignOptions {
     /// Entre 0 y [`DRAFT_ANGLE_MAX_DEG`]. El 0 deja las dos fibras iguales.
     /// No es una página de Gülich. No mueve D2 ni un β2 escrito.
     pub draft_angle_deg: Option<f64>,
-    /// Radio de salida del cubo, m. Sin dato, D2/2, el de la tapa, salvo en un
-    /// rodete semiaxial, que lo deduce de Gülich §7.5. Con dato, solo por
-    /// encima de nq 40: la tapa sigue en D2/2 y el borde de salida es la recta
-    /// entre los dos. El radio escrito inclina el borde, pero no cambia el
-    /// triángulo que dimensiona ni el tipo de rodete. Tiene que ser mayor que
-    /// el radio del cubo a la entrada y menor que D2/2. cm2 sigue siendo el del
-    /// diseño y cada fibra busca el β2B que conserva cu·r. Por debajo de nq 40
-    /// el álabe es un solo cilindro.
+    /// Radio de salida del cubo, m. La forma 3D permite un borde oblicuo.
+    /// Sin dato, coincide con la tapa en el radial y sigue Gülich §7.5 en el semiaxial.
     pub outlet_hub_radius: Option<f64>,
+    /// Ancho de descarga medido sobre el borde, m. Vacío: automático.
+    pub outlet_width: Option<f64>,
     /// Número de lenguas de la voluta zLe: 1 en una voluta simple (por
     /// defecto), 2 en una doble. Con un zLe par se evita un Z par (Gülich
     /// p. 491).
@@ -1264,20 +1324,8 @@ pub struct DesignOptions {
     pub slip_user: Option<f64>,
     /// Número de experiencia de Pfleiderer. Sin dato, [`PFLEIDERER_VOLUTE_A`].
     pub pfleiderer_a: Option<f64>,
-    /// Tipo de rodete. Sin dato se deduce de [`Self::mixed_flow`] para no
-    /// mover los diseños anteriores: `false` es radial y `true` semiaxial.
+    /// Tipo de rodete (`None` = radial).
     pub impeller: Option<ImpellerKind>,
-    /// Rodete de flujo mixto: Gülich sustituye el f1 = 0,98 por
-    /// `design.slip_f1`. Solo cambia [`SlipModel::GulichWiesner`]. En los
-    /// demás modelos se ignora. Se conserva por compatibilidad; lo nuevo es
-    /// [`Self::impeller`].
-    pub mixed_flow: bool,
-    /// Álabe partido, solo con [`SlipModel::AungierWiesner`]. Hace falta
-    /// también [`Self::splitter_length_ratio`]. El bloqueo sigue contando
-    /// los álabes principales.
-    pub splitter_count: Option<u32>,
-    /// Ls/Lm de los álabes partidos, mayor que 0 y hasta 1.
-    pub splitter_length_ratio: Option<f64>,
     /// t/L del inductor. Obligatorio con [`SlipModel::Inducer`], mayor que
     /// 0 y hasta [`INDUCER_PITCH_MAX`].
     pub inducer_pitch_ratio: Option<f64>,
@@ -1290,6 +1338,9 @@ pub struct DesignOptions {
     /// se dimensiona para ese NPSH3. Si no, se minimiza el NPSH3. Un c0, cm0
     /// o J escrito manda.
     pub suction_specific_speed: Option<f64>,
+    /// Diámetro físico de ojo D1, en m. Al fijarlo, se recalculan c0, cm0 y
+    /// J con el área libre alrededor del cubo.
+    pub eye_diameter: Option<f64>,
     /// cm2/cm1 pedido. Si está y φ no, fija φ = razón·cm0/u2 y con ello b2.
     /// Si φ también está, φ manda.
     pub meridional_ratio: Option<f64>,
@@ -1298,17 +1349,10 @@ pub struct DesignOptions {
 }
 
 impl DesignOptions {
-    /// El tipo de rodete aplicado. [`Self::mixed_flow`] sigue valiendo como
-    /// sinónimo de semiaxial para los diseños que ya lo usaban; un
-    /// [`Self::outlet_hub_radius`] escrito solo inclina el borde y no cambia
-    /// el triángulo que dimensiona.
+    /// El tipo de rodete aplicado (`Radial` por defecto).
     #[must_use]
     pub fn impeller_kind(&self) -> ImpellerKind {
-        match self.impeller {
-            Some(kind) => kind,
-            None if self.mixed_flow => ImpellerKind::SemiAxial,
-            None => ImpellerKind::Radial,
-        }
+        self.impeller.unwrap_or(ImpellerKind::Radial)
     }
 
     /// Anillos y agujeros reales, si la carcasa los declara.
@@ -1411,6 +1455,8 @@ impl DesignOptions {
         for (name, value) in [
             ("blade_thickness_hub", self.blade_thickness_hub),
             ("blade_thickness_shroud", self.blade_thickness_shroud),
+            ("trailing_hub", self.trailing_hub),
+            ("trailing_shroud", self.trailing_shroud),
         ] {
             if let Some(value) = value
                 && (!value.is_finite() || value <= 0.0 || value > BLADE_THICKNESS_MAX)
@@ -1424,11 +1470,15 @@ impl DesignOptions {
                 });
             }
         }
-        if self.draft_angle_deg.is_some() && self.blade_thickness_shroud.is_some() {
+        if self.draft_angle_deg.is_some()
+            && match self.draft_anchor {
+                DraftAnchor::Hub => self.blade_thickness_shroud.is_some(),
+                DraftAnchor::Shroud => self.blade_thickness_hub.is_some(),
+            }
+        {
             return Err(FieldError {
                 name: "draft_angle_deg",
-                message: "`draft_angle_deg` y `blade_thickness_shroud` fijan los dos el metal \
-                          de la tapa"
+                message: "El desmoldeo (`draft_angle_deg`) calcula el espesor de la pared opuesta a la seleccionada. Deja ese espesor en automático."
                     .to_string(),
             });
         }
@@ -1453,7 +1503,45 @@ impl DesignOptions {
                 ),
             });
         }
+        if let Some(width) = self.outlet_width {
+            if !width.is_finite() || width <= 0.0 {
+                return Err(FieldError {
+                    name: "outlet_width",
+                    message: "El ancho de salida debe ser finito y positivo.".into(),
+                });
+            }
+            if self.phi.is_some() || self.meridional_ratio.is_some() {
+                return Err(FieldError {
+                    name: "outlet_width",
+                    message: "El ancho de salida fija cm₂ y φ por continuidad. Deja φ y cm₂/cm₁ en automático.".into(),
+                });
+            }
+        }
+        if let Some(value) = self.eye_diameter
+            && (!value.is_finite() || value <= 0.0)
+        {
+            return Err(FieldError {
+                name: "eye_diameter",
+                message: "El diámetro de ojo D1 debe ser finito y positivo.".to_string(),
+            });
+        }
 
+        if let Some(ratio) = self.shockless_ratio
+            && (!ratio.is_finite() || ratio <= 0.0 || self.slip_model == SlipModel::Inducer)
+        {
+            return Err(FieldError {
+                name: "shockless_ratio",
+                message: "La relación de caudal sin choque debe ser positiva y requiere un rodete sin inductor.".into(),
+            });
+        }
+        if let Some(swirl) = self.pre_swirl
+            && !swirl.valid()
+        {
+            return Err(FieldError {
+                name: "pre_swirl",
+                message: "La prerrotación de entrada no es válida (α1 entre 15° y 165°, o velocidad/momento finitos).".into(),
+            });
+        }
         if self.slip_model == SlipModel::User && self.slip_user.is_none() {
             return Err(FieldError {
                 name: "slip_user",
@@ -1484,52 +1572,24 @@ impl DesignOptions {
             });
         }
 
-        match (self.splitter_count, self.splitter_length_ratio) {
-            (None, None) => {}
-            (Some(_), None) => {
-                return Err(FieldError {
-                    name: "splitter_length_ratio",
-                    message: "`splitter_length_ratio` no es válido; con álabes partidos hace \
-                               falta Ls/Lm"
-                        .to_string(),
-                });
-            }
-            (None, Some(_)) => {
-                return Err(FieldError {
-                    name: "splitter_count",
-                    message: "`splitter_count` no es válido; con álabes partidos hace falta el \
-                               número"
-                        .to_string(),
-                });
-            }
-            (Some(count), Some(ratio)) => {
-                if self.slip_model != SlipModel::AungierWiesner {
-                    return Err(FieldError {
-                        name: "splitter_count",
-                        message: "`splitter_count` no es válido; los álabes partidos solo entran \
-                                   con Aungier"
-                            .to_string(),
-                    });
-                }
-                if !(1..=SPLITTER_COUNT_MAX).contains(&count) {
-                    return Err(FieldError {
-                        name: "splitter_count",
-                        message: format!(
-                            "`splitter_count` = {count} no es válido; debe estar entre 1 y \
-                             {SPLITTER_COUNT_MAX}"
-                        ),
-                    });
-                }
-                if !ratio.is_finite() || ratio <= 0.0 || ratio > 1.0 {
-                    return Err(FieldError {
-                        name: "splitter_length_ratio",
-                        message: format!(
-                            "`splitter_length_ratio` = {ratio} no es válido; debe ser mayor que \
-                             0 y hasta 1"
-                        ),
-                    });
-                }
-            }
+        if let Some(mean_line) = &self.mean_line
+            && !mean_line.valid()
+        {
+            return Err(FieldError {
+                name: "mean_line",
+                message: "`mean_line` contiene parámetros fuera de rango (spans 2..=9, \
+                          manijas 0.05..=0.95, tramo recto 0..=0.4 o polilínea inválida)"
+                    .to_string(),
+            });
+        }
+
+        if let Some(law) = self.thickness_law
+            && !law.valid()
+        {
+            return Err(FieldError {
+                name: "thickness_law",
+                message: "`thickness_law` tiene puntos de control Bézier fuera de rango".to_string(),
+            });
         }
 
         if self.slip_model == SlipModel::Wastewater
@@ -1620,14 +1680,6 @@ impl DesignOptions {
     /// ya está resuelto.
     fn slip_context(&self, nq: f64, eps_hub: Option<f64>) -> SlipContext {
         let gulich = self.slip_model == SlipModel::GulichWiesner;
-        let splitter_extra = if self.slip_model == SlipModel::AungierWiesner {
-            match (self.splitter_count, self.splitter_length_ratio) {
-                (Some(count), Some(ratio)) => Some(f64::from(count) * ratio),
-                _ => None,
-            }
-        } else {
-            None
-        };
         SlipContext {
             model: self.slip_model,
             user: self.slip_user,
@@ -1635,7 +1687,7 @@ impl DesignOptions {
             nq,
             mixed_flow: self.impeller_kind() == ImpellerKind::SemiAxial && gulich,
             eps_hub: if gulich { eps_hub } else { None },
-            splitter_extra,
+            splitter_extra: None,
             beta1_rad: None,
             pitch_ratio: self.inducer_pitch_ratio,
         }
@@ -1750,7 +1802,6 @@ fn base_selection(
     nq: f64,
     eta_v: f64,
     fixed_psi: Option<f64>,
-    mean_ratio: f64,
 ) -> Result<DesignSelection, DesignError> {
     let one = Unit::dimensionless();
     let psi = match fixed_psi {
@@ -1778,11 +1829,7 @@ fn base_selection(
             ("b2_star", quantity(b2_star, one)),
         ],
     )?
-    .value()
-        // El área de salida es A2 = π·d2b·b2 (Gülich 2020, tabla 7.1,
-        // ec. 7.1.9), con d2b = d2a en el radial y d2b = d2m en el semiaxial.
-        // La fórmula del pack usa d2a; con d2m el mismo b2* pide φ mayor.
-        / mean_ratio;
+    .value();
     Ok(DesignSelection {
         psi,
         phi,
@@ -1796,7 +1843,13 @@ fn base_selection(
         blade_bow_deg: (0.0, 0.0),
         blade_bow_hub_deg: (0.0, 0.0),
         blade_bow_shroud_deg: (0.0, 0.0),
+        blade_sections: None,
+        blade_edges: blade_edges::BladeEdges::default(),
         blade_hold: (0.0, 0.0),
+        blade_shape: resolve_blade_shape(BladeShape::LegacyByNq, nq, SlipModel::GulichWiesner),
+        mean_line: None,
+        thickness_law: None,
+        thickness_direction: ThicknessDirection::default(),
         // Sin dato, la abscisa natural de cada modo: el radio en el álabe
         // cilíndrico y el arco meridional en las fibras.
         beta_abscissa: if nq > CYLINDRICAL_BLADE_MAX_NQ {
@@ -1816,7 +1869,7 @@ fn base_selection(
 pub fn table_selection(nq: f64, eta_h: f64) -> Result<DesignSelection, DesignError> {
     let registry = Registry::all();
     let eta_v = gulich_volumetric_efficiency(nq, false)?;
-    let mut selection = base_selection(&registry, nq, eta_v, None, 1.0)?;
+    let mut selection = base_selection(&registry, nq, eta_v, None)?;
     selection.beta2_deg = euler_blade_angle(
         &registry,
         &EulerTarget {
@@ -1826,10 +1879,12 @@ pub fn table_selection(nq: f64, eta_h: f64) -> Result<DesignSelection, DesignErr
             blade_count: BLADE_COUNT_START,
             outlet_diameter: 0.0,
             trailing_thickness: 0.0,
+            blockage: BlockageMode::Tangential,
             radius_ratio: 0.0,
             casing_d2: None,
             blade_count_fixed: false,
             slip: radial_slip(nq),
+            inlet_work_ratio: 0.0,
         },
     )?;
     Ok(selection)
@@ -1840,11 +1895,43 @@ pub fn table_selection(nq: f64, eta_h: f64) -> Result<DesignSelection, DesignErr
 /// τ = 1 / (1 − min(Z·e/(π·d·sen β), 0,6)). En la notación del pack, τ = 1
 /// es paso libre: la meridional local del triángulo es τ veces la media.
 pub fn blade_blockage(blade_count: u32, thickness: f64, diameter: f64, beta_rad: f64) -> f64 {
+    blockage_factor(
+        BlockageMode::Tangential,
+        blade_count,
+        thickness,
+        diameter,
+        beta_rad,
+    )
+}
+
+/// Fracción bruta de metal bloqueado `Z·e/(π·d·proyección)` antes del tope [`BLADE_BLOCKAGE_LIMIT`].
+#[must_use]
+pub fn blockage_metal_fraction(
+    mode: BlockageMode,
+    blade_count: u32,
+    thickness: f64,
+    diameter: f64,
+    beta_rad: f64,
+) -> f64 {
     if blade_count == 0 || thickness <= 0.0 || diameter <= 0.0 {
-        return 1.0;
+        return 0.0;
     }
-    let sin_beta = beta_rad.sin().abs().max(1e-4);
-    let metal = f64::from(blade_count) * thickness / (std::f64::consts::PI * diameter * sin_beta);
+    let projection = match mode {
+        BlockageMode::Tangential => beta_rad.sin().abs().max(1e-4),
+        BlockageMode::Orthogonal => 1.0,
+        BlockageMode::None => return 0.0,
+    };
+    f64::from(blade_count) * thickness / (std::f64::consts::PI * diameter * projection)
+}
+
+fn blockage_factor(
+    mode: BlockageMode,
+    blade_count: u32,
+    thickness: f64,
+    diameter: f64,
+    beta_rad: f64,
+) -> f64 {
+    let metal = blockage_metal_fraction(mode, blade_count, thickness, diameter, beta_rad);
     1.0 / (1.0 - metal.min(BLADE_BLOCKAGE_LIMIT))
 }
 
@@ -1861,20 +1948,24 @@ fn fiber_metal(
     hub: Option<f64>,
     shroud: Option<f64>,
     draft_drop: Option<f64>,
+    anchor: DraftAnchor,
 ) -> Result<(f64, f64, f64), DesignError> {
-    let hub = hub.unwrap_or(nominal);
-    let shroud = if let Some(drop) = draft_drop {
-        let shroud = hub - drop;
-        if !(shroud.is_finite() && shroud > 0.0 && shroud <= BLADE_THICKNESS_MAX) {
-            return Err(DesignError::Input(format!(
-                "el desmoldeo deja la tapa en {shroud:.4} m; el cubo tiene {hub:.4} m y el \
-                 borde de salida le quita {drop:.4} m"
-            )));
-        }
-        shroud
-    } else {
-        shroud.unwrap_or(nominal)
+    let (hub, shroud) = (hub.unwrap_or(nominal), shroud.unwrap_or(nominal));
+    let (hub, shroud) = match (draft_drop, anchor) {
+        (Some(drop), DraftAnchor::Hub) => (hub, hub - drop),
+        (Some(drop), DraftAnchor::Shroud) => (shroud + drop, shroud),
+        (None, _) => (hub, shroud),
     };
+    if [hub, shroud]
+        .iter()
+        .any(|&value| !(value.is_finite() && value > 0.0 && value <= BLADE_THICKNESS_MAX))
+    {
+        return Err(DesignError::Input(format!(
+            "El desmoldeo produce un espesor fuera de rango · cubo {:.2} mm · tapa {:.2} mm",
+            hub * 1000.0,
+            shroud * 1000.0,
+        )));
+    }
     Ok((hub, 0.5 * (hub + shroud), shroud))
 }
 
@@ -1960,29 +2051,29 @@ pub fn inlet_throat_area(a1: f64, beta1b_rad: f64, tau1: f64) -> f64 {
 const SHOCK_MIN_THROAT_RATIO: f64 = 0.65;
 
 /// Datos del rodete para [`impeller_losses`], en SI.
-struct ImpellerChannel {
+pub(crate) struct ImpellerChannel {
     /// Qth, el caudal del rodete.
-    flow: f64,
-    blades: f64,
-    d2: f64,
-    b1: f64,
-    b2: f64,
+    pub(crate) flow: f64,
+    pub(crate) blades: f64,
+    pub(crate) d2: f64,
+    pub(crate) b1: f64,
+    pub(crate) b2: f64,
     /// Área de garganta de un canal a la entrada.
-    inlet_throat: f64,
+    pub(crate) inlet_throat: f64,
     /// Ancho de garganta a la salida.
-    outlet_throat: f64,
-    blade_length: f64,
-    c1m: f64,
-    u1: f64,
-    u2: f64,
-    nu: f64,
-    roughness: f64,
-    psi: f64,
-    eta_h: f64,
+    pub(crate) outlet_throat: f64,
+    pub(crate) blade_length: f64,
+    pub(crate) c1m: f64,
+    pub(crate) u1: f64,
+    pub(crate) u2: f64,
+    pub(crate) nu: f64,
+    pub(crate) roughness: f64,
+    pub(crate) psi: f64,
+    pub(crate) eta_h: f64,
 }
 
 /// Tabla 3.8 (1). Entrada axial, c1u = 0, y un solo flujo, fq = 1.
-fn impeller_losses(
+pub(crate) fn impeller_losses(
     registry: &Registry,
     channel: &ImpellerChannel,
 ) -> Result<ImpellerLosses, DesignError> {
@@ -2115,10 +2206,13 @@ struct EulerTarget {
     psi: f64,
     phi: f64,
     eta_h: f64,
+    /// Término adimensional de prerrotación: `u1m·c1u_m / u2²`.
+    inlet_work_ratio: f64,
     blade_count: u32,
     outlet_diameter: f64,
     /// Borde de salida, e/2, m.
     trailing_thickness: f64,
+    blockage: BlockageMode,
     /// d1/d2. Wiesner aplica kw cuando supera εLim.
     radius_ratio: f64,
     /// D2 impuesto por una carcasa: cambia el consejo del error.
@@ -2168,6 +2262,9 @@ struct SlipRequest<'a> {
     beta2: &'a Quantity,
     blade_count: u32,
     eps: f64,
+    /// `2·S/r2²` con S = ∫ r ds integrado sobre la línea de corriente meridional.
+    /// `None` usa la expresión radial `1 − eps²` en Pfleiderer.
+    static_moment_star: Option<f64>,
     phi: f64,
     tau: f64,
 }
@@ -2231,19 +2328,34 @@ fn slip_factor(registry: &Registry, request: SlipRequest<'_>) -> Result<f64, Des
             &[("beta2", beta2.clone()), ("Z", z), ("eps", eps)],
         )?
         .value(),
-        SlipModel::Pfleiderer => evaluate(
-            registry,
-            "design.slip_factor_pfleiderer",
-            &[
-                ("beta2", beta2.clone()),
-                ("Z", z),
-                ("eps", eps),
-                ("phi", quantity(request.phi, one.clone())),
-                ("tau", quantity(request.tau, one.clone())),
-                ("a", quantity(context.pfleiderer_a, one)),
-            ],
-        )?
-        .value(),
+        SlipModel::Pfleiderer => match request.static_moment_star {
+            Some(s_star) => evaluate(
+                registry,
+                "design.slip_factor_pfleiderer_meridional",
+                &[
+                    ("beta2", beta2.clone()),
+                    ("Z", z),
+                    ("S_star", quantity(s_star, one.clone())),
+                    ("phi", quantity(request.phi, one.clone())),
+                    ("tau", quantity(request.tau, one.clone())),
+                    ("a", quantity(context.pfleiderer_a, one)),
+                ],
+            )?
+            .value(),
+            None => evaluate(
+                registry,
+                "design.slip_factor_pfleiderer",
+                &[
+                    ("beta2", beta2.clone()),
+                    ("Z", z),
+                    ("eps", eps),
+                    ("phi", quantity(request.phi, one.clone())),
+                    ("tau", quantity(request.tau, one.clone())),
+                    ("a", quantity(context.pfleiderer_a, one)),
+                ],
+            )?
+            .value(),
+        },
         SlipModel::Wastewater => {
             if !(1..=3).contains(&request.blade_count) {
                 return Err(DesignError::Input(format!(
@@ -2306,10 +2418,11 @@ fn euler_blade_angle(registry: &Registry, target: &EulerTarget) -> Result<f64, D
     let one = Unit::dimensionless();
     let ms = unit("m/s")?;
     let deg = unit("deg")?;
-    let needed = target.psi / (2.0 * target.eta_h);
+    let needed = target.psi / (2.0 * target.eta_h) + target.inlet_work_ratio;
     let cu2_over_u2 = |beta2_rad: f64| -> Result<f64, DesignError> {
         let beta2 = Quantity::from_si(beta2_rad, deg.clone());
-        let tau = blade_blockage(
+        let tau = blockage_factor(
+            target.blockage,
             target.blade_count,
             target.trailing_thickness,
             target.outlet_diameter,
@@ -2323,6 +2436,7 @@ fn euler_blade_angle(registry: &Registry, target: &EulerTarget) -> Result<f64, D
                     beta2: &beta2,
                     blade_count: target.blade_count,
                     eps: target.radius_ratio,
+                    static_moment_star: None,
                     phi: target.phi,
                     tau,
                 },
@@ -2409,6 +2523,7 @@ struct OutletGeometry {
     mean: f64,
     /// Metal en la tapa, m.
     shroud: f64,
+    trailing: (f64, f64, f64),
 }
 
 /// Pedido de salida. `blade_count` y `beta2_rad` vacíos activan el recorrido.
@@ -2416,6 +2531,7 @@ struct OutletRequest {
     psi: f64,
     phi: f64,
     eta_h: f64,
+    inlet_work_ratio: f64,
     nq: f64,
     u2: f64,
     d2: f64,
@@ -2429,12 +2545,18 @@ struct OutletRequest {
     incidence_deg: f64,
     cm0: f64,
     u1: f64,
+    c1u_shroud: f64,
     /// Espesor escrito del cubo, m. Vacío: el nominal de Gülich.
     metal_hub: Option<f64>,
     /// Espesor escrito de la tapa, m. Vacío: el nominal de Gülich.
     metal_shroud: Option<f64>,
     /// Metal que el desmoldeo quita a la tapa, m. Vacío: no hay desmoldeo.
     draft_drop: Option<f64>,
+    draft_anchor: DraftAnchor,
+    trailing_hub: Option<f64>,
+    trailing_shroud: Option<f64>,
+    trailing_edge: blade_edges::EdgeProfile,
+    blockage: BlockageMode,
 }
 
 /// Z y β2. Con Z manual se resuelve solo β2. Con β2 manual, Z se queda en
@@ -2461,10 +2583,31 @@ fn select_outlet(
             request.metal_hub,
             request.metal_shroud,
             request.draft_drop,
+            request.draft_anchor,
         )?;
-        // El triángulo que da la altura usa la fibra media. El inductor
-        // necesita el β1 de la tapa, que es el del álabe 2D.
-        let trailing = mean / 2.0;
+        // El triángulo que da la altura usa la fibra media. Cuando el borde de salida
+        // lleva limado (`FiledSuction` / `FiledPressure`), el espesor efectivo final
+        // en TE es `end_fraction · e_cuerpo` (sin doble reducción).
+        let trailing_hub = request.trailing_hub.unwrap_or_else(|| {
+            if request.trailing_edge.shape.filed() {
+                hub * request.trailing_edge.hub_end_fraction
+            } else {
+                hub / 2.0
+            }
+        });
+        let trailing_shroud = request.trailing_shroud.unwrap_or_else(|| {
+            if request.trailing_edge.shape.filed() {
+                let frac = if request.trailing_edge.uniform {
+                    request.trailing_edge.hub_end_fraction
+                } else {
+                    request.trailing_edge.shroud_end_fraction
+                };
+                shroud * frac
+            } else {
+                shroud / 2.0
+            }
+        });
+        let trailing = 0.5 * (trailing_hub + trailing_shroud);
         let mut slip = request.slip;
         if slip.model == SlipModel::Inducer {
             let (beta1, _) = leading_edge(
@@ -2472,9 +2615,10 @@ fn select_outlet(
                 request.incidence_deg,
                 request.cm0,
                 request.u1,
+                request.c1u_shroud,
                 request.d1,
                 shroud,
-                z,
+                (z, request.blockage),
             )?;
             slip.beta1_rad = Some(beta1);
         }
@@ -2487,9 +2631,11 @@ fn select_outlet(
                     psi: request.psi,
                     phi: request.phi,
                     eta_h: request.eta_h,
+                    inlet_work_ratio: request.inlet_work_ratio,
                     blade_count: z,
                     outlet_diameter: request.d2,
                     trailing_thickness: trailing,
+                    blockage: request.blockage,
                     radius_ratio: eps,
                     casing_d2: request.casing_d2,
                     blade_count_fixed: request.blade_count.is_some(),
@@ -2497,7 +2643,13 @@ fn select_outlet(
                 },
             )?
         };
-        let tau2 = blade_blockage(z, trailing, request.d2, beta2_deg.to_radians());
+        let tau2 = blockage_factor(
+            request.blockage,
+            z,
+            trailing,
+            request.d2,
+            beta2_deg.to_radians(),
+        );
         Ok(OutletGeometry {
             blade_count: z,
             beta2_deg,
@@ -2505,6 +2657,7 @@ fn select_outlet(
             hub,
             mean,
             shroud,
+            trailing: (trailing_hub, trailing, trailing_shroud),
         })
     };
 
@@ -2590,15 +2743,17 @@ struct SpanShared<'a> {
     cm2: f64,
     d2: f64,
     trailing: f64,
+    blockage: BlockageMode,
     /// cu·r del triángulo medio, m²/s.
     momentum: f64,
     beta_mean: f64,
-    /// Buscar el β2B de la fibra. Falso con nq ≤ 40 o con β2 escrito.
+    /// Buscar el β2B de la fibra en forma 3D con β2 automático.
     equalize: bool,
 }
 
 /// cu y γ de una fibra en `beta_rad`. El promedio de cubo y tapa no entra:
-/// el γ es el de este ε.
+/// el γ es el de este ε. Usa el coeficiente de caudal local `cm2/u` y, si está
+/// disponible, el momento estático meridional `S* = 2·S/r2²` para Pfleiderer.
 fn span_triangle(
     registry: &Registry,
     shared: &SpanShared<'_>,
@@ -2606,12 +2761,24 @@ fn span_triangle(
     beta_rad: f64,
     diameter: f64,
     u: f64,
+    static_moment_star: Option<f64>,
 ) -> Result<(f64, f64), DesignError> {
     let mut span = *shared.context;
     span.eps_hub = None;
-    let tau = blade_blockage(shared.blade_count, shared.trailing, diameter, beta_rad);
+    let tau = blockage_factor(
+        shared.blockage,
+        shared.blade_count,
+        shared.trailing,
+        diameter,
+        beta_rad,
+    );
     let one = Unit::dimensionless();
     let beta2 = Quantity::from_si(beta_rad, unit("deg")?);
+    let local_phi = if u > 1.0e-9 {
+        shared.cm2 / u
+    } else {
+        shared.phi
+    };
     let slip = slip_factor(
         registry,
         SlipRequest {
@@ -2619,7 +2786,8 @@ fn span_triangle(
             beta2: &beta2,
             blade_count: shared.blade_count,
             eps,
-            phi: shared.phi,
+            static_moment_star,
+            phi: local_phi,
             tau,
         },
     )?;
@@ -2640,12 +2808,15 @@ fn span_triangle(
 }
 
 /// Triángulo de una fibra. Con `equalize`, β2B es el de la rama creciente
-/// que entrega el cu·r medio. Si no cabe entre 1° y 89°, se queda el β2 medio.
-fn outlet_span(
+/// que entrega el cambio de momento angular `shared.momentum + inlet_momentum`.
+/// Si no cabe entre 1° y 89°, se queda el β2 medio.
+fn outlet_span_with_meridian(
     registry: &Registry,
     shared: &SpanShared<'_>,
     eps: f64,
     radius: f64,
+    inlet_momentum: f64,
+    static_moment_star: Option<f64>,
 ) -> Result<OutletSpan, DesignError> {
     let diameter = (2.0 * radius).max(0.0);
     let u = if shared.d2 > 0.0 {
@@ -2653,18 +2824,27 @@ fn outlet_span(
     } else {
         shared.u2
     };
+    let target_momentum = shared.momentum + inlet_momentum;
     let target_cu = if radius > 0.0 {
-        shared.momentum / radius
+        target_momentum / radius
     } else {
-        shared.momentum
+        target_momentum
     };
     let finish = |beta: f64, matched: bool| -> Result<OutletSpan, DesignError> {
-        let (cu, slip) = span_triangle(registry, shared, eps, beta, diameter, u)?;
+        let (cu, slip) = span_triangle(
+            registry,
+            shared,
+            eps,
+            beta,
+            diameter,
+            u,
+            static_moment_star,
+        )?;
         let beta_f = shared.cm2.atan2(u - cu);
         let momentum = cu * radius;
         let reached = matched
             && radius > 0.0
-            && (momentum - shared.momentum).abs() <= 1e-4 * radius.max(1e-6);
+            && (momentum - target_momentum).abs() <= 1e-4 * radius.max(1e-6);
         Ok(OutletSpan {
             beta_b: beta,
             beta_f,
@@ -2680,7 +2860,15 @@ fn outlet_span(
         })
     };
 
-    let at_mean = span_triangle(registry, shared, eps, shared.beta_mean, diameter, u);
+    let at_mean = span_triangle(
+        registry,
+        shared,
+        eps,
+        shared.beta_mean,
+        diameter,
+        u,
+        static_moment_star,
+    );
     if let Ok((cu, _)) = at_mean {
         let close = (cu - target_cu).abs() <= 1e-4;
         if !shared.equalize || close || radius <= 0.0 {
@@ -2693,7 +2881,7 @@ fn outlet_span(
         BETA2_SEARCH_DEG.1.to_radians(),
     );
     let cu_of = |beta: f64| -> f64 {
-        span_triangle(registry, shared, eps, beta, diameter, u)
+        span_triangle(registry, shared, eps, beta, diameter, u, static_moment_star)
             .map(|(cu, _)| cu)
             .unwrap_or(f64::NAN)
     };
@@ -2716,82 +2904,55 @@ fn outlet_span(
     finish(root, true)
 }
 
-/// Radios de salida del cubo, de la media y de la tapa, y la longitud del
-/// borde, en metros. Sin radio escrito y con rodete radial los tres radios son
-/// D2/2 y el borde mide b2. Con semiaxial, el cubo sale de las ecs. (7.13) y
-/// (7.14) de Gülich; el radio escrito manda, pero solo vale por encima de
-/// nq 40.
-fn outlet_edge(
-    nq: f64,
+/// Resuelve el triángulo de salida de una fibra meridional con su `cm2` bruta,
+/// radio local, prerrotación de entrada y momento estático meridional `S*`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn outlet_span_for_section(
+    registry: &Registry,
+    shared: &SpanShared<'_>,
+    eps: f64,
+    radius: f64,
+    inlet_momentum: f64,
+    static_moment_star: Option<f64>,
+) -> Result<OutletSpan, DesignError> {
+    outlet_span_with_meridian(
+        registry,
+        shared,
+        eps,
+        radius,
+        inlet_momentum,
+        static_moment_star,
+    )
+}
+
+/// Comprueba que el borde de salida se pueda construir sobre el canal.
+fn validate_outlet_edge(
     d1: f64,
     b1: f64,
-    d2: f64,
+    r_hub: f64,
+    r_shroud: f64,
     b2: f64,
-    written: Option<f64>,
-    kind: ImpellerKind,
-) -> Result<(f64, f64, f64, f64), DesignError> {
-    let r_shroud = d2 / 2.0;
-    let past_inlet = |radius: f64| -> Result<f64, DesignError> {
-        let inlet = d1 * d1 - 4.0 * d1 * b1;
-        if inlet > 0.0 {
-            let inlet_radius = 0.5 * inlet.sqrt();
-            if radius <= inlet_radius {
-                return Err(DesignError::Input(format!(
-                    "el radio de salida del cubo {:.1} mm no pasa del cubo a la entrada ({:.1} mm)",
-                    radius * 1000.0,
-                    inlet_radius * 1000.0
-                )));
-            }
-        }
-        Ok(radius)
-    };
-    let r_hub = match written {
-        Some(radius) => {
-            if nq <= CYLINDRICAL_BLADE_MAX_NQ {
-                return Err(DesignError::Input(format!(
-                    "`outlet_hub_radius` no cabe en el álabe cilíndrico: nq = {nq:.1} está por \
-                     debajo de {CYLINDRICAL_BLADE_MAX_NQ}"
-                )));
-            }
-            if radius >= r_shroud {
-                return Err(DesignError::Input(format!(
-                    "`outlet_hub_radius` = {:.1} mm tiene que ser menor que D2/2 = {:.1} mm",
-                    radius * 1000.0,
-                    r_shroud * 1000.0
-                )));
-            }
-            past_inlet(radius)?
-        }
-        // Por debajo de nq 40 el álabe es cilíndrico y el borde no puede
-        // inclinarse: el semiaxial se queda con la forma radial y solo cambia
-        // el deslizamiento. Gülich §7.5 dice que por debajo de 50 se parece al
-        // radial.
-        None if kind == ImpellerKind::SemiAxial && nq > CYLINDRICAL_BLADE_MAX_NQ => {
-            let ratio = semi_axial_hub_ratio(nq);
-            if !(ratio.is_finite() && ratio > 0.0 && ratio < 1.0) {
-                return Err(DesignError::Input(format!(
-                    "el rodete semiaxial no tiene forma para nq = {nq:.1}: Gülich §7.5 lo diseña \
-                     entre {} y {}",
-                    SEMI_AXIAL_NQ_RANGE.0, SEMI_AXIAL_NQ_RANGE.1
-                )));
-            }
-            past_inlet(r_shroud * ratio)?
-        }
-        None => r_shroud,
-    };
-    let r_mean = 0.5 * (r_hub + r_shroud);
+) -> Result<(), DesignError> {
+    if r_hub == r_shroud {
+        return Ok(());
+    }
+    let inlet_squared = d1 * d1 - 4.0 * d1 * b1;
+    if inlet_squared > 0.0 && r_hub <= 0.5 * inlet_squared.sqrt() {
+        return Err(DesignError::Input(format!(
+            "el radio de salida del cubo {:.1} mm debe superar al de entrada ({:.1} mm)",
+            r_hub * 1000.0,
+            500.0 * inlet_squared.sqrt()
+        )));
+    }
     let delta_r = r_shroud - r_hub;
     if delta_r > b2 {
         return Err(DesignError::Input(format!(
-            "el ancho de salida b2 = {:.1} mm no llega al borde oblicuo: la diferencia de radios \
-             es {:.1} mm",
+            "el ancho de salida b2 = {:.1} mm no llega al borde oblicuo: la diferencia de radios es {:.1} mm",
             b2 * 1000.0,
             delta_r * 1000.0
         )));
     }
-    // b2 es el ancho sobre el borde (Gülich 2020, tabla 7.1, A2 = π·d2b·b2),
-    // no la proyección axial; con el borde inclinado el cubo queda más cerca.
-    Ok((r_hub, r_mean, r_shroud, b2))
+    Ok(())
 }
 
 fn outlet_spans(
@@ -2799,19 +2960,20 @@ fn outlet_spans(
     shared: &SpanShared<'_>,
     radii: (f64, f64, f64),
     eps: (f64, f64, f64),
+    inlet_momenta: (f64, f64, f64),
     trailing: (f64, f64, f64),
 ) -> Result<(OutletSpan, OutletSpan, OutletSpan), DesignError> {
-    let at = |eps: f64, radius: f64, thickness: f64| {
+    let at = |eps: f64, radius: f64, inlet_momentum: f64, thickness: f64| {
         let local = SpanShared {
             trailing: thickness,
             ..*shared
         };
-        outlet_span(registry, &local, eps, radius)
+        outlet_span_with_meridian(registry, &local, eps, radius, inlet_momentum, None)
     };
     Ok((
-        at(eps.0, radii.0, trailing.0)?,
-        at(eps.1, radii.1, trailing.1)?,
-        at(eps.2, radii.2, trailing.2)?,
+        at(eps.0, radii.0, inlet_momenta.0, trailing.0)?,
+        at(eps.1, radii.1, inlet_momenta.1, trailing.1)?,
+        at(eps.2, radii.2, inlet_momenta.2, trailing.2)?,
     ))
 }
 
@@ -3032,6 +3194,31 @@ fn choose_inlet(
     d2: f64,
     hub: f64,
 ) -> Result<Inlet, DesignError> {
+    if let Some(diameter) = options.eye_diameter {
+        let maximum = options
+            .casing
+            .as_ref()
+            .map_or(EYE_TO_IMPELLER * d2, |casing| {
+                casing.eye_diameter_max.min(EYE_TO_IMPELLER * d2)
+            });
+        let minimum = hub + EYE_HUB_CLEARANCE;
+        if !(minimum..=maximum).contains(&diameter) {
+            return Err(DesignError::Input(format!(
+                "El ojo D1 de {:.2} mm queda fuera del intervalo admisible de {:.2} a {:.2} mm para el cubo, D2 y la carcasa.",
+                diameter * 1000.0,
+                minimum * 1000.0,
+                maximum * 1000.0,
+            )));
+        }
+        let (d1, cm, d0) = eye_from_diameter(qth, hub, diameter)?;
+        return Ok(Inlet {
+            c0: cm,
+            cm0: cm,
+            j: d1 / d0,
+            eye_excludes_hub: true,
+            limited_from: None,
+        });
+    }
     let lambda_c = npsh_lambda_c(options.radial_inlet);
     if options.c0.is_none() && options.cm0.is_none() && options.j.is_none() {
         let eye_max = options
@@ -3115,28 +3302,36 @@ pub fn beta_profile_range(beta1: f64, beta2: f64, bow_deg: (f64, f64)) -> (f64, 
     (min, max, monotonic)
 }
 
-/// β1B y τ1. β1B = arctan(τ1·cm0/u1) + i1, y τ1 depende de β1B.
+/// β1B y τ1. β1B = arctan(τ1·cm0/(u1 − c1u)) + i1, y τ1 depende de β1B.
+#[allow(clippy::too_many_arguments)]
 fn leading_edge(
     registry: &Registry,
     incidence_deg: f64,
     cm0: f64,
     u1: f64,
+    c1u: f64,
     d1: f64,
     thickness: f64,
-    blade_count: u32,
+    (blade_count, blockage): (u32, BlockageMode),
 ) -> Result<(f64, f64), DesignError> {
+    let u_eff = u1 - c1u;
+    if !u_eff.is_finite() || u_eff <= 1.0e-6 {
+        return Err(DesignError::Input(format!(
+            "la prerrotación c1u = {c1u:.2} m/s iguala o supera la velocidad periférica u1 = {u1:.2} m/s"
+        )));
+    }
     let deg = unit("deg")?;
     let ms = unit("m/s")?;
     let incidence = incidence_deg.to_radians();
-    let mut beta = (cm0 / u1.max(1.0e-9)).atan() + incidence;
-    let mut tau = blade_blockage(blade_count, thickness, d1, beta);
+    let mut beta = (cm0 / u_eff).atan() + incidence;
+    let mut tau = blockage_factor(blockage, blade_count, thickness, d1, beta);
     for _ in 0..20 {
         let next = evaluate(
             registry,
             "design.blade_inlet_angle",
             &[
                 ("c1m", Quantity::from_si(tau * cm0, ms.clone())),
-                ("u1", Quantity::from_si(u1, ms.clone())),
+                ("u1", Quantity::from_si(u_eff, ms.clone())),
                 ("i1", Quantity::from_si(incidence, deg.clone())),
             ],
         )?
@@ -3146,32 +3341,79 @@ fn leading_edge(
             break;
         }
         beta = next;
-        tau = blade_blockage(blade_count, thickness, d1, beta);
+        tau = blockage_factor(blockage, blade_count, thickness, d1, beta);
     }
-    tau = blade_blockage(blade_count, thickness, d1, beta);
+    tau = blockage_factor(blockage, blade_count, thickness, d1, beta);
     Ok((beta, tau))
 }
 
-fn inlet_span(
-    beta_b: f64,
-    tau: f64,
+/// Resuelve `(β1B, τ1, incidencia_rad)` en una fibra.
+///
+/// Cuando `shockless_ratio = Some(ratio)`, aplica `cm_ataque = ratio · cm` en
+/// esta fibra (con `i = 0`), de modo que `tan(β1B) / tan(β1_flujo) = ratio`
+/// en cada sección, devolviendo la incidencia resultante propia de la fibra.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn leading_edge_for_span(
+    registry: &Registry,
+    shockless_ratio: Option<f64>,
     incidence_deg: f64,
     cm: f64,
     u: f64,
+    c1u: f64,
+    diameter: f64,
+    thickness: f64,
+    (blade_count, blockage): (u32, BlockageMode),
+) -> Result<(f64, f64, f64), DesignError> {
+    if let Some(ratio) = shockless_ratio {
+        let (beta_b, tau) = leading_edge(
+            registry,
+            0.0,
+            ratio * cm,
+            u,
+            c1u,
+            diameter,
+            thickness,
+            (blade_count, blockage),
+        )?;
+        let beta_flow = (tau * cm).atan2(u - c1u);
+        Ok((beta_b, tau, beta_b - beta_flow))
+    } else {
+        let (beta_b, tau) = leading_edge(
+            registry,
+            incidence_deg,
+            cm,
+            u,
+            c1u,
+            diameter,
+            thickness,
+            (blade_count, blockage),
+        )?;
+        Ok((beta_b, tau, incidence_deg.to_radians()))
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn inlet_span(
+    beta_b: f64,
+    tau: f64,
+    incidence_rad: f64,
+    cm: f64,
+    u: f64,
+    cu: f64,
     diameter: f64,
     thickness: f64,
 ) -> InletSpan {
-    let incidence = incidence_deg.to_radians();
     InletSpan {
         beta_b,
-        beta_f: beta_b - incidence,
-        incidence,
+        beta_f: beta_b - incidence_rad,
+        incidence: incidence_rad,
         tau,
         thickness,
         u,
+        cu,
         cm,
         radius: diameter / 2.0,
-        w: cm.hypot(u),
+        w: cm.hypot(u - cu),
     }
 }
 
@@ -3413,11 +3655,33 @@ fn design_once(
         None => gulich_volumetric_efficiency(nq, options.balance_holes)?,
     };
     let casing_psi = casing_psi(&registry, input, options)?;
-    let mean_ratio = match options.impeller_kind() {
-        ImpellerKind::SemiAxial => semi_axial_d2b_ratio(nq),
-        ImpellerKind::Radial => 1.0,
+    let blade_shape = resolve_blade_shape(options.blade_shape, nq, options.slip_model);
+    let impeller = options.impeller_kind();
+    if blade_shape.is_2d()
+        && (options.outlet_hub_radius.is_some()
+            || (impeller == ImpellerKind::SemiAxial
+                && options.blade_shape != BladeShape::LegacyByNq))
+    {
+        return Err(DesignError::Input(
+            "Una descarga oblicua requiere forma 3D. El álabe cilíndrico 2D usa el mismo radio en cubo y tapa.".into(),
+        ));
+    }
+    let auto_hub_ratio = if impeller == ImpellerKind::SemiAxial
+        && blade_shape.is_3d()
+        && nq > SEMI_AXIAL_NQ_RANGE.0
+        && options.outlet_hub_radius.is_none()
+    {
+        let ratio = semi_axial_hub_ratio(nq);
+        if !ratio.is_finite() || ratio <= 0.0 {
+            return Err(DesignError::Input(format!(
+                "la correlación semiaxial no da un radio de cubo positivo para nq = {nq:.1}; fija el radio de salida"
+            )));
+        }
+        ratio
+    } else {
+        1.0
     };
-    let table = base_selection(&registry, nq, eta_v, casing_psi, mean_ratio)?;
+    let table = base_selection(&registry, nq, eta_v, casing_psi)?;
     let manual_beta2 = options.beta2_rad.map(f64::to_degrees);
     let blade_bow = (
         options.beta_bow1_deg.unwrap_or(0.0),
@@ -3452,10 +3716,30 @@ fn design_once(
         blade_bow_deg: blade_bow,
         blade_bow_hub_deg: blade_bow_hub,
         blade_bow_shroud_deg: blade_bow_shroud,
+        blade_sections: options.blade_sections,
+        blade_edges: options.blade_edges,
         blade_hold,
-        beta_abscissa: options.beta_abscissa.unwrap_or(table.beta_abscissa),
-        impeller: options.impeller_kind(),
+        blade_shape,
+        mean_line: options.mean_line.clone(),
+        thickness_law: options.thickness_law,
+        thickness_direction: options.thickness_direction,
+        beta_abscissa: options
+            .beta_abscissa
+            .unwrap_or(if blade_shape.is_3d() {
+                geometry::BladeAbscissa::Arc
+            } else {
+                geometry::BladeAbscissa::Radius
+            }),
+        impeller,
     };
+    if options.blade_shape != BladeShape::LegacyByNq
+        && blade_shape.is_2d()
+        && options.blade_sections.is_some()
+    {
+        return Err(DesignError::Input(
+            "Desactiva Cinco secciones en Parámetros para usar el perfil 2D.".into(),
+        ));
+    }
     // R3 = k3·D2/2 (Srinivasan 2017, ec. 5.7) con k3 por defecto el dz/d2
     // mínimo de Gülich 2020, tabla 10.2, para pulsaciones de presión bajas.
     let cutwater_min_ratio = geometry::cutwater_min_ratio(&registry, input, nq)?;
@@ -3557,27 +3841,42 @@ fn design_once(
         )));
     }
 
-    let mut cm2 = evaluate(
-        &registry,
-        "design.cm2",
-        &[
-            ("phi", quantity(selection.phi, one.clone())),
-            ("u2", u2.clone()),
-        ],
-    )?;
-
-    // El área de salida es π·d2b·b2; en el semiaxial d2b = d2m (Gülich 2020,
-    // tabla 7.1). El radial deja d2b = D2.
-    let d2b = quantity(d2.si * mean_ratio, m.clone());
-    let mut b2 = evaluate(
-        &registry,
-        "design.b2",
-        &[
-            ("Qth", qth.clone()),
-            ("D2", d2b.clone()),
-            ("cm2", cm2.clone()),
-        ],
-    )?;
+    let r_shroud = d2.si / 2.0;
+    let r_hub = options
+        .outlet_hub_radius
+        .unwrap_or(r_shroud * auto_hub_ratio);
+    if options.outlet_hub_radius.is_some() && r_hub >= r_shroud {
+        return Err(DesignError::Input(format!(
+            "el radio de salida del cubo debe ser menor que el de la tapa ({:.1} mm)",
+            r_shroud * 1000.0
+        )));
+    }
+    // En descarga oblicua semiaxial el diámetro energético es d2m = √((d2a² + d2i²)/2)
+    // (Gülich §7.5, ecs. 7.13–7.14), mientras el área de continuidad usa d2b = (d2a + d2i)/2.
+    let r_energy = (0.5 * (r_hub * r_hub + r_shroud * r_shroud)).sqrt();
+    let semi_oblique = impeller == ImpellerKind::SemiAxial && (r_shroud - r_hub).abs() > 1.0e-12;
+    let d2m = if semi_oblique {
+        quantity(2.0 * r_energy, m.clone())
+    } else {
+        d2.clone()
+    };
+    let u2m = if semi_oblique && d2.si > 0.0 {
+        quantity(u2.si * d2m.si / d2.si, ms.clone())
+    } else {
+        u2.clone()
+    };
+    let r_mean = if semi_oblique {
+        r_energy
+    } else {
+        0.5 * (r_hub + r_shroud)
+    };
+    // A₂ = π·(r_cubo + r_tapa)·b₂ (Gülich, tabla 7.1).
+    // En el radial con ancho automático, un radio escrito conserva el dimensionamiento de referencia.
+    let d2b = if impeller == ImpellerKind::SemiAxial || options.outlet_width.is_some() {
+        quantity(r_hub + r_shroud, m.clone())
+    } else {
+        d2.clone()
+    };
 
     // Discos y potencia antes del ojo: no dependen de d1, β2 ni Z. El cubo
     // del ojo sale de este par (P·margen). Si la curva pide más potencia,
@@ -3789,27 +4088,33 @@ fn design_once(
         ],
     )?;
 
-    // cm2/cm1 después del ojo: cm0 ya es el de la entrada, y φ entra en la
-    // salida y en Euler. Un φ escrito manda y el cociente no se aplica.
-    if options.phi.is_none()
-        && let Some(ratio) = options.meridional_ratio
-    {
-        let phi = ratio * selection.cm0 / u2.si;
-        if !phi.is_finite() || phi <= 0.0 {
-            return Err(DesignError::Input(format!(
-                "`cm_ratio` = {ratio} no deja un φ válido"
-            )));
-        }
-        selection.phi = phi;
-        cm2 = evaluate(
-            &registry,
-            "design.cm2",
-            &[
-                ("phi", quantity(selection.phi, one.clone())),
-                ("u2", u2.clone()),
-            ],
-        )?;
-        b2 = evaluate(
+    // Una cota fija b₂ y deja que continuidad determine el triángulo.
+    // En automático, la tabla conserva el ancho nominal con los radios efectivos.
+    if let Some(width) = options.outlet_width {
+        selection.phi = qth.si / (std::f64::consts::PI * d2b.si * width * u2.si);
+    } else if options.phi.is_none() {
+        selection.phi = options.meridional_ratio.map_or_else(
+            || table.phi * d2.si / d2b.si,
+            |ratio| ratio * selection.cm0 / u2.si,
+        );
+    }
+    if !selection.phi.is_finite() || selection.phi <= 0.0 {
+        return Err(DesignError::Input(
+            "las cotas de salida no dejan un coeficiente de caudal φ válido".into(),
+        ));
+    }
+    let cm2 = evaluate(
+        &registry,
+        "design.cm2",
+        &[
+            ("phi", quantity(selection.phi, one.clone())),
+            ("u2", u2.clone()),
+        ],
+    )?;
+    let b2 = if let Some(width) = options.outlet_width {
+        quantity(width, m.clone())
+    } else {
+        evaluate(
             &registry,
             "design.b2",
             &[
@@ -3817,39 +4122,72 @@ fn design_once(
                 ("D2", d2b.clone()),
                 ("cm2", cm2.clone()),
             ],
-        )?;
-    }
+        )?
+    };
+    validate_outlet_edge(d1.si, b1.si, r_hub, r_shroud, b2.si)?;
 
     let u1 = evaluate(
         &registry,
         "impeller.peripheral_speed",
         &[("d2", d1.clone()), ("n", input.n.clone())],
     )?;
-    let (r_hub, r_mean, r_shroud, edge_span) = outlet_edge(
-        nq,
-        d1.si,
-        b1.si,
-        d2.si,
-        b2.si,
-        options.outlet_hub_radius,
-        options.impeller_kind(),
-    )?;
+    let d_mean = (0.5 * (hub * hub + d1.si * d1.si)).sqrt();
+    let u_mean = if d1.si > 0.0 {
+        u1.si * d_mean / d1.si
+    } else {
+        u1.si
+    };
+    let c1u_shroud = options
+        .pre_swirl
+        .map_or(0.0, |swirl| swirl.c1u_at(0.5 * d1.si, selection.cm0));
+    let c1u_mean = options
+        .pre_swirl
+        .map_or(0.0, |swirl| swirl.c1u_at(0.5 * d_mean, selection.cm0));
+    let c1u_hub = if hub > 1.0e-4 && d1.si > hub {
+        options
+            .pre_swirl
+            .map_or(0.0, |swirl| swirl.c1u_at(0.5 * hub, selection.cm0))
+    } else {
+        0.0
+    };
+    // En descarga oblicua semiaxial, el triángulo de dimensionamiento se cierra
+    // en el diámetro medio energético d2m (Gülich §7.5).
+    let d2_ref = d2m.si;
+    let u2_ref = u2m.si;
+    let psi_ref = if semi_oblique {
+        2.0 * 9.806_65 * input.h.si / (u2_ref * u2_ref)
+    } else {
+        selection.psi
+    };
+    let phi_ref = if semi_oblique && u2_ref > 0.0 {
+        cm2.si / u2_ref
+    } else {
+        selection.phi
+    };
+    let d1_ref = if semi_oblique { d_mean } else { d1.si };
+    let inlet_work_ratio = if u2_ref > 0.0 {
+        u_mean * c1u_mean / (u2_ref * u2_ref)
+    } else {
+        0.0
+    };
+    let edge_span = b2.si;
     let draft_drop = options
         .draft_angle_deg
         .map(|angle| edge_span * angle.to_radians().tan());
-    let eps_hub = (d2.si > 0.0).then_some((hub / d2.si).clamp(0.0, 0.999));
+    let eps_hub = (d2_ref > 0.0).then_some((hub / d2_ref).clamp(0.0, 0.999));
     let mut slip_context = options.slip_context(nq, eps_hub);
     let outlet = select_outlet(
         &registry,
         &OutletRequest {
-            psi: selection.psi,
+            psi: psi_ref,
             casing_d2: options.casing.as_ref().map(|casing| casing.d2),
-            phi: selection.phi,
+            phi: phi_ref,
             eta_h,
+            inlet_work_ratio,
             nq,
-            u2: u2.si,
-            d2: d2.si,
-            d1: d1.si,
+            u2: u2_ref,
+            d2: d2_ref,
+            d1: d1_ref,
             blade_count: options.blade_count,
             beta2_rad: options.beta2_rad,
             volute_channels,
@@ -3857,9 +4195,15 @@ fn design_once(
             incidence_deg,
             cm0: selection.cm0,
             u1: u1.si,
+            c1u_shroud,
             metal_hub: options.blade_thickness_hub,
             metal_shroud: options.blade_thickness_shroud,
             draft_drop,
+            draft_anchor: options.draft_anchor,
+            trailing_hub: options.trailing_hub,
+            trailing_shroud: options.trailing_shroud,
+            trailing_edge: options.blade_edges.trailing,
+            blockage: options.blockage_mode,
         },
     )
     .map_err(|error| match error {
@@ -3871,52 +4215,60 @@ fn design_once(
     selection.blade_count = outlet.blade_count;
     selection.beta2_deg = outlet.beta2_deg;
     let tau2 = outlet.tau2;
-    let (beta1b, tau1) = leading_edge(
+    let specified_ratio = options.shockless_ratio;
+    let (beta1b, tau1, shroud_incidence) = leading_edge_for_span(
         &registry,
+        specified_ratio,
         incidence_deg,
         selection.cm0,
         u1.si,
+        c1u_shroud,
         d1.si,
         outlet.shroud,
-        selection.blade_count,
+        (selection.blade_count, options.blockage_mode),
     )?;
-    // β1B = arctan(τ·cm0/u1) + i1. Por encima de 90° la ec. (6.17) cambia de
+    // β1B = arctan(τ·cm0/(u1 − c1u)) + i1. Por encima de 90° la ec. (6.17) cambia de
     // signo (tan β1B < 0), QSF sale negativo y el NPSHr de la curva es NaN.
     if !beta1b.is_finite() || beta1b <= 0.0 || beta1b >= std::f64::consts::FRAC_PI_2 {
         return Err(DesignError::Input(format!(
             "`beta1b` = {:.2}° no es válido; debe estar entre 0 y 90 grados. Con c0 = {:.3} m/s \
-             e i1 = {incidence_deg}° la tangente del caudal sin choque cambia de signo",
+             e i1 = {:.2}° la tangente del caudal sin choque cambia de signo",
             beta1b.to_degrees(),
             selection.c0,
+            shroud_incidence.to_degrees(),
         )));
     }
     slip_context.beta1_rad = Some(beta1b);
     let inlet_shroud = inlet_span(
         beta1b,
         tau1,
-        incidence_deg,
+        shroud_incidence,
         selection.cm0,
         u1.si,
+        c1u_shroud,
         d1.si,
         outlet.shroud,
     );
     let inlet_hub = if hub > 1.0e-4 && d1.si > hub {
         let u_hub = u1.si * hub / d1.si;
-        let (beta_hub, tau_hub) = leading_edge(
+        let (beta_hub, tau_hub, hub_incidence) = leading_edge_for_span(
             &registry,
+            specified_ratio,
             incidence_deg,
             selection.cm0,
             u_hub,
+            c1u_hub,
             hub,
             outlet.hub,
-            selection.blade_count,
+            (selection.blade_count, options.blockage_mode),
         )?;
         inlet_span(
             beta_hub,
             tau_hub,
-            incidence_deg,
+            hub_incidence,
             selection.cm0,
             u_hub,
+            c1u_hub,
             hub,
             outlet.hub,
         )
@@ -3924,41 +4276,39 @@ fn design_once(
         inlet_span(
             std::f64::consts::FRAC_PI_2,
             1.0,
-            incidence_deg,
+            shroud_incidence,
             selection.cm0,
+            0.0,
             0.0,
             0.0,
             0.0,
         )
     };
-    let d_mean = (0.5 * (hub * hub + d1.si * d1.si)).sqrt();
-    let u_mean = if d1.si > 0.0 {
-        u1.si * d_mean / d1.si
-    } else {
-        u1.si
-    };
-    let (beta_mean, tau_mean) = leading_edge(
+    let (beta_mean, tau_mean, mean_incidence) = leading_edge_for_span(
         &registry,
+        specified_ratio,
         incidence_deg,
         selection.cm0,
         u_mean,
+        c1u_mean,
         d_mean,
         outlet.mean,
-        selection.blade_count,
+        (selection.blade_count, options.blockage_mode),
     )?;
     let inlet_mean = inlet_span(
         beta_mean,
         tau_mean,
-        incidence_deg,
+        mean_incidence,
         selection.cm0,
         u_mean,
+        c1u_mean,
         d_mean,
         outlet.mean,
     );
 
     let beta2 = Quantity::from_si(selection.beta2_deg.to_radians(), unit("deg")?);
-    let radius_ratio = if d2.si > 0.0 {
-        (d1.si / d2.si).clamp(0.0, 0.999)
+    let radius_ratio = if d2_ref > 0.0 {
+        (d1_ref / d2_ref).clamp(0.0, 0.999)
     } else {
         0.0
     };
@@ -3969,22 +4319,30 @@ fn design_once(
             beta2: &beta2,
             blade_count: selection.blade_count,
             eps: radius_ratio,
-            phi: selection.phi,
+            static_moment_star: None,
+            phi: phi_ref,
             tau: tau2,
         },
     )?;
-    let cu2 = evaluate(
+    let cu2_ref = evaluate(
         &registry,
         "design.cu2",
         &[
             ("slip", quantity(slip, one.clone())),
-            ("u2", u2.clone()),
+            ("u2", Quantity::from_si(u2_ref, ms.clone())),
             ("cm2", cm2.clone()),
             ("beta2", beta2.clone()),
             ("tau", quantity(tau2, one.clone())),
         ],
     )?;
-    let cu2 = with_unit(cu2, &ms);
+    // Conservación del momento angular a la salida: cu2 en D2 equivale a
+    // r2m·cu2m / r2a, preservando u2·cu2 = u2m·cu2m y r2·cu2 = r2m·cu2m.
+    let cu2 = if semi_oblique && d2.si > 0.0 {
+        Quantity::from_si(cu2_ref.si * d2_ref / d2.si, ms.clone())
+    } else {
+        with_unit(cu2_ref, &ms)
+    };
+    let euler_momentum_net = cu2.si * (d2.si / 2.0) - inlet_mean.radius * inlet_mean.cu;
     let zero_head_flow_ratio = evaluate(
         &registry,
         "design.zero_head_flow_ratio",
@@ -4163,7 +4521,7 @@ fn design_once(
         "design.shutoff_head",
         &[("nq", quantity(nq, one.clone())), ("u2", u2.clone())],
     )?;
-    let w1 = Quantity::from_si(selection.cm0.hypot(u1.si), ms.clone());
+    let w1 = Quantity::from_si(selection.cm0.hypot(u1.si - c1u_shroud), ms.clone());
     // NPSH3 del punto con la meridional del álabe, cm0 (Gülich ec. 6.10).
     // En el ojo automático cm0 = c0. Si se fija c0 y no cm0, cm0 toma c0.
     // λc es 1,1 con entrada axial y 1,25 con aspiración radial.
@@ -4345,10 +4703,11 @@ fn design_once(
             u2: u2.si,
             cm2: cm2.si,
             d2: d2.si,
-            trailing: outlet.mean / 2.0,
-            momentum: cu2.si * d2.si / 2.0,
+            trailing: outlet.trailing.1,
+            blockage: options.blockage_mode,
+            momentum: euler_momentum_net,
             beta_mean: selection.beta2_deg.to_radians(),
-            equalize: nq > CYLINDRICAL_BLADE_MAX_NQ && options.beta2_rad.is_none(),
+            equalize: selection.uses_blade_fibers() && options.beta2_rad.is_none(),
         },
         (r_hub, r_mean, r_shroud),
         (
@@ -4356,13 +4715,18 @@ fn design_once(
             eps_at(d_mean, r_mean),
             eps_at(d1.si, r_shroud),
         ),
-        (outlet.hub / 2.0, outlet.mean / 2.0, outlet.shroud / 2.0),
+        (
+            inlet_hub.radius * inlet_hub.cu,
+            inlet_mean.radius * inlet_mean.cu,
+            inlet_shroud.radius * inlet_shroud.cu,
+        ),
+        outlet.trailing,
     )?;
     // Cada fibra puede llevar su propia desviación de β. La del cubo y la de la
     // tapa se comprueban con los ángulos de su triángulo, que no son los del
     // álabe 2D. `geometry()` vuelve sobre la curva real con el β de nacimiento.
-    // Por debajo de nq 40 no hay fibras y la desviación propia no se usa.
-    if nq > CYLINDRICAL_BLADE_MAX_NQ {
+    // En forma 2D no se usa la desviación propia de las fibras.
+    if selection.uses_blade_fibers() {
         for (fiber, bow, beta1, beta2, first, second) in [
             (
                 "cubo",
@@ -4406,6 +4770,12 @@ fn design_once(
         }
     }
     let mut result = DesignResult {
+        blockage_mode: options.blockage_mode,
+        slip_context,
+        shockless_ratio: options.shockless_ratio,
+        pre_swirl: options.pre_swirl,
+        outlet_beta_auto: options.beta2_rad.is_none(),
+        euler_momentum_net,
         nq,
         specific_diameter_mm,
         sigma,
@@ -4415,6 +4785,8 @@ fn design_once(
         b1: with_unit(b1, &m),
         u2: with_unit(u2, &ms),
         d2: with_unit(d2, &m),
+        d2m: with_unit(d2m, &m),
+        u2m: with_unit(u2m, &ms),
         qth: with_unit(qth, &m3s),
         cm2: with_unit(cm2, &ms),
         b2: with_unit(b2, &m),
@@ -4475,6 +4847,8 @@ fn design_once(
         eye_excludes_hub,
         eye_limited_from: inlet.limited_from,
         casing: options.casing.clone(),
+        draft_angle_deg: options.draft_angle_deg,
+        draft_anchor: options.draft_anchor,
         diagnostics: Diagnostics::new(),
     };
 
@@ -4698,7 +5072,7 @@ pub const MODEL_VOLUTE_PARAMS: [&str; 3] = ["a360", "d360", "r4"];
 /// escribe si el proyecto ya los tiene, así un proyecto anterior sigue siendo
 /// válido. `nss` y `cm_ratio` no están en las selecciones que `reselect`
 /// borra: sobreviven y vuelven a fijar el ojo y b2 cuando se sueltan c0 y φ.
-pub const OPTIONAL_PARAMS: [&str; 15] = [
+pub const OPTIONAL_PARAMS: [&str; 17] = [
     "beta_bow1_deg",
     "beta_bow2_deg",
     "beta_bow1_hub_deg",
@@ -4711,6 +5085,8 @@ pub const OPTIONAL_PARAMS: [&str; 15] = [
     "blade_thickness_shroud",
     "draft_angle_deg",
     "outlet_hub_radius",
+    "outlet_width",
+    "eye_diameter",
     "radial_inlet",
     "nss",
     "cm_ratio",
@@ -5455,7 +5831,9 @@ fn diagnostics_for(
     }
 
     let g = 9.806_65;
-    let euler_head = result.eta_h * result.u2.si * result.cu2.si / g;
+    let euler_head =
+        result.eta_h * (result.u2.si * result.cu2.si - result.inlet_mean.u * result.inlet_mean.cu)
+            / g;
     let head_error = euler_head / input.h.si - 1.0;
     if head_error.abs() > EULER_HEAD_TOLERANCE {
         diagnostics.push(
@@ -5590,7 +5968,7 @@ fn diagnostics_for(
         );
     }
 
-    if result.nq > CYLINDRICAL_BLADE_MAX_NQ {
+    if result.selection.uses_blade_fibers() {
         let hub_deg = result.outlet_hub.beta_b.to_degrees();
         let shroud_deg = result.outlet_shroud.beta_b.to_degrees();
         let (message, hint) = if result.outlet_hub.matched && result.outlet_shroud.matched {
@@ -5661,7 +6039,7 @@ fn diagnostics_for(
     }
 
     let loading_limit = (1.0 + BLADE_LOADING_MARGIN) * blade_loading_allowable(result.nq);
-    if result.nq <= CYLINDRICAL_BLADE_MAX_NQ && result.blade_loading > loading_limit {
+    if !result.selection.uses_blade_fibers() && result.blade_loading > loading_limit {
         diagnostics.push(
             Diagnostic::warning(
                 "HM-DES-036",
@@ -5814,6 +6192,7 @@ fn diagnostics_for(
     }
 
     if let Some(nss) = options.suction_specific_speed
+        && options.eye_diameter.is_none()
         && (options.c0.is_some() || options.cm0.is_some() || options.j.is_some())
     {
         let implied = npsh_for_suction_speed(input.n.si * 60.0, input.q.si, nss);
@@ -5828,6 +6207,72 @@ fn diagnostics_for(
                     ),
                 )
                 .with_hint("`recalc --reselect` suelta el ojo y nss lo dimensiona."),
+            );
+        }
+    }
+
+    // HM-DES-056: aviso explícito cuando el bloqueo bruto de álabes es alto (> 25 %)
+    // o alcanza la saturación BLADE_BLOCKAGE_LIMIT (60 %).
+    {
+        let mut metal_max = 0.0_f64;
+        let mut where_label = "entrada (D1)";
+        for (e, d, beta, label) in [
+            (
+                result.inlet_mean.thickness,
+                2.0 * result.inlet_mean.radius,
+                result.inlet_mean.beta_b,
+                "entrada media",
+            ),
+            (
+                result.inlet_shroud.thickness,
+                result.d1.si,
+                result.beta1b,
+                "entrada tapa (D1)",
+            ),
+            (
+                result.outlet_mean.thickness,
+                result.d2.si,
+                result.selection.beta2_deg.to_radians(),
+                "salida (D2)",
+            ),
+        ] {
+            let m = blockage_metal_fraction(
+                result.blockage_mode,
+                result.selection.blade_count,
+                e,
+                d,
+                beta,
+            );
+            if m > metal_max {
+                metal_max = m;
+                where_label = label;
+            }
+        }
+        if metal_max >= BLADE_BLOCKAGE_LIMIT {
+            diagnostics.push(
+                Diagnostic::warning(
+                    "HM-DES-056",
+                    format!(
+                        "bloqueo de álabe saturado en {where_label}: {:.1} % ≥ tope {:.0} % \
+                         (τ acotado a {:.2})",
+                        metal_max * 100.0,
+                        BLADE_BLOCKAGE_LIMIT * 100.0,
+                        1.0 / (1.0 - BLADE_BLOCKAGE_LIMIT)
+                    ),
+                )
+                .with_hint("Reduce el espesor de álabe, Z o aumenta el diámetro/ángulo en ese borde."),
+            );
+        } else if metal_max > 0.25 {
+            diagnostics.push(
+                Diagnostic::warning(
+                    "HM-DES-056",
+                    format!(
+                        "bloqueo de álabe elevado en {where_label}: {:.1} % > 25 % \
+                         (pérdidas de entrada/salida y riesgo de cavitación)",
+                        metal_max * 100.0
+                    ),
+                )
+                .with_hint("Revisa el espesor del álabe, el diámetro de entrada o Z."),
             );
         }
     }

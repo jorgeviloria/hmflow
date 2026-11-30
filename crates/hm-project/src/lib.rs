@@ -57,13 +57,201 @@ pub struct Project {
     /// Brazos editados del corte meridional (esquema 4).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub meridian: Option<Meridian>,
+    /// Ajustes opcionales de cinco secciones de álabe.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blade_sections: Option<BladeSections>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blade_edges: Option<hm_geometry::blade_edges::BladeEdges>,
+    /// Dimensiones aplicadas del material del rodete, en metros.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub impeller_material: Option<ImpellerMaterial>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material_profiles: Option<hm_geometry::material_profile::MaterialProfiles>,
+    /// Estados de vista, apariencia y cortes guardados del visor 3D.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub viewer: Option<ViewerConfig>,
     #[serde(default)]
     pub params: BTreeMap<String, Param>,
 }
 
-/// Lo editado del corte meridional: cada tapa es una Bézier de 5 puntos. Lo
-/// que falta es lo del motor. Si algo no cabe en el corte, lo dice el motor
-/// al trazarlo.
+/// Configuración y estados de vista persistidos del visor 3D en el `.hmf`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ViewerConfig {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub active_state: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub states: Vec<ViewStateRecord>,
+}
+
+impl ViewerConfig {
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.active_state.is_empty() && self.states.is_empty()
+    }
+}
+
+/// Estado de vista personalizado del visor 3D.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ViewStateRecord {
+    pub name: String,
+    #[serde(default = "default_view_mode")]
+    pub view_mode: String,
+    #[serde(default = "default_shading")]
+    pub shading: String,
+    #[serde(default = "default_quality")]
+    pub quality: String,
+    #[serde(default = "default_one")]
+    pub shroud_opacity: f32,
+    #[serde(default)]
+    pub show_fibers: bool,
+    #[serde(default)]
+    pub show_meridian: bool,
+    #[serde(default)]
+    pub show_isocurves: bool,
+    #[serde(default)]
+    pub show_triangulation: bool,
+    #[serde(default)]
+    pub show_bbox: bool,
+    #[serde(default = "default_true")]
+    pub show_axes: bool,
+    #[serde(default = "default_one")]
+    pub edge_width: f32,
+    #[serde(default = "default_point_size")]
+    pub point_size: f32,
+    #[serde(default = "default_projection")]
+    pub projection: String,
+    #[serde(default)]
+    pub type_filters: TypeFiltersRecord,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden_tokens: Vec<String>,
+    #[serde(default)]
+    pub clip: ClipPlaneRecord,
+}
+
+/// Filtros globales por tipo de entidad guardados en un estado de vista.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TypeFiltersRecord {
+    #[serde(default = "default_true")]
+    pub points: bool,
+    #[serde(default = "default_true")]
+    pub curves: bool,
+    #[serde(default = "default_true")]
+    pub surfaces: bool,
+    #[serde(default = "default_true")]
+    pub solid_faces: bool,
+    #[serde(default = "default_true")]
+    pub solids: bool,
+}
+
+impl Default for TypeFiltersRecord {
+    fn default() -> Self {
+        Self {
+            points: true,
+            curves: true,
+            surfaces: true,
+            solid_faces: true,
+            solids: true,
+        }
+    }
+}
+
+/// Plano de corte guardado en un estado de vista.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClipPlaneRecord {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_clip_axis")]
+    pub axis: String,
+    #[serde(default = "default_half")]
+    pub fraction: f32,
+    #[serde(default)]
+    pub inverted: bool,
+    #[serde(default = "default_true")]
+    pub show_plane: bool,
+    #[serde(default = "default_clip_normal")]
+    pub free_normal: [f32; 3],
+}
+
+impl Default for ClipPlaneRecord {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            axis: default_clip_axis(),
+            fraction: 0.5,
+            inverted: false,
+            show_plane: true,
+            free_normal: default_clip_normal(),
+        }
+    }
+}
+
+fn default_view_mode() -> String {
+    "full".to_string()
+}
+fn default_shading() -> String {
+    "shaded_edges".to_string()
+}
+fn default_quality() -> String {
+    "normal".to_string()
+}
+fn default_projection() -> String {
+    "perspective".to_string()
+}
+fn default_clip_axis() -> String {
+    "z".to_string()
+}
+fn default_true() -> bool {
+    true
+}
+fn default_one() -> f32 {
+    1.0
+}
+fn default_half() -> f32 {
+    0.5
+}
+fn default_point_size() -> f32 {
+    4.0
+}
+fn default_clip_normal() -> [f32; 3] {
+    [1.0, 0.0, 0.0]
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImpellerMaterial {
+    pub hub_thickness: f64,
+    pub shroud_thickness: f64,
+    pub bore_diameter: f64,
+    pub boss_diameter: f64,
+    pub boss_length: f64,
+    #[serde(default)]
+    pub hub_back: hm_geometry::material_profile::HubBackProfile,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BladeSections {
+    /// Cubo, 25 %, media, 75 % y tapa.
+    #[serde(default)]
+    pub angles: [BladeSection; 5],
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BladeSection {
+    /// Ángulo de ataque. Vacío: automático.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub leading: String,
+    /// Envolvimiento. Vacío: automático.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub wrap: String,
+}
+
+/// Lo editado del corte meridional. Los campos vacíos usan el diseño automático.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Meridian {
@@ -71,6 +259,10 @@ pub struct Meridian {
     /// cubo arranca en el eje) a menos que d1. Vacío: el del 1D.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub hub_diameter: String,
+    /// Longitud axial del rodete hasta la salida de la tapa delantera, zE, con
+    /// unidad (> 0). Vacío: la automática.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub axial_length: String,
     /// Posición del borde de ataque sobre la tapa delantera y sobre el cubo:
     /// fracción de la longitud de cada curva desde el plano de entrada, sin
     /// unidad, de 0 a 0,9. Vacío: en la tapa, 0 (el ojo); en el cubo, la que
@@ -100,6 +292,9 @@ pub struct Meridian {
     /// Tapa trasera (cubo).
     #[serde(default, skip_serializing_if = "MeridianWall::is_empty")]
     pub hub: MeridianWall,
+    /// Segundo modo de edición, por línea central y distribución de áreas.
+    #[serde(default, skip_serializing_if = "MeridianCenterline::is_empty")]
+    pub centerline: MeridianCenterline,
     /// Recorte mecánico del cubo (geometría de fabricación, no hidráulica).
     #[serde(default, skip_serializing_if = "MeridianHubCut::is_empty")]
     pub hub_cut: MeridianHubCut,
@@ -107,6 +302,31 @@ pub struct Meridian {
     /// de fabricación, no hidráulica).
     #[serde(default, skip_serializing_if = "MeridianSegments::is_empty")]
     pub segments: MeridianSegments,
+}
+
+/// Parámetros de la línea central y de su ley de áreas, respecto al canal automático.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MeridianCenterline {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub offset_z: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub offset_r: String,
+    /// Porcentaje del área de referencia al 25, 50 y 75 % del recorrido.
+    #[serde(default)]
+    pub area_percent: [String; 3],
+}
+
+impl MeridianCenterline {
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        !self.enabled
+            && self.offset_z.trim().is_empty()
+            && self.offset_r.trim().is_empty()
+            && self.area_percent.iter().all(|text| text.trim().is_empty())
+    }
 }
 
 /// Los cortes de las dos tapas. Vacío: cada tapa es su Bézier entera.
@@ -494,6 +714,7 @@ impl Meridian {
     pub fn is_empty(&self) -> bool {
         [
             &self.hub_diameter,
+            &self.axial_length,
             &self.edge_shroud,
             &self.edge_hub,
             &self.edge_extent,
@@ -505,6 +726,7 @@ impl Meridian {
             && self.edge.is_empty()
             && self.shroud.is_empty()
             && self.hub.is_empty()
+            && self.centerline.is_empty()
             && self.hub_cut.is_empty()
     }
 }
@@ -642,6 +864,11 @@ pub struct Design {
     /// (Gülich 2020, §7.5).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub impeller: String,
+    #[serde(
+        default,
+        skip_serializing_if = "hm_geometry::blade_setup::BladeSetup::is_default"
+    )]
+    pub blade_setup: hm_geometry::blade_setup::BladeSetup,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -757,6 +984,7 @@ impl Project {
                 method: String::new(),
                 beta_abscissa: String::new(),
                 impeller: String::new(),
+                blade_setup: Default::default(),
             },
             operating: Operating {
                 q: "120 m3/h".to_string(),
@@ -772,6 +1000,11 @@ impl Project {
             suction: None,
             casing: None,
             meridian: None,
+            blade_sections: None,
+            blade_edges: None,
+            impeller_material: None,
+            material_profiles: None,
+            viewer: None,
             params: BTreeMap::new(),
         }
     }
@@ -878,7 +1111,9 @@ impl Project {
                     "HM-PROJ-034",
                     format!("[design] `impeller` debe ser radial o semi_axial: {impeller}"),
                 )
-                .with_hint("Vacío: radial, el diseño de siempre; semi_axial pide nq > 40."),
+                .with_hint(
+                    "Vacío: radial. Usa semi_axial para dimensionar un rodete de flujo mixto.",
+                ),
             );
         }
 
@@ -1109,6 +1344,40 @@ fn check_meridian(diagnostics: &mut Diagnostics, meridian: &Meridian) {
         && let Err(text) = non_negative_length(diameter)
     {
         problem("hub_diameter".to_string(), text);
+    }
+    let axial = meridian.axial_length.trim();
+    if !axial.is_empty()
+        && let Err(text) = positive_value(axial, "m")
+    {
+        problem("axial_length".to_string(), text);
+    }
+    if meridian.centerline.enabled {
+        for (field, value) in [
+            ("offset_z", &meridian.centerline.offset_z),
+            ("offset_r", &meridian.centerline.offset_r),
+        ] {
+            if !value.trim().is_empty()
+                && let Err(error) = length_value(value)
+            {
+                problem(format!("centerline.{field}"), error);
+            }
+        }
+        for (station, value) in [25, 50, 75]
+            .into_iter()
+            .zip(&meridian.centerline.area_percent)
+        {
+            let value = value.trim();
+            if !value.is_empty()
+                && !value
+                    .parse::<f64>()
+                    .is_ok_and(|value| value.is_finite() && value > 0.0)
+            {
+                problem(
+                    format!("centerline.area_percent ({station} %)"),
+                    "debe ser un porcentaje positivo y finito (100 = automático)".to_string(),
+                );
+            }
+        }
     }
     for (name, text) in [
         ("edge_shroud", meridian.edge_shroud.trim()),

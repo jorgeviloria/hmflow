@@ -27,7 +27,7 @@ pub use convert::{
     Decode, MANUAL_PARAMS, MAX_COUNT, ManualDefaults, ManualParam, case_from_project, casing_fit,
     design_params,
 };
-pub use dispatch::analyze;
+pub use dispatch::{analyze, analyze_with_meridian};
 pub use editor::{
     DesignEdits, EditorError, Opened, design_edits, edited_options, open_project, reselect_design,
     reselected_options, update_design, update_point,

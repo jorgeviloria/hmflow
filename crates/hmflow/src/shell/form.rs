@@ -19,10 +19,14 @@ pub(crate) fn show_panel(app: &mut App, ui: &mut egui::Ui, view: egui::Rect) {
         return;
     }
     let height = (view.height() - 26.0).clamp(440.0, 600.0);
-    let rect = egui::Rect::from_min_size(
-        pos2(view.left() + 12.0, view.top() + 14.0),
-        vec2(PANEL_WIDTH, height),
-    );
+    let rect = if app.state.project.is_none() {
+        egui::Rect::from_center_size(view.center(), vec2(PANEL_WIDTH, height))
+    } else {
+        egui::Rect::from_min_size(
+            pos2(view.left() + 12.0, view.top() + 14.0),
+            vec2(PANEL_WIDTH, height),
+        )
+    };
     let errors = app.state.form_errors.clone();
     let mut generate = false;
     let mut cancel = false;

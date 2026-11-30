@@ -58,6 +58,7 @@ fn schema_3_migrates_without_touching_anything_else() {
 fn edits_round_trip_and_empty_fields_stay_out() {
     let project = with(Meridian {
         hub_diameter: "0 mm".into(),
+        axial_length: "40 mm".into(),
         edge_shroud: "0.2".into(),
         edge_hub: "0.35".into(),
         edge: MeridianEdge {
@@ -80,6 +81,7 @@ fn edits_round_trip_and_empty_fields_stay_out() {
     });
     let text = project.to_toml().unwrap();
     assert!(text.contains("hub_diameter = \"0 mm\""), "{text}");
+    assert!(text.contains("axial_length = \"40 mm\""), "{text}");
     assert!(text.contains("edge_shroud = \"0.2\""), "{text}");
     assert!(text.contains("edge_hub = \"0.35\""), "{text}");
     assert!(text.contains("[meridian.edge]"), "{text}");
@@ -211,6 +213,18 @@ fn the_hub_diameter_and_the_edge_positions_are_checked() {
             ..Meridian::default()
         };
         assert_eq!(bad(meridian, "hub_diameter"), !ok, "{text}");
+    }
+    for (text, ok) in [
+        ("40 mm", true),
+        ("0 mm", false),
+        ("-10 mm", false),
+        ("abc", false),
+    ] {
+        let meridian = Meridian {
+            axial_length: text.into(),
+            ..Meridian::default()
+        };
+        assert_eq!(bad(meridian, "axial_length"), !ok, "{text}");
     }
     for (text, ok) in [
         ("0", true),

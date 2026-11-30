@@ -50,7 +50,7 @@ pub(crate) const DARK: Tokens = Tokens {
 };
 
 pub(crate) const LIGHT: Tokens = Tokens {
-    app_bar: Color32::from_rgb(28, 34, 40),
+    app_bar: Color32::from_rgb(248, 250, 252),
     background: Color32::from_rgb(244, 245, 246),
     panel: Color32::from_rgb(255, 255, 255),
     panel_alt: Color32::from_rgb(249, 250, 251),
@@ -58,7 +58,7 @@ pub(crate) const LIGHT: Tokens = Tokens {
     border: Color32::from_rgb(215, 220, 225),
     text: Color32::from_rgb(30, 35, 40),
     text_weak: Color32::from_rgb(92, 100, 108),
-    text_on_dark: Color32::from_rgb(236, 239, 242),
+    text_on_dark: Color32::from_rgb(30, 35, 40),
     accent: Color32::from_rgb(15, 94, 107),
     accent_soft: Color32::from_rgb(200, 226, 230),
     copper: Color32::from_rgb(166, 90, 36),

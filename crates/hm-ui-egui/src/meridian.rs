@@ -1561,6 +1561,9 @@ fn edited_note(edits: &MeridianEdits) -> String {
     if edits.hub_diameter.is_some() {
         names.push("dH".to_string());
     }
+    if edits.axial_length.is_some() {
+        names.push("zE".to_string());
+    }
     if edits.edge_shroud.is_some()
         || edits.edge_hub.is_some()
         || !edits.edge.is_default()

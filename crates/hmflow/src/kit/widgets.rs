@@ -17,7 +17,32 @@ pub(crate) fn shadow(ui: &egui::Ui, rect: egui::Rect, radius: f32) {
     ui.painter().add(shadow.as_shape(rect, radius));
 }
 
+#[derive(Clone, Default)]
+struct Occluders(Vec<egui::Rect>);
+
+fn occluders_id() -> egui::Id {
+    egui::Id::unique("hmflow_viewport_occluders")
+}
+
+pub(crate) fn begin_viewport_frame(ctx: &egui::Context) -> Vec<egui::Rect> {
+    let prev = ctx
+        .data(|d| d.get_temp::<Occluders>(occluders_id()))
+        .map(|o| o.0)
+        .unwrap_or_default();
+    ctx.data_mut(|d| d.insert_temp(occluders_id(), Occluders::default()));
+    prev
+}
+
+pub(crate) fn register_occluder(ctx: &egui::Context, rect: egui::Rect) {
+    ctx.data_mut(|d| {
+        let mut list = d.get_temp::<Occluders>(occluders_id()).unwrap_or_default();
+        list.0.push(rect);
+        d.insert_temp(occluders_id(), list);
+    });
+}
+
 pub(crate) fn card(ui: &mut egui::Ui, rect: egui::Rect, add: impl FnOnce(&mut egui::Ui)) {
+    register_occluder(ui.ctx(), rect);
     let t = tokens::of(ui.ctx());
     shadow(ui, rect, tokens::RADIUS);
     ui.painter().rect(
@@ -37,6 +62,7 @@ pub(crate) fn card(ui: &mut egui::Ui, rect: egui::Rect, add: impl FnOnce(&mut eg
 }
 
 pub(crate) fn floating(ui: &mut egui::Ui, rect: egui::Rect, add: impl FnOnce(&mut egui::Ui)) {
+    register_occluder(ui.ctx(), rect);
     let t = tokens::of(ui.ctx());
     shadow(ui, rect, 8.0);
     ui.painter().rect(

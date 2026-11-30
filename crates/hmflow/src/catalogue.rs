@@ -110,24 +110,7 @@ pub(crate) fn panels(tab: Tab) -> &'static [Panel] {
     match tab {
         Tab::Punto => &[
             Panel {
-                title: "Proyecto",
-                buttons: &[
-                    RibbonButton {
-                        icon: i::FILE_PLUS,
-                        label: "Nuevo",
-                    },
-                    RibbonButton {
-                        icon: i::FOLDER_OPEN,
-                        label: "Abrir",
-                    },
-                    RibbonButton {
-                        icon: i::FLOPPY_DISK,
-                        label: "Guardar",
-                    },
-                ],
-            },
-            Panel {
-                title: "Diseño",
+                title: "Operación",
                 buttons: &[
                     RibbonButton {
                         icon: i::GAUGE,
@@ -138,15 +121,6 @@ pub(crate) fn panels(tab: Tab) -> &'static [Panel] {
                         label: "Fluido",
                     },
                     RibbonButton {
-                        icon: i::PLAY,
-                        label: "Generar",
-                    },
-                ],
-            },
-            Panel {
-                title: "Automáticos",
-                buttons: &[
-                    RibbonButton {
                         icon: i::ARROW_CLOCKWISE,
                         label: "Recalcular",
                     },
@@ -156,32 +130,85 @@ pub(crate) fn panels(tab: Tab) -> &'static [Panel] {
                     },
                 ],
             },
+            Panel {
+                title: "Análisis",
+                buttons: &[
+                    RibbonButton {
+                        icon: i::CHART_LINE,
+                        label: "Curvas",
+                    },
+                    RibbonButton {
+                        icon: i::WARNING,
+                        label: "Diagnósticos",
+                    },
+                    RibbonButton {
+                        icon: i::LIST_BULLETS,
+                        label: "Resumen",
+                    },
+                    RibbonButton {
+                        icon: i::FILE_TEXT,
+                        label: "Informe",
+                    },
+                ],
+            },
         ],
-        Tab::Rodete => &[Panel {
-            title: "Rodete",
-            buttons: &[
-                RibbonButton {
-                    icon: i::CIRCLE,
-                    label: "Diámetros",
-                },
-                RibbonButton {
-                    icon: i::WAVE_SINE,
-                    label: "Álabes",
-                },
-                RibbonButton {
-                    icon: i::BEZIER_CURVE,
-                    label: "Meridiano",
-                },
-                RibbonButton {
-                    icon: i::PENCIL,
-                    label: "Editar meridiano",
-                },
-                RibbonButton {
-                    icon: i::COMPASS,
-                    label: "Álabe β(r)",
-                },
-            ],
-        }],
+        Tab::Rodete => &[
+            Panel {
+                title: "Meridiano y Cotas",
+                buttons: &[
+                    RibbonButton {
+                        icon: i::PENCIL,
+                        label: "Editar meridiano",
+                    },
+                    RibbonButton {
+                        icon: i::CIRCLE,
+                        label: "Diámetros",
+                    },
+                    RibbonButton {
+                        icon: i::DROP,
+                        label: "Aspiración",
+                    },
+                    RibbonButton {
+                        icon: i::WAVE_SINE,
+                        label: "Álabes",
+                    },
+                ],
+            },
+            Panel {
+                title: "Álabe",
+                buttons: &[
+                    RibbonButton {
+                        icon: i::SLIDERS_HORIZONTAL,
+                        label: "Propiedades",
+                    },
+                    RibbonButton {
+                        icon: i::COMPASS,
+                        label: "Líneas medias",
+                    },
+                    RibbonButton {
+                        icon: i::BEZIER_CURVE,
+                        label: "Perfiles",
+                    },
+                    RibbonButton {
+                        icon: i::GAUGE,
+                        label: "Flujo 2D",
+                    },
+                ],
+            },
+            Panel {
+                title: "Sólido y CAD",
+                buttons: &[
+                    RibbonButton {
+                        icon: i::CUBE,
+                        label: "Material",
+                    },
+                    RibbonButton {
+                        icon: i::EXPORT,
+                        label: "Exportar STEP…",
+                    },
+                ],
+            },
+        ],
         Tab::Voluta => &[Panel {
             title: "Voluta",
             buttons: &[

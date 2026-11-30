@@ -9,7 +9,8 @@ use std::collections::BTreeMap;
 use hm_formula::Registry;
 use hm_units::{Quantity, Unit, parse_unit};
 
-use crate::{DesignError, DesignInput, DesignResult, InletSpan};
+use crate::meridian::{ChannelStation, MeridionalModel, meridional_model};
+use crate::{DesignError, DesignInput, DesignResult};
 
 /// Incidencia del álabe a la entrada, en grados: centro del intervalo
 /// 0..4° de Gülich 2020, p. 411, para rodetes sin exigencia especial de
@@ -72,22 +73,75 @@ pub struct BladePoint {
 pub enum Fiber {
     /// Tapa trasera.
     Hub,
-    /// Línea media del canal: el punto medio entre tapa y cubo.
+    /// Un cuarto del caudal acumulado desde el cubo.
+    Quarter,
+    /// Línea que divide en dos el caudal del canal.
     Mean,
+    /// Tres cuartos del caudal acumulado desde el cubo.
+    ThreeQuarter,
     /// Tapa delantera.
     Shroud,
 }
 
 impl Fiber {
-    /// Nombre en el informe: `hub`, `mean` o `shroud`.
+    /// Orden de las secciones desde el cubo hasta la tapa.
+    pub const SECTIONS: [Self; 5] = [
+        Self::Hub,
+        Self::Quarter,
+        Self::Mean,
+        Self::ThreeQuarter,
+        Self::Shroud,
+    ];
+
+    /// Índice dentro de las cinco secciones.
+    #[must_use]
+    pub const fn section_index(self) -> usize {
+        match self {
+            Self::Hub => 0,
+            Self::Quarter => 1,
+            Self::Mean => 2,
+            Self::ThreeQuarter => 3,
+            Self::Shroud => 4,
+        }
+    }
+
+    /// Posición geométrica (z, r) en mm, por fracción de la cuerda transversal.
+    /// Para las líneas de diseño 3D se usa el reparto de caudal meridional.
+    #[must_use]
+    pub fn point_in(self, station: &ChannelStation) -> [f64; 2] {
+        match self {
+            Self::Hub => station.hub_point,
+            Self::Mean => [station.z, station.r],
+            Self::Shroud => station.shroud_point,
+            Self::Quarter | Self::ThreeQuarter => {
+                let fraction = self.section_index() as f64 / 4.0;
+                std::array::from_fn(|i| {
+                    station.hub_point[i]
+                        + (station.shroud_point[i] - station.hub_point[i]) * fraction
+                })
+            }
+        }
+    }
+
+    /// Nombre en el informe.
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
             Self::Hub => "hub",
+            Self::Quarter => "span_25",
             Self::Mean => "mean",
+            Self::ThreeQuarter => "span_75",
             Self::Shroud => "shroud",
         }
     }
+}
+
+/// Posición del ataque y envolvimiento de una sección de álabe, en grados.
+/// Un campo vacío se resuelve automáticamente.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct BladeSectionAngles {
+    pub leading_deg: Option<f64>,
+    pub wrap_deg: Option<f64>,
 }
 
 /// Abscisa sobre la que se reparte β del borde de ataque al de salida.
@@ -126,7 +180,7 @@ pub struct ConformalPoint {
     pub m: f64,
     /// Ángulo del álabe con la dirección periférica, rad.
     pub beta: f64,
-    /// Abscisa conforme t, rad: el envolvimiento desde el borde de ataque.
+    /// Abscisa conforme t, rad: posición angular en el rodete.
     pub theta: f64,
     /// Espesor normal a la línea media, m. [`conformal_camber`] lo deja en 0:
     /// el metal lo pone [`assign_fiber_thickness`].
@@ -138,7 +192,7 @@ pub struct ConformalPoint {
 pub struct FiberCamber {
     pub fiber: Fiber,
     pub points: Vec<ConformalPoint>,
-    /// θ en el borde de salida, rad.
+    /// Diferencia angular entre ataque y salida, rad.
     pub wrap_angle: f64,
     /// Z·Δθ/(2π): cuántos pasos angulares cubre la fibra.
     pub overlap: f64,
@@ -151,13 +205,82 @@ pub struct FiberCamber {
 pub struct ImpellerGeometry {
     /// Ángulo del álabe a la entrada, rad.
     pub beta1b: f64,
-    /// Ángulo de envolvimiento total, rad.
+    /// Envolvimiento de la línea radial, rad: θ de salida menos θ de entrada
+    /// de [`Self::blade`]. Con fibras no es el de cubo, media ni tapa.
     pub wrap_angle: f64,
     /// Línea media de la entrada (r1) a la salida (r2).
     pub blade: Vec<BladePoint>,
-    /// Fibras en el plano conforme. Vacío con nq ≤ 40: ahí el diseño es el
+    /// Fibras en el plano conforme. Vacío en la forma 2D: ahí el diseño es el
     /// álabe cilíndrico de [`Self::blade`].
     pub fibers: Vec<FiberCamber>,
+    /// Spans completos (2..=9 en 3D) con curvatura conforme `κ_tm`, detección
+    /// de inflexiones y avisos del motor de líneas medias.
+    pub spans: Vec<crate::meanline::SpanCamber>,
+    /// Curva plana 2D (`Free2d`, `CircularArc2d`, `LogSpiral2d`) cuando aplica.
+    pub plan_curve_2d: Option<crate::meanline::PlanCurve2d>,
+    /// Proyección axial del álabe 2D sobre las líneas de corriente reales del
+    /// meridiano (`θ(r(s))` cubriendo `[r_min, r_max]`).
+    pub projected_2d_spans: Vec<crate::meanline::SpanCamber>,
+    /// Flujo por área efectiva, como referencia para la forma 3D.
+    pub meridional_flow: Option<crate::meridional_flow::MeridionalFlow>,
+    /// Flujo potencial que define las fibras de la forma 3D y sus triángulos.
+    pub potential_meridional_flow:
+        Option<Result<crate::meridional_flow::MeridionalFlow, DesignError>>,
+}
+
+impl ImpellerGeometry {
+    /// Flujo que se usó para construir las fibras y se debe usar para tender la malla.
+    pub fn blade_meridional_flow(&self) -> Option<&crate::meridional_flow::MeridionalFlow> {
+        self.potential_meridional_flow
+            .as_ref()
+            .and_then(|potential| potential.as_ref().ok())
+            .or(self.meridional_flow.as_ref())
+    }
+
+    /// Ángulo de envolvimiento efectivo del álabe, en radianes:
+    /// en 3D corresponde al span medio; en 2D coincide con `wrap_angle` (referencia radial).
+    #[must_use]
+    pub fn effective_wrap_angle(&self) -> f64 {
+        if !self.spans.is_empty() {
+            self.spans[self.spans.len() / 2].wrap_angle
+        } else if let Some(mean) = self.fibers.iter().find(|f| f.fiber == Fiber::Mean) {
+            mean.wrap_angle
+        } else {
+            self.wrap_angle
+        }
+    }
+
+    /// Intervalo `[min, max]` de ángulo de envolvimiento entre cubo y tapa, en radianes.
+    #[must_use]
+    pub fn effective_wrap_range(&self) -> [f64; 2] {
+        if !self.spans.is_empty() {
+            let lo = self
+                .spans
+                .iter()
+                .map(|s| s.wrap_angle)
+                .fold(f64::INFINITY, f64::min);
+            let hi = self
+                .spans
+                .iter()
+                .map(|s| s.wrap_angle)
+                .fold(f64::NEG_INFINITY, f64::max);
+            [lo, hi]
+        } else if !self.fibers.is_empty() {
+            let lo = self
+                .fibers
+                .iter()
+                .map(|f| f.wrap_angle)
+                .fold(f64::INFINITY, f64::min);
+            let hi = self
+                .fibers
+                .iter()
+                .map(|f| f.wrap_angle)
+                .fold(f64::NEG_INFINITY, f64::max);
+            [lo, hi]
+        } else {
+            [self.wrap_angle, self.wrap_angle]
+        }
+    }
 }
 
 /// Salida de la voluta: lengua y difusor hasta la tubuladura.
@@ -216,6 +339,24 @@ pub fn blade_length(points: &[BladePoint]) -> f64 {
             radial.hypot(mean_radius * (pair[1].theta - pair[0].theta))
         })
         .sum()
+}
+
+/// Desarrollo acumulado a partir de posiciones `[z, r, θ]` en una fibra.
+pub fn developed_chord(points: impl IntoIterator<Item = [f64; 3]>) -> Vec<f64> {
+    let mut previous: Option<[f64; 3]> = None;
+    let mut length = 0.0;
+    points
+        .into_iter()
+        .map(|point| {
+            if let Some([z, r, theta]) = previous {
+                let meridian = (point[0] - z).hypot(point[1] - r);
+                let tangent = 0.5 * (point[1] + r) * (point[2] - theta);
+                length += meridian.hypot(tangent);
+            }
+            previous = Some(point);
+            length
+        })
+        .collect()
 }
 
 /// Arco meridional y ordenada conforme m = ∫ dM/r acumulados desde el borde
@@ -362,26 +503,156 @@ pub fn chord_thickness(leading: f64, trailing: f64, fraction: f64) -> f64 {
     trailing + (leading - trailing) * (1.0 - chord).sqrt()
 }
 
-/// Pone [`chord_thickness`] en cada punto. La fracción es el desarrollo
-/// acumulado partido por la longitud de la línea, el mismo tramo que
-/// [`blade_length`]; por eso la cuerda de un punto coincide con la longitud
-/// del trozo que acaba en él.
-fn assign_blade_thickness(points: &mut [BladePoint], leading: f64, trailing: f64) {
+/// Espesor de cuerpo efectivo en la cuerda relativa `fraction ∈ [0, 1]`, en metros.
+///
+/// Resuelve la doble reducción en el borde de salida: cuando `blade_edges.trailing`
+/// lleva limado (`FiledSuction` / `FiledPressure`), el cuerpo mantiene el espesor
+/// `leading` (`e_body`) hasta el TE para que el perfilado aplique `end_fraction`
+/// exactamente una sola vez (`end_fraction · e_body`, nunca `0.25 · e_nom`).
+#[must_use]
+pub fn body_thickness_at(
+    selection: &crate::DesignSelection,
+    leading: f64,
+    trailing: f64,
+    fraction: f64,
+) -> f64 {
+    let trailing_body = if selection.blade_edges.trailing.shape.filed() {
+        leading
+    } else {
+        trailing
+    };
+    if let Some(law) = selection.thickness_law {
+        law.eval(leading, trailing_body, fraction)
+    } else if selection.blade_edges.trailing.shape.filed() {
+        leading
+    } else {
+        chord_thickness(leading, trailing, fraction)
+    }
+}
+
+/// Espesor de cuerpo y su derivada `(e(s), de/ds)` en `fraction ∈ [0, 1]`.
+#[must_use]
+pub fn body_thickness_with_deriv(
+    selection: &crate::DesignSelection,
+    leading: f64,
+    trailing: f64,
+    fraction: f64,
+) -> (f64, f64) {
+    let trailing_body = if selection.blade_edges.trailing.shape.filed() {
+        leading
+    } else {
+        trailing
+    };
+    if let Some(law) = selection.thickness_law {
+        law.eval_with_deriv(leading, trailing_body, fraction)
+    } else if selection.blade_edges.trailing.shape.filed() {
+        (leading, 0.0)
+    } else {
+        let s = fraction.clamp(0.0, 1.0);
+        let e = chord_thickness(leading, trailing, s);
+        let dedx = if s < 1.0 - 1.0e-12 {
+            -0.5 * (leading - trailing) / (1.0 - s).sqrt()
+        } else {
+            f64::NEG_INFINITY
+        };
+        (e, dedx)
+    }
+}
+
+/// Normal analítica unitaria para aplicar el espesor sobre la superficie media en
+/// coordenadas cartesianas `(x, y, z)` con `x = r cos θ`, `y = r sin θ` y `z` axial.
+///
+/// - `meridian_unit = [dz/dM, dr/dM]` es la tangente meridional unitaria local.
+/// - `beta` es el ángulo analítico del álabe respecto a la dirección periférica.
+/// - `span_tangent_xyz` es `∂P/∂s` (de cubo a tapa) para `PerpendicularToSurface`.
+#[must_use]
+pub fn analytic_thickness_normal(
+    direction: crate::ThicknessDirection,
+    theta: f64,
+    beta: f64,
+    meridian_unit: [f64; 2],
+    span_tangent_xyz: Option<[f64; 3]>,
+) -> [f64; 3] {
+    let (sin_t, cos_t) = theta.sin_cos();
+    let (sin_b, cos_b) = beta.sin_cos();
+    let e_m = [
+        cos_t * meridian_unit[1],
+        sin_t * meridian_unit[1],
+        meridian_unit[0],
+    ];
+    let e_theta = [-sin_t, cos_t, 0.0];
+    // Normal analítica en el plano tangente de la superficie de corriente S1:
+    // t = sin(β)·e_m + cos(β)·e_theta => n_s1 = cos(β)·e_m - sin(β)·e_theta.
+    let n_s1 = [
+        cos_b * e_m[0] - sin_b * e_theta[0],
+        cos_b * e_m[1] - sin_b * e_theta[1],
+        cos_b * e_m[2] - sin_b * e_theta[2],
+    ];
+    let normalize = |v: [f64; 3]| -> Option<[f64; 3]> {
+        let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        (len.is_finite() && len > 1.0e-12).then_some([v[0] / len, v[1] / len, v[2] / len])
+    };
+    let n_s1 = normalize(n_s1).unwrap_or([-e_theta[0], -e_theta[1], -e_theta[2]]);
+    match direction {
+        crate::ThicknessDirection::PerpendicularToMeanLine => n_s1,
+        crate::ThicknessDirection::Tangential => {
+            let dot = n_s1[0] * e_theta[0] + n_s1[1] * e_theta[1] + n_s1[2] * e_theta[2];
+            let sign = if dot >= 0.0 { 1.0 } else { -1.0 };
+            [sign * e_theta[0], sign * e_theta[1], sign * e_theta[2]]
+        }
+        crate::ThicknessDirection::PerpendicularToSurface => {
+            let Some(v_s) = span_tangent_xyz else {
+                return n_s1;
+            };
+            let t_chord = [
+                sin_b * e_m[0] + cos_b * e_theta[0],
+                sin_b * e_m[1] + cos_b * e_theta[1],
+                sin_b * e_m[2] + cos_b * e_theta[2],
+            ];
+            let cross = [
+                v_s[1] * t_chord[2] - v_s[2] * t_chord[1],
+                v_s[2] * t_chord[0] - v_s[0] * t_chord[2],
+                v_s[0] * t_chord[1] - v_s[1] * t_chord[0],
+            ];
+            let Some(mut n3) = normalize(cross) else {
+                return n_s1;
+            };
+            let dot = n3[0] * n_s1[0] + n3[1] * n_s1[1] + n3[2] * n_s1[2];
+            if dot < 0.0 {
+                n3 = [-n3[0], -n3[1], -n3[2]];
+            }
+            n3
+        }
+    }
+}
+
+/// Pone la ley de espesor de cuerpo en cada punto 2D.
+fn assign_blade_thickness(
+    points: &mut [BladePoint],
+    selection: &crate::DesignSelection,
+    leading: f64,
+    trailing: f64,
+) {
     let total = blade_length(points);
     for index in 0..points.len() {
         let covered = blade_length(&points[..=index]);
         let fraction = if total > 0.0 { covered / total } else { 0.0 };
-        points[index].thickness = chord_thickness(leading, trailing, fraction);
+        points[index].thickness = body_thickness_at(selection, leading, trailing, fraction);
     }
 }
 
 /// Como [`assign_blade_thickness`], con el desarrollo de [`conformal_length`].
-fn assign_fiber_thickness(points: &mut [ConformalPoint], leading: f64, trailing: f64) {
+fn assign_fiber_thickness(
+    points: &mut [ConformalPoint],
+    selection: &crate::DesignSelection,
+    leading: f64,
+    trailing: f64,
+) {
     let total = conformal_length(points);
     for index in 0..points.len() {
         let covered = conformal_length(&points[..=index]);
         let fraction = if total > 0.0 { covered / total } else { 0.0 };
-        points[index].thickness = chord_thickness(leading, trailing, fraction);
+        points[index].thickness = body_thickness_at(selection, leading, trailing, fraction);
     }
 }
 
@@ -425,25 +696,6 @@ pub fn beta_hold_fraction(fraction: f64, hold: (f64, f64)) -> f64 {
     } else {
         (fraction - lead) / span
     }
-}
-
-/// Ángulo del metal donde nace la fibra, en rad.
-///
-/// El triángulo de entrada se evalúa en el plano del ojo; el LE inclinado por
-/// momento estático S atrasa el nacimiento del cubo y, en menor medida, el de
-/// la media. Si el metal arranca en `r_le`, `u = ω·r_le` y con el mismo
-/// `τ·cm` del triángulo la tangente del flujo escala con 1/r:
-/// `tan β_f(r_le) = tan β_f · r_ojo / r_le`. La tapa nace en `d1/2`: coincide
-/// con su triángulo y el ángulo no se mueve. Simplificación de primer corte:
-/// τ no se re-itera con el β nuevo, como tampoco se redistribuye cm por el
-/// anular; los dos son de segunda corrección.
-#[must_use]
-pub fn beta_at_leading_edge(inlet: &InletSpan, omega: f64, r_le: f64) -> f64 {
-    if inlet.radius <= 0.0 || omega * r_le <= 0.0 || !inlet.beta_f.is_finite() {
-        return inlet.beta_b;
-    }
-    let flow = (inlet.beta_f.tan() * (inlet.radius / r_le)).atan();
-    flow + inlet.incidence
 }
 
 /// Línea media de un álabe cilíndrico de r1 a r2 con β lineal en r y la
@@ -527,57 +779,40 @@ pub fn camber_line_shaped(
     points
 }
 
-/// Fibras de cubo, media y tapa. El cubo se omite si llega al eje: ahí el
-/// plano conforme no está definido. La media es la del canal, el punto medio
-/// entre las dos tapas, no la fibra que parte el área del ojo. Cada fibra
-/// lleva su desviación de β: la suya o, sin ella, la de la media. El β1 se
-/// evalúa con u en el radio donde nace el metal ([`beta_at_leading_edge`]).
-fn fiber_cambers(result: &DesignResult) -> Result<Vec<FiberCamber>, DesignError> {
-    let channel = crate::meridian::meridional_model(result)?.channel();
-    if channel.len() < 2 {
-        return Err(DesignError::Input(
-            "el meridiano no deja una fibra entre los dos bordes".to_string(),
-        ));
-    }
+/// Fibras sobre las líneas de corriente del canal. El cubo se omite si llega
+/// al eje, donde el plano conforme no está definido. La fibra media divide
+/// el caudal interno en dos. Cada fibra lleva su desviación de β y usa el
+/// triángulo local de ataque para calcular β₁.
+fn fiber_cambers(
+    result: &DesignResult,
+    blade_meridian: &crate::meridian::BladeMeridian<'_>,
+    flow: &crate::meridional_flow::MeridionalFlow,
+) -> Result<Vec<FiberCamber>, DesignError> {
     let blades = f64::from(result.selection.blade_count);
-    let omega = 2.0 * result.u2.si / result.d2.si;
-    let spans = [
+    let selection = &result.selection;
+    let angles = selection.blade_sections.unwrap_or_default();
+    let default_fibers = [Fiber::Hub, Fiber::Mean, Fiber::Shroud];
+    let sections: &[Fiber] = if selection.blade_sections.is_some() {
+        &Fiber::SECTIONS
+    } else {
+        &default_fibers
+    };
+    let anchors = [
         (
-            Fiber::Hub,
-            &result.inlet_hub,
-            result.outlet_hub.beta_b,
-            result.inlet_hub.thickness,
-            result.outlet_hub.thickness,
+            selection.blade_bow_hub_deg,
             "beta_bow1_hub_deg",
             "beta_bow2_hub_deg",
         ),
+        (selection.blade_bow_deg, "beta_bow1_deg", "beta_bow2_deg"),
         (
-            Fiber::Mean,
-            &result.inlet_mean,
-            result.outlet_mean.beta_b,
-            result.inlet_mean.thickness,
-            result.outlet_mean.thickness,
-            "beta_bow1_deg",
-            "beta_bow2_deg",
-        ),
-        (
-            Fiber::Shroud,
-            &result.inlet_shroud,
-            result.outlet_shroud.beta_b,
-            result.inlet_shroud.thickness,
-            result.outlet_shroud.thickness,
+            selection.blade_bow_shroud_deg,
             "beta_bow1_shroud_deg",
             "beta_bow2_shroud_deg",
         ),
     ];
-    // Dos pasadas: primero la curva base y su envoltura natural de cada
-    // fibra; después el envoltorio común. Gülich 2020, §7.2.2.2 paso 7, como
-    // lo aplicaba el proyecto anterior (`turbopump`, `WrapMode::Common`): las
-    // tres fibras comparten la envoltura media natural y la curva interior de
-    // cada una se mueve con un bulto 16·f²(1−f)² que vale 0 en los bordes.
-    // β1 y β2 no se tocan; el LE y el TE dejan de ir tangencialmente torcidos.
     struct FiberPlan {
         fiber: Fiber,
+        angles: BladeSectionAngles,
         meridional: Vec<(f64, f64)>,
         ordinates: Vec<(f64, f64)>,
         factors: Vec<f64>,
@@ -589,21 +824,28 @@ fn fiber_cambers(result: &DesignResult) -> Result<Vec<FiberCamber>, DesignError>
         first: &'static str,
         second: &'static str,
     }
-    let mut plans: Vec<FiberPlan> = Vec::with_capacity(spans.len());
-    for (fiber, inlet, beta2, leading, trailing, first, second) in spans {
-        let meridional: Vec<(f64, f64)> = channel
-            .iter()
+    let mut plans: Vec<FiberPlan> = Vec::with_capacity(sections.len());
+    for &fiber in sections {
+        let index = fiber.section_index();
+        let section = angles[index];
+        if section.leading_deg.is_some_and(|angle| !angle.is_finite())
+            || section
+                .wrap_deg
+                .is_some_and(|angle| !angle.is_finite() || angle <= 0.0)
+        {
+            return Err(DesignError::Input(format!(
+                "la sección {} requiere ángulos finitos y un envolvimiento positivo",
+                fiber.name()
+            )));
+        }
+        let meridional: Vec<(f64, f64)> = (0..blade_meridian.stations.len())
             .map(|station| {
-                let [z_mm, r_mm] = match fiber {
-                    Fiber::Hub => station.hub_point,
-                    Fiber::Mean => [station.z, station.r],
-                    Fiber::Shroud => station.shroud_point,
-                };
+                let [z_mm, r_mm] = flow.point(blade_meridian, station, index as f64 / 4.0);
                 (r_mm / 1000.0, z_mm / 1000.0)
             })
             .collect();
         if meridional.iter().any(|(r, _)| *r <= CONFORMAL_MIN_RADIUS) {
-            if fiber == Fiber::Hub {
+            if fiber == Fiber::Hub && section == BladeSectionAngles::default() {
                 continue;
             }
             return Err(DesignError::Input(format!(
@@ -611,9 +853,26 @@ fn fiber_cambers(result: &DesignResult) -> Result<Vec<FiberCamber>, DesignError>
                 fiber.name()
             )));
         }
-        // El metal del LE inclinado nace más tarde que el plano del ojo: β1
-        // se evalúa con u en el radio real de nacimiento, no en el del triángulo.
-        let beta1 = beta_at_leading_edge(inlet, omega, meridional.first().unwrap_or(&(0.0, 0.0)).0);
+        let triangles = flow.triangles(fiber).ok_or_else(|| {
+            DesignError::Input(format!("falta el triángulo de la fibra {}", fiber.name()))
+        })?;
+        let (bow_a, first, second) = anchors[index / 2];
+        let (bow_b, _, _) = anchors[index.div_ceil(2)];
+        let lerp = |a, b| a + (b - a) * (index % 2) as f64 * 0.5;
+        let beta1 = triangles.inlet.beta_blade;
+        let beta2 = triangles.outlet.beta_blade;
+        for (edge, beta) in [("ataque", beta1), ("salida", beta2)] {
+            if !(BLADE_BETA_MIN_DEG.to_radians()..std::f64::consts::FRAC_PI_2).contains(&beta) {
+                return Err(DesignError::Input(format!(
+                    "el β de {edge} de la fibra {} es {:.1}°. Debe estar entre {BLADE_BETA_MIN_DEG}° y 90°",
+                    fiber.name(),
+                    beta.to_degrees()
+                )));
+            }
+        }
+        let leading = triangles.inlet.thickness_m;
+        let trailing = triangles.outlet.thickness_m;
+        let bow = (lerp(bow_a.0, bow_b.0), lerp(bow_a.1, bow_b.1));
         let ordinates = meridional_ordinates(&meridional);
         let total = ordinates.last().map_or(0.0, |(arc, _)| *arc);
         if total <= 0.0 {
@@ -622,12 +881,7 @@ fn fiber_cambers(result: &DesignResult) -> Result<Vec<FiberCamber>, DesignError>
                 fiber.name()
             )));
         }
-        let bow = match fiber {
-            Fiber::Hub => result.selection.blade_bow_hub_deg,
-            Fiber::Mean => result.selection.blade_bow_deg,
-            Fiber::Shroud => result.selection.blade_bow_shroud_deg,
-        };
-        // El mismo tramo plano y la misma abscisa en las tres fibras.
+        // El mismo tramo plano y la misma abscisa en todas las fibras.
         let hold = result.selection.blade_hold;
         let fractions = abscissa_fractions(&meridional, &ordinates, result.selection.beta_abscissa);
         // La curva sin desviación sostiene el envoltorio común; la
@@ -635,7 +889,12 @@ fn fiber_cambers(result: &DesignResult) -> Result<Vec<FiberCamber>, DesignError>
         let base: Vec<f64> = fractions
             .iter()
             .map(|fraction| {
-                beta_profile(beta1, beta2, (0.0, 0.0), beta_hold_fraction(*fraction, hold))
+                beta_profile(
+                    beta1,
+                    beta2,
+                    (0.0, 0.0),
+                    beta_hold_fraction(*fraction, hold),
+                )
             })
             .collect();
         let bow_term: Vec<f64> = fractions
@@ -645,21 +904,15 @@ fn fiber_cambers(result: &DesignResult) -> Result<Vec<FiberCamber>, DesignError>
                 beta_profile(beta1, beta2, bow, held) - beta_profile(beta1, beta2, (0.0, 0.0), held)
             })
             .collect();
-        // El bulto del envoltorio común vale 0 donde la curva está plana por
-        // el tramo de borde: el hold no se rompe.
+        // La compensación arranca y termina con valor y pendiente cero
+        // en los límites del tramo activo, incluso cuando hay un tramo plano.
         let factors: Vec<f64> = fractions
             .iter()
-            .map(|fraction| {
-                let mapped = beta_hold_fraction(*fraction, hold);
-                if mapped == 0.0 || mapped == 1.0 {
-                    0.0
-                } else {
-                    wrap_bump_shape(*fraction)
-                }
-            })
+            .map(|fraction| wrap_bump_shape(beta_hold_fraction(*fraction, hold)))
             .collect();
         plans.push(FiberPlan {
             fiber,
+            angles: section,
             meridional,
             ordinates,
             factors,
@@ -696,6 +949,7 @@ fn fiber_cambers(result: &DesignResult) -> Result<Vec<FiberCamber>, DesignError>
     for plan in plans {
         let FiberPlan {
             fiber,
+            angles,
             meridional,
             ordinates,
             factors,
@@ -707,20 +961,31 @@ fn fiber_cambers(result: &DesignResult) -> Result<Vec<FiberCamber>, DesignError>
             first,
             second,
         } = plan;
-        let bump = match target {
-            // La media es la línea de diseño: su envoltura natural ES el
-            // objetivo, no se resuelve.
-            Some(t) if fiber != Fiber::Mean => {
-                wrap_bump(&meridional, &ordinates, &base, &factors, t).ok_or_else(|| {
-                    DesignError::Input(format!(
-                        "la fibra {} no alcanza la envoltura común de {:.1}°: β tendría que \
-                         salir de ({BLADE_BETA_MIN_DEG}°, 90°)",
-                        fiber.name(),
-                        t.to_degrees()
-                    ))
-                })?
-            }
-            _ => 0.0,
+        // En automático se ajusta la curva base antes de sumar el bow.
+        // Un objetivo escrito se aplica a la curva completa.
+        let manual_target = angles.wrap_deg.map(f64::to_radians);
+        let wrap_target = manual_target.or(target.filter(|_| fiber != Fiber::Mean));
+        let bump = if let Some(wrap) = wrap_target {
+            let complete: Vec<f64>;
+            let basis = if manual_target.is_some() {
+                complete = base
+                    .iter()
+                    .zip(&bow_term)
+                    .map(|(beta, bow)| beta + bow)
+                    .collect();
+                &complete
+            } else {
+                &base
+            };
+            wrap_bump(&meridional, &ordinates, basis, &factors, wrap, manual_target.is_none()).ok_or_else(|| {
+                DesignError::Input(format!(
+                    "la fibra {} no alcanza el envolvimiento de {:.1}° con β en ({BLADE_BETA_MIN_DEG}°, 90°)",
+                    fiber.name(),
+                    wrap.to_degrees()
+                ))
+            })?
+        } else {
+            0.0
         };
         let betas: Vec<f64> = base
             .iter()
@@ -760,11 +1025,19 @@ fn fiber_cambers(result: &DesignResult) -> Result<Vec<FiberCamber>, DesignError>
         // e(0) es el metal que ya entró en τ a la entrada; e(1), el del borde
         // de salida. La cuerda es el desarrollo, no el arco con el que se
         // reparte β.
-        assign_fiber_thickness(&mut points, leading, trailing);
+        assign_fiber_thickness(&mut points, selection, leading, trailing);
         let wrap_angle = points.last().map_or(0.0, |point| point.theta);
+        let length = conformal_length(&points);
+        if let Some(angle) = angles.leading_deg {
+            let phase = angle % 360.0;
+            let offset = ((phase + 180.0).rem_euclid(360.0) - 180.0).to_radians();
+            for point in &mut points {
+                point.theta += offset;
+            }
+        }
         fibers.push(FiberCamber {
             fiber,
-            length: conformal_length(&points),
+            length,
             overlap: blades * wrap_angle / (2.0 * std::f64::consts::PI),
             wrap_angle,
             points,
@@ -796,14 +1069,15 @@ fn fiber_wrap(meridional: &[(f64, f64)], ordinates: &[(f64, f64)], betas: &[f64]
 
 /// The bump `a` that gives the fiber the common wrap `target`, rad, keeping
 /// β within (5°, 90°) at every station: the wrap decreases with `a`, so the
-/// bracket is the intersection of the per-station limits and `a` comes out
-/// of a bisection. `None` if the target does not fit the bracket.
+/// bracket is the intersection of the per-station limits. The automatic wrap
+/// can take the nearest attainable value. Manual wrap must reach the target.
 fn wrap_bump(
     meridional: &[(f64, f64)],
     ordinates: &[(f64, f64)],
     base: &[f64],
     factors: &[f64],
     target: f64,
+    best_effort: bool,
 ) -> Option<f64> {
     let betas_at = |a: f64| -> Vec<f64> {
         base.iter()
@@ -811,7 +1085,7 @@ fn wrap_bump(
             .map(|(beta, factor)| beta + a * factor)
             .collect()
     };
-    let beta_min = BLADE_BETA_MIN_DEG.to_radians();
+    let beta_min = BLADE_BETA_MIN_DEG.to_radians() + 1e-12;
     let beta_max = std::f64::consts::FRAC_PI_2 - 1e-9;
     let (mut lo, mut hi) = (f64::NEG_INFINITY, f64::INFINITY);
     for (beta, factor) in base.iter().zip(factors) {
@@ -826,52 +1100,192 @@ fn wrap_bump(
     }
     // β1 y β2 están en las puntas (bulto 0): el bracket los deja fuera.
     let excess = |a: f64| fiber_wrap(meridional, ordinates, &betas_at(a)) - target;
-    if excess(lo) < 0.0 || excess(hi) > 0.0 {
-        return None;
+    let at_lo = excess(lo);
+    let at_hi = excess(hi);
+    if at_lo <= 0.0 {
+        return (at_lo == 0.0 || best_effort).then_some(lo);
     }
-    if excess(lo) == 0.0 {
-        return Some(lo);
-    }
-    if excess(hi) == 0.0 {
-        return Some(hi);
+    if at_hi >= 0.0 {
+        return (at_hi == 0.0 || best_effort).then_some(hi);
     }
     hm_math::bisect(excess, lo, hi, 1e-12, 300).ok()
 }
 
 /// Geometría del rodete y de la salida de la voluta de un diseño.
 pub fn geometry(input: &DesignInput, result: &DesignResult) -> Result<Geometry, DesignError> {
+    geometry_impl(input, result, None)
+}
+
+/// Geometría cuyas fibras del álabe siguen el meridiano efectivo del proyecto.
+pub fn geometry_with_meridian(
+    input: &DesignInput,
+    result: &DesignResult,
+    meridian: &MeridionalModel,
+) -> Result<Geometry, DesignError> {
+    geometry_impl(input, result, Some(meridian))
+}
+
+fn geometry_impl(
+    input: &DesignInput,
+    result: &DesignResult,
+    meridian: Option<&MeridionalModel>,
+) -> Result<Geometry, DesignError> {
     let registry = Registry::all();
 
     let beta1b = result.beta1b;
     let bow = result.selection.blade_bow_deg;
     let hold = result.selection.blade_hold;
     let abscissa = result.selection.beta_abscissa;
-    let mut blade = camber_line_shaped(
-        (result.d1.si / 2.0, result.d2.si / 2.0),
-        (beta1b, result.selection.beta2_deg.to_radians()),
-        (result.selection.cm0, result.cm2.si),
-        result.qth.si,
-        bow,
-        hold,
-        abscissa,
-        blade_step_count(bow, hold, abscissa),
-    );
+    let shape = result.selection.blade_shape;
+    let use_modern_2d_blade =
+        shape.is_fixed() || (shape == crate::BladeShape::Free2d && result.selection.mean_line.is_some());
+    // El perfil del borde es una ley de espesor de la malla: no cambia el
+    // muestreo con el que se integra θ.
+    let (mut blade, mut plan_curve_2d) = if use_modern_2d_blade {
+        let r1 = result.d1.si / 2.0;
+        let r2 = result.d2.si / 2.0;
+        let curve = crate::meanline::build_2d_plan_curve(result, r1, r2)?;
+        let pts = crate::meanline::sample_2d_blade_points(
+            &curve,
+            (r1, r2),
+            (result.selection.cm0, result.cm2.si),
+            result.qth.si,
+            BLADE_STEPS_SHAPED,
+        )
+        .ok_or_else(|| DesignError::Input("la curva 2D no cubre de r1 a r2".to_string()))?;
+        (pts, Some(curve))
+    } else {
+        (
+            camber_line_shaped(
+                (result.d1.si / 2.0, result.d2.si / 2.0),
+                (beta1b, result.selection.beta2_deg.to_radians()),
+                (result.selection.cm0, result.cm2.si),
+                result.qth.si,
+                bow,
+                hold,
+                abscissa,
+                blade_step_count(bow, hold, abscissa),
+            ),
+            None,
+        )
+    };
     // El álabe cilíndrico es una sola sección, la de la tapa: su β1 es el del
-    // álabe 2D. Por encima de nq 40 esa línea no es el diseño; las tres fibras
-    // llevan cada una su metal.
+    // álabe 2D. La forma 3D usa el metal propio de cada fibra.
     assign_blade_thickness(
         &mut blade,
+        &result.selection,
         result.inlet_shroud.thickness,
         result.outlet_shroud.thickness,
     );
     let wrap = blade.last().map_or(0.0, |point| point.theta);
-    // Por encima de nq 40 el álabe no es cilíndrico: cada fibra integra θ sobre
-    // su curva del meridiano. Por debajo manda la línea de arriba.
-    let fibers = if result.nq > crate::CYLINDRICAL_BLADE_MAX_NQ {
-        fiber_cambers(result)?
-    } else {
-        Vec::new()
-    };
+    // La forma 3D integra θ por separado sobre cada fibra del meridiano.
+    let mut spans = Vec::new();
+    let mut projected_2d_spans = Vec::new();
+    let (fibers, meridional_flow, potential_meridional_flow) =
+        if result.selection.uses_blade_fibers() {
+            let default;
+            let model = match meridian {
+                Some(model) => model,
+                None => {
+                    default = meridional_model(result)?;
+                    &default
+                }
+            };
+            let blade_meridian = model.blade_meridian();
+            if blade_meridian.stations.len() < 2 {
+                return Err(DesignError::Input(
+                    "el meridiano no deja una fibra entre los dos bordes".to_string(),
+                ));
+            }
+            blade_meridian.validate_transition()?;
+            let flow = crate::meridional_flow::meridional_flow(result, &blade_meridian)?;
+            let use_modern_3d =
+                shape == crate::BladeShape::Ruled3d || result.selection.mean_line.is_some();
+            let build_3d = |active_flow: &crate::meridional_flow::MeridionalFlow| -> Result<
+                (Vec<FiberCamber>, Vec<crate::meanline::SpanCamber>),
+                DesignError,
+            > {
+                if use_modern_3d {
+                    let setup = result.selection.mean_line.clone().unwrap_or_default();
+                    let built_spans =
+                        crate::meanline::build_3d_spans(result, &blade_meridian, active_flow, &setup)?;
+                    let fibers = built_spans
+                        .iter()
+                        .filter_map(|span| {
+                            span.fiber.map(|fiber| FiberCamber {
+                                fiber,
+                                points: span.points.clone(),
+                                wrap_angle: span.wrap_angle,
+                                overlap: span.overlap,
+                                length: span.length,
+                            })
+                        })
+                        .collect();
+                    Ok((fibers, built_spans))
+                } else {
+                    let fibers = fiber_cambers(result, &blade_meridian, active_flow)?;
+                    let built_spans = fibers
+                        .iter()
+                        .map(|f| crate::meanline::SpanCamber {
+                            span_fraction: f.fiber.section_index() as f64 / 4.0,
+                            fiber: Some(f.fiber),
+                            points: f.points.clone(),
+                            curvature_tm: Vec::new(),
+                            has_inflection: false,
+                            wrap_angle: f.wrap_angle,
+                            overlap: f.overlap,
+                            length: f.length,
+                            warnings: Vec::new(),
+                        })
+                        .collect();
+                    Ok((fibers, built_spans))
+                }
+            };
+            let potential =
+                crate::meridional_flow::potential_meridional_flow(result, &blade_meridian, &flow)
+                    .and_then(|potential| {
+                        let (fibers, built_spans) = build_3d(&potential)?;
+                        Ok((potential, fibers, built_spans))
+                    });
+            let (potential, fibers, built_spans) = match potential {
+                Ok((potential, fibers, built_spans)) => (Ok(potential), fibers, built_spans),
+                Err(error) => {
+                    let (fibers, built_spans) = build_3d(&flow)?;
+                    (Err(error), fibers, built_spans)
+                }
+            };
+            spans = built_spans;
+            (fibers, Some(flow), Some(potential))
+        } else {
+            // Proyección 2D real sobre el meridiano (`Free2d`, `CircularArc2d`, `LogSpiral2d`).
+            let strict_2d = shape.is_fixed() || result.selection.mean_line.is_some();
+            let model_opt = match meridian {
+                Some(model) => Some(model.clone()),
+                None => meridional_model(result).ok(),
+            };
+            if let Some(model) = model_opt {
+                let blade_meridian = model.blade_meridian();
+                if blade_meridian.stations.len() >= 2 {
+                    if let Ok(flow) =
+                        crate::meridional_flow::meridional_flow(result, &blade_meridian)
+                    {
+                        match crate::meanline::project_2d_blade_on_meridian(
+                            result,
+                            &blade_meridian,
+                            &flow,
+                        ) {
+                            Ok((curve, proj_spans)) => {
+                                plan_curve_2d = Some(curve);
+                                projected_2d_spans = proj_spans;
+                            }
+                            Err(err) if strict_2d => return Err(err),
+                            Err(_) => {}
+                        }
+                    }
+                }
+            }
+            (Vec::new(), None, None)
+        };
 
     // Con carcasa no hay voluta del modelo: ni se calcula ni puede parar el diseño.
     let model = result
@@ -889,6 +1303,11 @@ pub fn geometry(input: &DesignInput, result: &DesignResult) -> Result<Geometry, 
             wrap_angle: wrap,
             blade,
             fibers,
+            spans,
+            plan_curve_2d,
+            projected_2d_spans,
+            meridional_flow,
+            potential_meridional_flow,
         },
         outlet: VoluteOutlet {
             cutwater_radius: k3 * result.d2.si / 2.0,

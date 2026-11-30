@@ -779,6 +779,31 @@ value = "1/(1 + 2*a*(1 + 3*beta2/pi)/(Z*max(1 - eps*eps, 1e-9))) + (1 - 1/(1 + 2
 assumptions = "p = ψ′ r2²/(Z S) con S = (r2² − r1²)/2 de la línea radial, ψ′ = a(1 + β2/60°) y kL = 1/(1+p). Sin prerrotación, cu2 = kL·cu2∞. γ es el que deja design.cu2 igual a ese cu2: γ = kL + (1 − kL)·τ·φ/tan β2. a de voluta está entre 0,65 y 0,85; el motor no elige el punto medio."
 
 [[formula]]
+id = "design.slip_factor_pfleiderer_meridional"
+version = 1
+validation = "pilot"
+module = "design"
+title = "Factor de deslizamiento de Pfleiderer con momento estático meridional"
+source = "Pfleiderer, Kreiselpumpen, 5.ª ed. 1961; S = ∫ r ds sobre la línea de corriente meridional"
+units = "1"
+range = "0 .. 1.5"
+test = "crates/hm-formula/tests/end_suction.rs::slip_factor_pfleiderer_meridional"
+
+[formula.inputs]
+beta2 = "deg"
+Z = "1"
+S_star = "1"
+phi = "1"
+tau = "1"
+a = "1"
+
+[formula.expr]
+value = "1/(1 + 2*a*(1 + 3*beta2/pi)/(Z*max(S_star, 1e-9))) + (1 - 1/(1 + 2*a*(1 + 3*beta2/pi)/(Z*max(S_star, 1e-9))))*tau*phi/tan(beta2)"
+
+[formula.notes]
+assumptions = "Generalización meridional de design.slip_factor_pfleiderer: S_star = 2·S/r2² con S = ∫ r ds integrado sobre la línea de corriente real (coincide con 1 − eps² en una línea radial plana y admite rodetes mixtos donde S_star > 1)."
+
+[[formula]]
 id = "design.cu2"
 version = 3
 validation = "pilot"

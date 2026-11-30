@@ -2,19 +2,19 @@
 
 use hm_core::PumpType;
 use hm_design::meridian::{
-    CutMode, EdgeEdit, EdgeExtent, EdgeMode, HubCutEdit, MeridianEdits, MeridionalModel, WallEdit,
-    meridional_model_with,
+    CenterlineEdit, CutMode, EdgeEdit, EdgeExtent, EdgeMode, HubCutEdit, MeridianEdits,
+    MeridionalModel, WallEdit,
 };
 use hm_design::plan::{PlanModel, plan_model};
 use hm_design::{DesignInput, DesignReport, LEGACY_METHODS, METHOD, design_with_options};
 use hm_formula::Registry;
-use hm_project::{Casing, Param, Project, Suction};
+use hm_project::{BladeSection, BladeSections, Casing, Param, Project, Suction};
 
 use crate::analysis::{Analysis, CurvePoints, require_stages};
 use crate::audit::{audit_with_analysis, schema_diagnostics};
 use crate::case::{Case, DensitySource, Entered, FluidKind, Intake, Temperature, Viscosity};
 use crate::convert::{ManualDefaults, case_from_project, casing_fit, design_params};
-use crate::dispatch::analyze;
+use crate::dispatch::analyze_with_meridian;
 use crate::error::{CaseField, EngineError, Stage, input_error};
 use crate::fluid::parse_temperature;
 use crate::validate::{design_input, field_code};
@@ -80,6 +80,35 @@ fn build_project(
 
     let mut project = Project::new(name, case.pump_type);
     project.casing = casing.cloned();
+    let design = &case.design;
+    project.design.blade_setup = hm_design::BladeSetup {
+        special: None,
+        shape: design.blade_shape,
+        blockage: design.blockage_mode,
+        shockless_ratio: design.shockless_ratio,
+        pre_swirl: design.pre_swirl,
+        mean_line: design.mean_line.clone(),
+        thickness_law: design.thickness_law,
+        thickness_direction: design.thickness_direction,
+        draft_anchor: design.draft_anchor,
+        trailing_hub: design.trailing_hub,
+        trailing_shroud: design.trailing_shroud,
+        slip_model: design.slip_model,
+        slip_user: design.slip_user,
+        pfleiderer_a: design.pfleiderer_a,
+    };
+    project.blade_edges =
+        (case.design.blade_edges != Default::default()).then_some(case.design.blade_edges);
+    project.blade_sections = case.design.blade_sections.map(|angles| BladeSections {
+        angles: angles.map(|angle| {
+            let text =
+                |value: Option<f64>| value.map_or_else(String::new, |value| format!("{value} deg"));
+            BladeSection {
+                leading: text(angle.leading_deg),
+                wrap: text(angle.wrap_deg),
+            }
+        }),
+    });
     project.operating.q = case.duty.q.text.clone();
     project.operating.h = case.duty.h.text.clone();
     project.operating.n = case.duty.n.text.clone();
@@ -96,6 +125,14 @@ fn build_project(
         &case.design,
     );
     project.params = design_params(&analysis.result, None, &defaults)?.0;
+    if let Some(diameter) = case.design.eye_diameter {
+        project.params.insert(
+            "eye_diameter".into(),
+            Param::Locked {
+                value: format!("{diameter} m"),
+            },
+        );
+    }
 
     let validation = project.validate(&Registry::all());
     if validation.has_errors() {
@@ -250,9 +287,9 @@ fn disagreement(field: CaseField, text: &str) -> EngineError {
 ///
 /// El orden es el de hoy: validar, método y tipo, caso y análisis, etapas y
 /// solo entonces la auditoría. Los avisos de la auditoría, con los del esquema
-/// de parámetros, van al informe y no lo bloquean. No reimplementa el cálculo: es `case_from_project`, `analyze`
-/// y `audit_with_analysis`.
+/// de parámetros, van al informe y no lo bloquean.
 pub fn report(project: &Project, curve_points: CurvePoints) -> Result<DesignReport, EngineError> {
+    require_hydraulic_rotor(project)?;
     let mut diagnostics = project.validate(&Registry::all());
     if diagnostics.has_errors() {
         return Err(EngineError::Invalid { diagnostics });
@@ -260,7 +297,7 @@ pub fn report(project: &Project, curve_points: CurvePoints) -> Result<DesignRepo
     ensure_reportable(project)?;
 
     let case = case_from_project(project)?;
-    let analysis = analyze(&case, curve_points)?;
+    let analysis = analyze_with_meridian(&case, curve_points, &meridian_edits(project))?;
     let stages = require_stages(&analysis)?;
     diagnostics.extend(schema_diagnostics(project).into_vec());
     diagnostics.extend(audit_with_analysis(project, &analysis).into_vec());
@@ -271,7 +308,12 @@ pub fn report(project: &Project, curve_points: CurvePoints) -> Result<DesignRepo
         curve_points.get(),
         diagnostics.into_vec(),
     )
-    .with_geometry(stages.geometry)
+    .with_geometry_for(
+        &analysis.input,
+        &analysis.result,
+        stages.geometry,
+        analysis.meridian.as_ref().ok(),
+    )
     .with_mechanics(stages.mechanics);
     if let Some(correction) = stages.viscous {
         report = report.with_viscous(correction);
@@ -284,6 +326,7 @@ pub fn report(project: &Project, curve_points: CurvePoints) -> Result<DesignRepo
 /// Rechaza lo mismo que el informe, pero de las etapas solo exige la
 /// geometría: es lo único que la planta necesita.
 pub fn plan(project: &Project) -> Result<PlanModel, EngineError> {
+    require_hydraulic_rotor(project)?;
     let analysis = drawable(project)?;
     let geometry_failed = |source| EngineError::Stage {
         stage: Stage::Geometry,
@@ -303,12 +346,25 @@ pub fn plan(project: &Project) -> Result<PlanModel, EngineError> {
 /// Corte meridional de un proyecto, el mismo que dibuja la pestaña. Rechaza
 /// lo mismo que el informe; solo necesita el diseño 1D.
 pub fn meridian(project: &Project) -> Result<MeridionalModel, EngineError> {
+    require_hydraulic_rotor(project)?;
     let analysis = drawable(project)?;
-    let edits = meridian_edits(project);
-    meridional_model_with(&analysis.result, &edits).map_err(|source| EngineError::Stage {
+    analysis.meridian.map_err(|source| EngineError::Stage {
         stage: Stage::Geometry,
         source,
     })
+}
+
+fn require_hydraulic_rotor(project: &Project) -> Result<(), EngineError> {
+    if let Some(rotor) = project.design.blade_setup.special {
+        return Err(EngineError::Stage {
+            stage: Stage::Geometry,
+            source: hm_design::DesignError::Input(format!(
+                "El rodete {} tiene dimensionamiento manual. Sus cotas y líneas medias se consultan en Configuración del álabe.",
+                rotor.law.family().label(),
+            )),
+        });
+    }
+    Ok(())
 }
 
 /// Los brazos de `[meridian]` en mm. Vacío o sin sección es automático. Un
@@ -328,6 +384,7 @@ pub fn meridian_edits(project: &Project) -> MeridianEdits {
 pub fn meridian_edits_of(section: &hm_project::Meridian) -> MeridianEdits {
     MeridianEdits {
         hub_diameter: length_mm(&section.hub_diameter).filter(|value| *value >= 0.0),
+        axial_length: length_mm(&section.axial_length).filter(|value| *value > 0.0),
         edge_shroud: fraction(&section.edge_shroud),
         edge_hub: fraction(&section.edge_hub),
         edge_extent: match section.edge_extent.trim() {
@@ -344,6 +401,16 @@ pub fn meridian_edits_of(section: &hm_project::Meridian) -> MeridianEdits {
         edge: edge_edit_of(&section.edge),
         shroud: wall_edit_of(&section.shroud),
         hub: wall_edit_of(&section.hub),
+        centerline: section.centerline.enabled.then(|| CenterlineEdit {
+            offset: [
+                length_mm(&section.centerline.offset_z).unwrap_or(0.0),
+                length_mm(&section.centerline.offset_r).unwrap_or(0.0),
+            ],
+            area_factors: std::array::from_fn(|i| {
+                let text = section.centerline.area_percent[i].trim();
+                text.parse::<f64>().ok().map(|value| value / 100.0)
+            }),
+        }),
         hub_cut: hub_cut_of(&section.hub_cut),
     }
 }
@@ -435,7 +502,7 @@ fn drawable(project: &Project) -> Result<Analysis, EngineError> {
     }
     ensure_reportable(project)?;
     let case = case_from_project(project)?;
-    analyze(&case, CurvePoints::MINIMUM)
+    analyze_with_meridian(&case, CurvePoints::MINIMUM, &meridian_edits(project))
 }
 
 /// Tipo, método anterior y método desconocido. Un método vacío se admite.

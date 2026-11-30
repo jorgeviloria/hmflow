@@ -96,6 +96,11 @@ fn style(t: &Tokens) -> egui::Style {
         visuals: v,
         ..egui::Style::default()
     };
+    style.spacing.scroll = egui::style::ScrollStyle {
+        floating: false,
+        bar_width: 6.0,
+        ..egui::style::ScrollStyle::solid()
+    };
     let semibold = FontFamily::Name(std::sync::Arc::from("InterSemiBold"));
     let medium = FontFamily::Name(std::sync::Arc::from("InterMedium"));
     style.text_styles = [

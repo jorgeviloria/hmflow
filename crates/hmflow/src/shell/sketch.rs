@@ -2,7 +2,7 @@
 
 use eframe::egui;
 use egui::{Color32, FontId, Margin, RichText, Sense, Stroke, Vec2, pos2, vec2};
-use hm_design::meridian::{ControlPoint, MeridionalModel, Moved, Wall};
+use hm_design::meridian::{CENTERLINE_CONTROL, ControlPoint, MeridionalModel, Moved, Wall};
 
 use crate::app::App;
 use crate::kit::tokens;
@@ -21,7 +21,9 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
         .clone()
         .or_else(|| app.state.meridian.clone());
     let mut apply = false;
+    let mut apply_to_blades = false;
     let mut cancel = false;
+    let mut open_material = false;
 
     egui::Panel::top("hmflow_sketch_toolbar")
         .exact_size(50.0)
@@ -80,14 +82,32 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
                         .color(t.text_weak),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
                     if ui
                         .add(
                             egui::Button::new(
-                                RichText::new("Aplicar").strong().color(Color32::WHITE),
+                                RichText::new("Aplicar e ir a Álabes →")
+                                    .strong()
+                                    .color(Color32::WHITE),
                             )
                             .fill(t.accent)
                             .corner_radius(6.0)
-                            .min_size(vec2(108.0, 30.0)),
+                            .min_size(vec2(168.0, 30.0)),
+                        )
+                        .on_hover_text("Aplica el meridiano y continúa al Paso 3: Editor de álabes")
+                        .clicked()
+                    {
+                        apply_to_blades = true;
+                    }
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new("Aplicar y ver 3D").size(10.5).color(t.text),
+                            )
+                            .fill(t.panel_alt)
+                            .stroke(Stroke::new(1.0, t.border))
+                            .corner_radius(6.0)
+                            .min_size(vec2(120.0, 30.0)),
                         )
                         .clicked()
                     {
@@ -95,11 +115,11 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
                     }
                     if ui
                         .add(
-                            egui::Button::new(RichText::new("Cancelar").size(10.5).color(t.text))
+                            egui::Button::new(RichText::new("Cancelar").size(10.5).color(t.text_weak))
                                 .fill(t.panel_alt)
                                 .stroke(Stroke::new(1.0, t.border))
                                 .corner_radius(6.0)
-                                .min_size(vec2(96.0, 30.0)),
+                                .min_size(vec2(84.0, 30.0)),
                         )
                         .clicked()
                     {
@@ -125,8 +145,16 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     inspector(ui, &form, model.as_ref(), app.state.sketch_selected, t);
+                    let can_switch = app.state.project.as_ref().is_some_and(|w| {
+                        w.special_rotor().is_none()
+                            && form == MeridianForm::from_project(&w.project)
+                    });
+                    open_material = ui
+                        .add_enabled(can_switch, egui::Button::new("Material del rodete"))
+                        .on_disabled_hover_text("Aplica o cancela el borrador del canal.")
+                        .clicked();
                     ui.add_space(6.0);
-                    super::meridian_edit::form_fields(ui, &mut form);
+                    super::meridian_edit::form_fields(ui, &mut form, model.as_ref());
                     if !app.state.meridian_errors.is_empty() {
                         ui.add_space(6.0);
                         for error in &app.state.meridian_errors {
@@ -156,6 +184,12 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
     app.state.meridian_form = form;
     if cancel {
         app.state.close_sketch();
+    } else if open_material && !changed {
+        app.state.open_material();
+    } else if apply_to_blades {
+        if app.state.apply_meridian() {
+            app.state.open_blade_editor();
+        }
     } else if apply {
         app.state.apply_meridian();
     } else if changed {
@@ -192,10 +226,26 @@ fn inspector(
             (
                 "dH escrito",
                 if form.hub_diameter.trim().is_empty() {
-                    format!("{:.1} mm · auto", params.d1i)
+                    format!("{:.1} mm (calc.)", params.d1i)
                 } else {
                     form.hub_diameter.clone()
                 },
+            ),
+            (
+                "Longitud axial zE",
+                if form.axial_length.trim().is_empty() {
+                    format!("{:.1} mm (calc.)", params.z_e)
+                } else {
+                    format!("{:.1} mm · editado", params.z_e)
+                },
+            ),
+            (
+                "Radio mín. tapa",
+                format!(
+                    "{:.1} mm ({:.2}·b1)",
+                    params.shroud.min_radius,
+                    params.shroud.min_radius / params.inlet_width
+                ),
             ),
         ] {
             ui.horizontal(|ui| {
@@ -284,11 +334,37 @@ fn painter_canvas(
         painter.add(egui::Shape::line(points, Stroke::new(width, color)));
     }
 
-    let handles: Vec<_> = model
-        .handles()
-        .into_iter()
-        .chain(model.edge_handles())
-        .collect();
+    if model.params.centerline.is_some() {
+        let stations = model.channel_from(0.0, 0.0);
+        let stroke = Stroke::new(1.0, t.text_weak);
+        painter.add(egui::Shape::line(
+            stations
+                .iter()
+                .map(|station| to_screen([station.z, station.r]))
+                .collect(),
+            stroke,
+        ));
+        for i in 1..=3 {
+            let station = &stations[(stations.len() - 1) * i / 4];
+            painter.line_segment(
+                [
+                    to_screen(station.hub_point),
+                    to_screen(station.shroud_point),
+                ],
+                Stroke::new(1.0, t.text_weak.gamma_multiply(0.4)),
+            );
+            if i != 2 {
+                painter.circle_filled(to_screen([station.z, station.r]), 2.5, t.text);
+            }
+        }
+    }
+
+    let mut handles = model.edge_handles();
+    if form.centerline.enabled {
+        handles.extend(model.centerline_handle());
+    } else {
+        handles.extend(model.handles());
+    }
     for handle in &handles {
         if let Some((a, b)) = handle.line {
             painter.line_segment(
@@ -355,9 +431,10 @@ fn painter_canvas(
     if response.dragged() {
         if let (Some(control), Some(pointer)) = (state.sketch_drag, response.interact_pointer_pos())
         {
-            let target = to_model(pointer);
-            let moved = model.moved(control, target);
-            write_moved(form, control, moved);
+            if handles.iter().any(|handle| handle.control == control) {
+                let moved = model.moved(control, to_model(pointer));
+                write_moved(form, control, moved);
+            }
         } else {
             let delta = response.drag_delta();
             state.sketch_origin[0] += delta.x;
@@ -522,6 +599,16 @@ fn fit(model: &MeridionalModel, rect: egui::Rect, state: &mut State) {
 }
 
 fn write_moved(form: &mut MeridianForm, control: ControlPoint, moved: Moved) -> bool {
+    if control == CENTERLINE_CONTROL {
+        let Moved::Point([z, r]) = moved else {
+            return false;
+        };
+        let (z, r) = (length_text(z), length_text(r));
+        let changed = form.centerline.offset_z != z || form.centerline.offset_r != r;
+        form.centerline.offset_z = z;
+        form.centerline.offset_r = r;
+        return changed;
+    }
     if let Moved::Fraction(fraction) = moved {
         let target = match control.wall {
             Wall::Shroud => &mut form.edge_shroud,
@@ -635,6 +722,7 @@ fn control_label(control: ControlPoint) -> &'static str {
         5 => "Borde · P1",
         6 => "Borde · P2",
         7 => "Borde · P3",
+        9 => "Línea central",
         _ => "Punto",
     }
 }

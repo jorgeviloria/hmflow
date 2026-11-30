@@ -16,14 +16,29 @@ name = "hmflow"
 path = "src/main.rs"
 
 [dependencies]
+hm-geometry = { path = "../hm-geometry" }
 bytemuck = { version = "1", features = ["derive"] }
 eframe = "0.37"
 egui-pop-phosphor = "0.15"
 glam = "0.30"
 hm-core = { path = "../hm-core" }
+hm-cad-occt = { path = "../hm-cad-occt" }
+hm-cad-solidcore = { path = "../hm-cad-solidcore" }
 hm-design = { path = "../hm-design" }
 hm-engine = { path = "../hm-engine" }
 hm-project = { path = "../hm-project" }
 hm-units = { path = "../hm-units" }
 rfd = "0.17.2"
 serde_json = "1"
+
+[profile.dev.package.solidcore]
+opt-level = 2
+
+[profile.dev.package.solidcore-ops]
+opt-level = 2
+
+[profile.dev.package.solidcore-tess]
+opt-level = 2
+
+[profile.dev.package.solidcore-convert]
+opt-level = 2

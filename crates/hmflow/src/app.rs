@@ -77,6 +77,18 @@ impl App {
                     app.load_sample(crate::design::SAMPLES[0].2);
                     app.state.open_meridian_sketch();
                 }
+                Some("material" | "material_3d") => {
+                    app.load_sample(crate::design::SAMPLES[0].2);
+                    app.state.open_material();
+                    if mode == "material_3d"
+                        && let (Some(editor), Some(project)) =
+                            (&mut app.state.material_editor, &app.state.project)
+                    {
+                        editor.view_3d = true;
+                        editor.cutaway = true;
+                        editor.update_mesh(project);
+                    }
+                }
                 Some("blade") => {
                     app.load_sample(crate::design::SAMPLES[0].2);
                     app.state.open_blade_editor();
@@ -89,6 +101,11 @@ impl App {
                         .expect("el ejemplo 4HH 1800 está en la lista");
                     app.load_sample(point);
                 }
+                Some("semiaxial") => {
+                    if app.state.generate_semiaxial_sample() {
+                        app.frame_project();
+                    }
+                }
                 _ => {
                     app.load_sample(crate::design::SAMPLES[0].2);
                 }
@@ -100,7 +117,9 @@ impl App {
 
 impl App {
     pub(crate) fn frame_project(&mut self) {
-        if let Some(project) = &self.state.project {
+        if let Some(scene) = &self.state.cad_scene {
+            self.camera.frame(scene.center, scene.radius);
+        } else if let Some(project) = &self.state.project {
             self.camera.frame(project.mesh.center, project.mesh.radius);
         }
     }
@@ -154,11 +173,68 @@ impl App {
     }
 
     pub(crate) fn command(&mut self, label: &str) {
+        if self
+            .state
+            .project
+            .as_ref()
+            .is_some_and(|workspace| workspace.special_rotor().is_some())
+        {
+            match label {
+                "Álabes" | "Diámetros" | "Editar meridiano" | "Meridiano" | "Geometría 2D"
+                | "Planta" | "Resumen" => {
+                    self.state.open_blade_editor();
+                    return;
+                }
+                "Aspiración"
+                | "Material"
+                | "Exportar STEP…"
+                | "Resultados"
+                | "Campos"
+                | "Sección"
+                | "Lengua"
+                | "Salida"
+                | "Curvas"
+                | "H(Q)"
+                | "η(Q)"
+                | "NPSHr(Q)"
+                | "P(Q)"
+                | "Informe"
+                | "Vista previa"
+                | "Exportar JSON…"
+                | "Exportar informe…"
+                | "Exportar geometría…"
+                | "Exportar meridiano…"
+                | "Exportar planta…"
+                | "Exportar ambos…" => {
+                    self.state.say("El rodete activo usa dimensionamiento manual. Consulta sus cotas en Álabe → Configuración.");
+                    return;
+                }
+                _ => {}
+            }
+        }
         match label {
             "Nuevo" => self.state.open_new_project(),
             "Punto" | "Fluido" => self.state.open_point_modal(),
             "Álabes" | "Diámetros" => self.state.open_impeller(),
-            "Álabe β(r)" | "Editar álabe" => self.state.open_blade_editor(),
+            "Aspiración" => self.state.open_aspiration(),
+            "Material" => self.state.open_material(),
+            "Exportar STEP…" => self.state.export_material_step(),
+            "Álabe" | "Álabe β(r)" | "Editar álabe" | "Líneas medias" => {
+                self.state
+                    .open_blade_tab(crate::shell::blade::BladeTab::MeanLines);
+            }
+            "Propiedades" => {
+                self.state
+                    .open_blade_tab(crate::shell::blade::BladeTab::Properties);
+            }
+            "Perfiles" | "Perfiles y bordes" => {
+                self.state
+                    .open_blade_tab(crate::shell::blade::BladeTab::Edges);
+            }
+            "Flujo 2D" | "Flujo y diagnósticos" => {
+                self.state
+                    .open_blade_tab(crate::shell::blade::BladeTab::FlowAndDiagnostics);
+            }
             "Editar meridiano" => self.state.open_meridian_sketch(),
             "Meridiano" | "Geometría 2D" => self.state.open_geometry(GeometryTab::Meridian),
             "Planta" => self.state.open_geometry(GeometryTab::Plan),
@@ -211,6 +287,12 @@ impl eframe::App for App {
         self.guard_close(ui.ctx());
         self.update_title(ui.ctx());
         self.handle_keys(ui.ctx());
+        self.state.poll_material_export(ui.ctx());
+        self.state.poll_cad_build(ui.ctx());
+        if self.state.cad_needs_frame {
+            self.state.cad_needs_frame = false;
+            self.frame_project();
+        }
         shell::show(self, ui);
         if !self.gpu_ready {
             ui.ctx().request_repaint();
@@ -278,6 +360,15 @@ impl App {
             }
         } else if escape && self.state.palette_open {
             self.state.palette_open = false;
+        } else if escape && self.state.material_editor.is_some() && !typing {
+            let cancel_tool = self
+                .state
+                .material_editor
+                .as_mut()
+                .is_some_and(|editor| editor.escape_tool());
+            if !cancel_tool {
+                self.state.material_editor = None;
+            }
         } else if escape && self.state.curves_open {
             self.state.curves_open = false;
         } else if escape && self.state.diagnostics_open {
@@ -291,11 +382,51 @@ impl App {
         } else if escape && self.state.sketch_open {
             self.state.close_sketch();
         } else if escape && self.state.blade_open {
-            self.state.blade_open = false;
+            self.state.close_blade_editor();
         } else if escape && self.state.impeller_open {
             self.state.impeller_open = false;
         } else if escape && self.state.results_open {
             self.state.results_open = false;
+        }
+        if !typing
+            && let Some(editor) = self.state.material_editor.as_mut()
+            && !editor.view_3d
+            && !editor.hydraulic_only
+        {
+            use crate::material::SketchTool;
+            let (line, arc, straight, trim, dimension, horizontal, vertical, delete) =
+                ctx.input(|input| {
+                    let plain = !input.modifiers.command && !input.modifiers.ctrl;
+                    (
+                        plain && input.key_pressed(egui::Key::L),
+                        plain && input.key_pressed(egui::Key::A),
+                        plain && input.key_pressed(egui::Key::R),
+                        plain && input.key_pressed(egui::Key::X),
+                        plain && input.key_pressed(egui::Key::D),
+                        plain && input.key_pressed(egui::Key::H),
+                        plain && input.key_pressed(egui::Key::V),
+                        input.key_pressed(egui::Key::Delete)
+                            || input.key_pressed(egui::Key::Backspace),
+                    )
+                });
+            if line {
+                editor.arm(SketchTool::Line);
+            } else if arc {
+                editor.arm(SketchTool::Arc);
+            } else if straight {
+                editor.arm(SketchTool::Straight);
+            } else if trim {
+                editor.arm(SketchTool::Trim);
+            } else if dimension {
+                editor.arm(SketchTool::Dimension);
+            } else if horizontal {
+                editor.arm(SketchTool::Horizontal);
+            } else if vertical {
+                editor.arm(SketchTool::Vertical);
+            } else if delete && let Some(crate::material::Selection::Node(index)) = editor.selection
+            {
+                editor.delete_node(index);
+            }
         }
         if save {
             self.state.save();

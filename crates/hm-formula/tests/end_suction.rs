@@ -33,13 +33,13 @@ const FORCE_90_100: f64 = -331.08;
 fn pack_formula_count() {
     assert_eq!(
         Registry::from_toml(END_SUCTION_V01_PACK).unwrap().len(),
-        104
+        105
     );
 }
 
 #[test]
 fn all_merges_every_pack() {
-    assert_eq!(Registry::all().len(), 121);
+    assert_eq!(Registry::all().len(), 122);
 }
 
 #[test]
@@ -532,6 +532,47 @@ fn slip_factor_pfleiderer() {
         gamma,
         1e-4,
     );
+}
+
+#[test]
+fn slip_factor_pfleiderer_meridional() {
+    // En una línea radial plana S_star = 1 - eps^2 coincide con slip_factor_pfleiderer.
+    let radial = evaluate(
+        "design.slip_factor_pfleiderer",
+        &[
+            ("beta2", "30 deg"),
+            ("Z", "6"),
+            ("eps", "0.4"),
+            ("phi", "0.12"),
+            ("tau", "1.05"),
+            ("a", "0.65"),
+        ],
+    );
+    let flat = evaluate(
+        "design.slip_factor_pfleiderer_meridional",
+        &[
+            ("beta2", "30 deg"),
+            ("Z", "6"),
+            ("S_star", "0.84"),
+            ("phi", "0.12"),
+            ("tau", "1.05"),
+            ("a", "0.65"),
+        ],
+    );
+    close(flat, radial, 1e-12);
+    // Un momento estático mayor (línea de corriente curva / mixta, S_star > 1) sube γ.
+    let mixed = evaluate(
+        "design.slip_factor_pfleiderer_meridional",
+        &[
+            ("beta2", "30 deg"),
+            ("Z", "6"),
+            ("S_star", "1.15"),
+            ("phi", "0.12"),
+            ("tau", "1.05"),
+            ("a", "0.65"),
+        ],
+    );
+    assert!(mixed > flat);
 }
 
 #[test]

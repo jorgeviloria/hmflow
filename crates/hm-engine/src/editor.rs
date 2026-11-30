@@ -5,7 +5,7 @@ use hm_core::{Diagnostic, Diagnostics, PumpType};
 use hm_design::geometry::DEFAULT_INCIDENCE_DEG;
 use hm_design::{DesignOptions, LEGACY_METHODS, METHOD};
 use hm_formula::Registry;
-use hm_project::{Casing, Param, Project};
+use hm_project::{BladeSections, Casing, Param, Project};
 use hm_units::parse_quantity;
 
 use crate::analysis::{Analysis, CurvePoints, require_stages};
@@ -164,12 +164,17 @@ pub fn update_point(
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DesignEdits {
     pub casing: Option<Casing>,
+    pub blade_sections: Option<BladeSections>,
+    pub blade_edges: Option<hm_design::blade_edges::BladeEdges>,
+    pub blade_setup: hm_design::BladeSetup,
     pub phi: String,
     pub blade_count: String,
     /// β2 fijado a mano, con unidad. Vacío: el de Euler.
     pub beta2: String,
     pub roughness: String,
     pub incidence: String,
+    /// Diámetro de ojo fijado, con unidad.
+    pub eye_diameter: String,
     /// Desviación de β(r) en las dos manijas (texto con unidad, vacío: recta).
     pub beta_bow1: String,
     pub beta_bow2: String,
@@ -186,8 +191,9 @@ pub struct DesignEdits {
     pub thickness_shroud: String,
     /// Desmoldeo de cubo a tapa, con unidad. Vacío: sin desmoldeo.
     pub draft_angle: String,
-    /// Radio de salida del cubo (nq > 40). Vacío: D2/2 en las dos fibras.
+    /// Radio de salida del cubo y ancho sobre el borde, con unidad.
     pub outlet_hub_radius: String,
+    pub outlet_width: String,
     /// Abscisa de β: vacío (la del motor), `radius`, `arc` o `conformal`.
     pub beta_abscissa: String,
     /// Tipo de rodete: vacío (radial), `radial` o `semi_axial`.
@@ -226,11 +232,15 @@ pub fn design_edits(project: &Project) -> DesignEdits {
     };
     DesignEdits {
         casing: project.casing.clone(),
+        blade_sections: project.blade_sections.clone(),
+        blade_edges: project.blade_edges,
+        blade_setup: project.design.blade_setup.clone(),
         phi: locked("phi"),
         blade_count: locked("blade_count"),
         beta2: locked("beta2"),
         roughness: measure("impeller_roughness", 0.0),
         incidence: measure("incidence_deg", DEFAULT_INCIDENCE_DEG.to_radians()),
+        eye_diameter: written("eye_diameter"),
         beta_bow1: measure("beta_bow1_deg", 0.0),
         beta_bow2: measure("beta_bow2_deg", 0.0),
         beta_bow1_hub: written("beta_bow1_hub_deg"),
@@ -243,6 +253,7 @@ pub fn design_edits(project: &Project) -> DesignEdits {
         thickness_shroud: measure("blade_thickness_shroud", 0.0),
         draft_angle: written("draft_angle_deg"),
         outlet_hub_radius: measure("outlet_hub_radius", 0.0),
+        outlet_width: written("outlet_width"),
         beta_abscissa: project.design.beta_abscissa.trim().to_string(),
         impeller: project.design.impeller.trim().to_string(),
     }
@@ -262,12 +273,27 @@ fn apply_edits(project: &mut Project, edits: &DesignEdits) -> Result<(), EngineE
             }
         }
     }
+    let leaves_mixed_flow =
+        project.design.impeller.trim() == "semi_axial" && edits.impeller.trim() != "semi_axial";
+    let releases_outlet_width =
+        project.params.contains_key("outlet_width") && edits.outlet_width.trim().is_empty();
+    if leaves_mixed_flow || releases_outlet_width {
+        for name in ["phi", "beta2"] {
+            if matches!(project.params.get(name), Some(Param::Manual { .. })) {
+                project.params.remove(name);
+            }
+        }
+    }
     project.casing = edits.casing.clone();
+    project.blade_sections = edits.blade_sections.clone();
+    project.blade_edges = edits.blade_edges;
+    project.design.blade_setup = edits.blade_setup.clone();
     write_decision(project, "phi", &edits.phi);
     write_decision(project, "blade_count", &edits.blade_count);
     write_decision(project, "beta2", &edits.beta2);
     write_measure(project, "impeller_roughness", &edits.roughness);
     write_measure(project, "incidence_deg", &edits.incidence);
+    write_decision(project, "eye_diameter", &edits.eye_diameter);
     write_measure(project, "beta_bow1_deg", &edits.beta_bow1);
     write_measure(project, "beta_bow2_deg", &edits.beta_bow2);
     write_measure(project, "beta_bow1_hub_deg", &edits.beta_bow1_hub);
@@ -280,6 +306,7 @@ fn apply_edits(project: &mut Project, edits: &DesignEdits) -> Result<(), EngineE
     write_measure(project, "blade_thickness_shroud", &edits.thickness_shroud);
     write_measure(project, "draft_angle_deg", &edits.draft_angle);
     write_measure(project, "outlet_hub_radius", &edits.outlet_hub_radius);
+    write_measure(project, "outlet_width", &edits.outlet_width);
     project.design.beta_abscissa = edits.beta_abscissa.trim().to_string();
     project.design.impeller = edits.impeller.trim().to_string();
     Ok(())

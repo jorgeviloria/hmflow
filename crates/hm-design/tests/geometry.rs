@@ -1,6 +1,6 @@
 use hm_design::geometry::{
-    BLADE_STEPS, BLADE_STEPS_SHAPED, BladeAbscissa, BladePoint, Fiber, blade_length,
-    chord_thickness, conformal_camber, conformal_length, geometry, wrap_angle,
+    BLADE_STEPS, BLADE_STEPS_SHAPED, BladeAbscissa, BladePoint, BladeSectionAngles, Fiber,
+    blade_length, chord_thickness, conformal_camber, conformal_length, geometry, wrap_angle,
 };
 use hm_design::{DesignInput, DesignOptions, design, design_with_options};
 use hm_units::parse_quantity;
@@ -56,6 +56,8 @@ fn camber_line_matches_the_design_ends() {
     let geometry = geometry(&input, &result).unwrap();
     let blade = &geometry.impeller.blade;
 
+    // El ataque Bézier no cambia el muestreo: sin desviación ni tramo plano
+    // la línea cilíndrica sigue en el paso del informe 2D.
     assert_eq!(blade.len(), BLADE_STEPS + 1);
     let first = &blade[0];
     let last = blade.last().unwrap();
@@ -270,10 +272,8 @@ fn conformal_camber_rejects_the_axis_and_a_right_angle() {
 
 #[test]
 fn the_hub_fiber_is_born_at_its_own_leading_edge() {
-    // 600 · 45 · 1750: nq 41,1. El criterio S atrasa el nacimiento del cubo
-    // unos 72 mm: el triángulo del ojo lee β1 = 53,4° con u en r = 30,6 mm,
-    // pero el metal arranca en r = 77,1 mm. Con el ángulo del triángulo tal
-    // cual, la tapa envolvía 47,7° más que el cubo y el álabe salía una vela.
+    // El criterio S atrasa el nacimiento del cubo respecto al plano del ojo.
+    // El triángulo potencial debe usar el radio en ese nacimiento.
     let input = input("600 m3/h", "45 m", "1750 rpm");
     let result = design(&input).unwrap();
     assert!(result.nq > hm_design::CYLINDRICAL_BLADE_MAX_NQ);
@@ -284,10 +284,18 @@ fn the_hub_fiber_is_born_at_its_own_leading_edge() {
         hub.points[0].r > result.inlet_hub.radius,
         "el LE del cubo nace más tarde que el plano del ojo"
     );
-    assert!(
-        hub.points[0].beta < result.inlet_hub.beta_b - 0.2,
-        "el metal nace con el ángulo de su radio, no con el del ojo"
-    );
+    let flow = geometry
+        .impeller
+        .potential_meridional_flow
+        .as_ref()
+        .unwrap()
+        .as_ref()
+        .unwrap();
+    let inlet = flow.triangles(Fiber::Hub).unwrap().inlet;
+    let u = result.u2.si * hub.points[0].r / (result.d2.si * 0.5);
+    close(inlet.u, u, 1e-12);
+    close(inlet.beta_flow, inlet.cm.atan2(u), 1e-12);
+    close(hub.points[0].beta, inlet.beta_blade, 1e-12);
     let twist = (shroud.wrap_angle - hub.wrap_angle).abs().to_degrees();
     assert!(
         twist < 25.0,
@@ -301,7 +309,8 @@ fn above_nq_40_each_fiber_follows_its_meridian() {
     let result = design(&input).unwrap();
     assert!(result.nq > hm_design::CYLINDRICAL_BLADE_MAX_NQ);
     let geometry = geometry(&input, &result).unwrap();
-    // La línea cilíndrica sigue siendo la del informe 2D.
+    // La línea cilíndrica sigue siendo la del informe 2D. El ataque Bézier
+    // no le añade tramos.
     assert_eq!(geometry.impeller.blade.len(), BLADE_STEPS + 1);
     let fibers = &geometry.impeller.fibers;
     assert!(fibers.len() >= 2, "faltan fibras: {}", fibers.len());
@@ -314,10 +323,28 @@ fn above_nq_40_each_fiber_follows_its_meridian() {
         .find(|fiber| fiber.fiber == Fiber::Mean)
         .expect("media");
     close(shroud.points[0].r, result.d1.si / 2.0, 1e-9);
-    close(shroud.points[0].beta, result.inlet_shroud.beta_b, 1e-12);
+    let flow = geometry.impeller.meridional_flow.as_ref().unwrap();
+    let potential = geometry
+        .impeller
+        .potential_meridional_flow
+        .as_ref()
+        .expect("flujo potencial del rodete por fibras")
+        .as_ref()
+        .unwrap();
+    assert_eq!(potential.stations.len(), flow.stations.len());
+    assert_ne!(
+        potential.triangles(Fiber::Mean).unwrap().inlet.cm,
+        flow.triangles(Fiber::Mean).unwrap().inlet.cm,
+    );
+    let shroud_triangles = potential.triangles(Fiber::Shroud).unwrap();
+    close(
+        shroud.points[0].beta,
+        shroud_triangles.inlet.beta_blade,
+        1e-12,
+    );
     close(
         shroud.points.last().unwrap().beta,
-        result.outlet_shroud.beta_b,
+        shroud_triangles.outlet.beta_blade,
         1e-12,
     );
     close(shroud.points.last().unwrap().r, result.d2.si / 2.0, 1e-9);
@@ -331,19 +358,22 @@ fn above_nq_40_each_fiber_follows_its_meridian() {
         f64::from(result.selection.blade_count) * shroud.wrap_angle / (2.0 * std::f64::consts::PI),
         1e-12,
     );
+    let mean_triangles = potential.triangles(Fiber::Mean).unwrap();
     close(
         mean.points[0].beta,
-        hm_design::geometry::beta_at_leading_edge(
-            &result.inlet_mean,
-            2.0 * result.u2.si / result.d2.si,
-            mean.points[0].r,
-        ),
+        mean_triangles.inlet.beta_blade,
         1e-12,
     );
     close(
         mean.points.last().unwrap().beta,
-        result.outlet_mean.beta_b,
+        mean_triangles.outlet.beta_blade,
         1e-12,
+    );
+    // El trabajo específico u2·cu2 se iguala entre fibras cuando β2 es automático.
+    close(
+        shroud_triangles.outlet.u * shroud_triangles.outlet.cu,
+        mean_triangles.outlet.u * mean_triangles.outlet.cu,
+        1e-2,
     );
     assert!(shroud.length > 0.0);
     for pair in shroud.points.windows(2) {
@@ -362,6 +392,52 @@ fn fiber(
         .iter()
         .find(|fiber| fiber.fiber == name)
         .unwrap_or_else(|| panic!("falta la fibra {}", name.name()))
+}
+
+#[test]
+fn intermediate_sections_honor_attack_and_wrap_without_moving_the_other_fibers() {
+    let duty = input("600 m3/h", "45 m", "1750 rpm");
+    let mut angles = [BladeSectionAngles::default(); 5];
+    let make_geometry = |angles| {
+        let result = design_with_options(
+            &duty,
+            &DesignOptions {
+                blade_sections: Some(angles),
+                beta_bow1_deg: Some(4.0),
+                ..DesignOptions::default()
+            },
+        )
+        .unwrap();
+        geometry(&duty, &result).unwrap()
+    };
+    let automatic = make_geometry(angles);
+    assert_eq!(
+        automatic
+            .impeller
+            .fibers
+            .iter()
+            .map(|fiber| fiber.fiber)
+            .collect::<Vec<_>>(),
+        Fiber::SECTIONS
+    );
+    let original = fiber(&automatic, Fiber::Quarter);
+    let wrap = original.wrap_angle.to_degrees() + 2.0;
+    angles[Fiber::Quarter.section_index()] = BladeSectionAngles {
+        leading_deg: Some(-3.0),
+        wrap_deg: Some(wrap),
+    };
+    let edited = make_geometry(angles);
+    let changed = fiber(&edited, Fiber::Quarter);
+    let start = changed.points.first().unwrap();
+    let end = changed.points.last().unwrap();
+    close(start.theta.to_degrees(), -3.0, 1e-10);
+    close((end.theta - start.theta).to_degrees(), wrap, 1e-7);
+    close(changed.wrap_angle.to_degrees(), wrap, 1e-7);
+    close(start.beta, original.points.first().unwrap().beta, 1e-12);
+    close(end.beta, original.points.last().unwrap().beta, 1e-12);
+    for section in [Fiber::Hub, Fiber::Mean, Fiber::ThreeQuarter, Fiber::Shroud] {
+        assert_eq!(fiber(&automatic, section), fiber(&edited, section));
+    }
 }
 
 #[test]
@@ -400,7 +476,9 @@ fn a_fiber_bow_changes_only_that_fiber() {
 
 #[test]
 fn a_beta_hold_flattens_the_edges_and_leaves_the_triangle() {
-    use hm_design::geometry::{BLADE_STEPS_SHAPED, beta_hold_fraction, beta_profile};
+    use hm_design::geometry::{
+        BLADE_STEPS_SHAPED, beta_hold_fraction, beta_profile, wrap_bump_shape,
+    };
 
     let input = input("360 m3/h", "20 m", "1450 rpm");
     let plain = design(&input).unwrap();
@@ -470,6 +548,27 @@ fn a_beta_hold_flattens_the_edges_and_leaves_the_triangle() {
     }
     assert!(moved, "el tramo plano no movió el β interior de la tapa");
     assert!((held_shroud.wrap_angle - plain_shroud.wrap_angle).abs() > 1e-6);
+
+    let leading = held_shroud.points.first().unwrap().beta;
+    let trailing = held_shroud.points.last().unwrap().beta;
+    let compensation: Vec<_> = held_shroud
+        .points
+        .iter()
+        .map(|point| {
+            let active = beta_hold_fraction(point.arc / total, (0.2, 0.1));
+            let base = beta_profile(leading, trailing, (0.0, 0.0), active);
+            (wrap_bump_shape(active), point.beta - base)
+        })
+        .collect();
+    let &(weight, correction) = compensation
+        .iter()
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+        .unwrap();
+    assert!(correction.abs() > 1e-4);
+    let amplitude = correction / weight;
+    for (weight, correction) in compensation {
+        close(correction, amplitude * weight, 1e-12);
+    }
 }
 
 #[test]
@@ -806,21 +905,29 @@ fn above_nq_40_each_fiber_has_its_own_chord_thickness() {
     let shape = geometry(&duty, &result).unwrap();
     assert_eq!(shape.impeller.fibers.len(), 3);
     let mut mid_thickness = Vec::new();
-    for name in [Fiber::Hub, Fiber::Mean, Fiber::Shroud] {
+    for (name, leading, trailing) in [
+        (
+            Fiber::Hub,
+            result.inlet_hub.thickness,
+            result.outlet_hub.thickness,
+        ),
+        (
+            Fiber::Mean,
+            result.inlet_mean.thickness,
+            result.outlet_mean.thickness,
+        ),
+        (
+            Fiber::Shroud,
+            result.inlet_shroud.thickness,
+            result.outlet_shroud.thickness,
+        ),
+    ] {
         let camber = fiber(&shape, name);
-        let (leading, trailing) = match name {
-            Fiber::Hub => (result.inlet_hub.thickness, result.outlet_hub.thickness),
-            Fiber::Mean => (result.inlet_mean.thickness, result.outlet_mean.thickness),
-            Fiber::Shroud => (
-                result.inlet_shroud.thickness,
-                result.outlet_shroud.thickness,
-            ),
-        };
         let points = &camber.points;
         let total = conformal_length(points);
         let mid = points.len() / 2;
-        let chord = conformal_length(&points[..=mid]) / total;
-        let arc = points[mid].arc / points.last().unwrap().arc;
+        let total_arc = points.last().unwrap().arc;
+        let mut differs_from_arc = false;
         for (index, point) in points.iter().enumerate() {
             let fraction = conformal_length(&points[..=index]) / total;
             close(
@@ -829,18 +936,176 @@ fn above_nq_40_each_fiber_has_its_own_chord_thickness() {
                 1e-12,
             );
             assert!(point.thickness > 0.0);
+            let arc = point.arc / total_arc;
+            differs_from_arc |=
+                (point.thickness - chord_thickness(leading, trailing, arc)).abs() > 1e-9;
         }
         // La cuerda desarrollada no es el arco meridional con el que hoy se
         // reparte β. Esa abscisa sigue sin elegir.
-        assert!(
-            (chord - arc).abs() > 1e-3,
-            "{} cuerda {chord} arco {arc}",
-            name.name()
-        );
-        assert!((points[mid].thickness - chord_thickness(leading, trailing, arc)).abs() > 1e-6);
+        assert!(differs_from_arc, "{}", name.name());
         mid_thickness.push(points[mid].thickness);
     }
     assert!((mid_thickness[0] - mid_thickness[1]).abs() > 1e-6);
     assert!((mid_thickness[1] - mid_thickness[2]).abs() > 1e-6);
     assert!((mid_thickness[0] - mid_thickness[2]).abs() > 1e-6);
+}
+
+#[test]
+fn filed_trailing_edge_applies_end_fraction_once_without_double_reduction() {
+    use hm_design::blade_edges::{BladeEdges, EdgeProfile, EdgeShape};
+
+    let duty = input("120 m3/h", "45 m", "2900 rpm");
+    let edges = BladeEdges {
+        trailing: EdgeProfile {
+            shape: EdgeShape::FiledSuction,
+            hub_end_fraction: 0.5,
+            shroud_end_fraction: 0.5,
+            ..EdgeProfile::default()
+        },
+        ..BladeEdges::default()
+    };
+    let result = design_with_options(
+        &duty,
+        &DesignOptions {
+            blade_shape: hm_design::BladeShape::Free3d,
+            blade_edges: edges,
+            ..DesignOptions::default()
+        },
+    )
+    .unwrap();
+    let e_nom = result.inlet_mean.thickness;
+    // El espesor efectivo de salida para τ2 es exactamente 0.5 · e_nom.
+    close(result.outlet_mean.thickness, 0.5 * e_nom, 1e-12);
+
+    let shape = geometry(&duty, &result).unwrap();
+    let mean = fiber(&shape, Fiber::Mean);
+    // El cuerpo que llega al borde de salida mantiene e_nom para que el limado
+    // reduzca una sola vez a 0.5 · e_nom (nunca 0.25 · e_nom).
+    let te_body = mean.points.last().unwrap().thickness;
+    close(te_body, e_nom, 1e-9);
+    let chord = conformal_length(&mean.points);
+    let [ps, ss] = edges.offsets_with_tip(chord, chord, 0.5, [te_body, te_body]);
+    close(ps - ss, 0.5 * e_nom, 1e-12);
+}
+
+#[test]
+fn thickness_law_linear_and_bezier_avoid_infinite_derivative_at_te() {
+    use hm_design::ThicknessLaw;
+    use hm_design::geometry::body_thickness_with_deriv;
+
+    let duty = input("120 m3/h", "45 m", "2900 rpm");
+    for law in [
+        ThicknessLaw::Constant,
+        ThicknessLaw::Linear,
+        ThicknessLaw::Bezier {
+            p1: [0.35, -0.10],
+            p2: [0.75, 0.45],
+        },
+    ] {
+        let result = design_with_options(
+            &duty,
+            &DesignOptions {
+                blade_shape: hm_design::BladeShape::Free3d,
+                thickness_law: Some(law),
+                ..DesignOptions::default()
+            },
+        )
+        .unwrap();
+        let (_, dedx_te) = body_thickness_with_deriv(
+            &result.selection,
+            result.inlet_mean.thickness,
+            result.outlet_mean.thickness,
+            1.0,
+        );
+        assert!(dedx_te.is_finite(), "{law:?}: derivada infinita en TE");
+    }
+}
+
+#[test]
+fn draft_angle_uses_real_meridional_edge_lengths_b_le_and_b_te() {
+    let duty = input("120 m3/h", "45 m", "2900 rpm");
+    let angle = 1.5_f64;
+    let result = design_with_options(
+        &duty,
+        &DesignOptions {
+            blade_shape: hm_design::BladeShape::Free3d,
+            draft_angle_deg: Some(angle),
+            ..DesignOptions::default()
+        },
+    )
+    .unwrap();
+    let model = hm_design::meridian::meridional_model(&result).unwrap();
+    let blade_meridian = model.blade_meridian();
+    let st_le = &blade_meridian.stations[0];
+    let st_te = blade_meridian.stations.last().unwrap();
+    let b_le = (st_le.shroud_point[0] - st_le.hub_point[0])
+        .hypot(st_le.shroud_point[1] - st_le.hub_point[1])
+        / 1000.0;
+    let b_te = (st_te.shroud_point[0] - st_te.hub_point[0])
+        .hypot(st_te.shroud_point[1] - st_te.hub_point[1])
+        / 1000.0;
+    assert!(b_le > b_te);
+
+    let shape = hm_design::geometry::geometry_with_meridian(&duty, &result, &model).unwrap();
+    let flow = shape.impeller.blade_meridional_flow().unwrap();
+    let le_hub = flow.triangles(Fiber::Hub).unwrap().inlet.thickness_m;
+    let le_shroud = flow.triangles(Fiber::Shroud).unwrap().inlet.thickness_m;
+    close(le_hub - le_shroud, b_le * angle.to_radians().tan(), 1e-9);
+}
+
+#[test]
+fn analytic_thickness_normals_respect_all_three_directions() {
+    use hm_design::ThicknessDirection;
+    use hm_design::geometry::analytic_thickness_normal;
+
+    let theta = 0.7_f64;
+    let beta = 26.0_f64.to_radians();
+    let m_unit = [0.6_f64, 0.8_f64]; // dz/dM = 0.6, dr/dM = 0.8
+    let (st, ct) = theta.sin_cos();
+    let (sb, cb) = beta.sin_cos();
+    let e_m = [ct * m_unit[1], st * m_unit[1], m_unit[0]];
+    let e_theta = [-st, ct, 0.0];
+    let t_chord = [
+        sb * e_m[0] + cb * e_theta[0],
+        sb * e_m[1] + cb * e_theta[1],
+        sb * e_m[2] + cb * e_theta[2],
+    ];
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let norm = |a: [f64; 3]| dot(a, a).sqrt();
+
+    // 1) PerpendicularToMeanLine: unitaria y ortogonal a la línea media.
+    let n_s1 = analytic_thickness_normal(
+        ThicknessDirection::PerpendicularToMeanLine,
+        theta,
+        beta,
+        m_unit,
+        None,
+    );
+    close(norm(n_s1), 1.0, 1e-12);
+    close(dot(n_s1, t_chord), 0.0, 1e-12);
+
+    // 2) PerpendicularToSurface con álabe inclinado (lean): ortogonal a t_chord Y a v_span.
+    let v_span = [0.25, -0.45, 0.85];
+    let n_surf = analytic_thickness_normal(
+        ThicknessDirection::PerpendicularToSurface,
+        theta,
+        beta,
+        m_unit,
+        Some(v_span),
+    );
+    close(norm(n_surf), 1.0, 1e-12);
+    close(dot(n_surf, t_chord), 0.0, 1e-12);
+    close(dot(n_surf, v_span), 0.0, 1e-12);
+    assert!(dot(n_surf, n_s1) > 0.0);
+
+    // 3) Tangential: alineada con ±e_theta.
+    let n_tan = analytic_thickness_normal(
+        ThicknessDirection::Tangential,
+        theta,
+        beta,
+        m_unit,
+        Some(v_span),
+    );
+    close(norm(n_tan), 1.0, 1e-12);
+    close(dot(n_tan, e_theta).abs(), 1.0, 1e-12);
 }

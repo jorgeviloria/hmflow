@@ -9,9 +9,10 @@ use crate::kit::{tokens, widgets};
 
 pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
     let t = tokens::of(ui.ctx());
+    let dark = ui.ctx().theme() == egui::Theme::Dark;
     egui::Panel::top("hmflow_app_bar")
         .exact_size(44.0)
-        .show_separator_line(false)
+        .show_separator_line(!dark)
         .frame(
             egui::Frame::new()
                 .fill(t.app_bar)
@@ -27,8 +28,16 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
                 }
                 let bar_visuals = ui.visuals().clone();
                 ui.visuals_mut().widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
-                ui.visuals_mut().widgets.hovered.weak_bg_fill = Color32::from_white_alpha(22);
-                ui.visuals_mut().widgets.active.weak_bg_fill = Color32::from_white_alpha(30);
+                ui.visuals_mut().widgets.hovered.weak_bg_fill = if dark {
+                    Color32::from_white_alpha(22)
+                } else {
+                    Color32::from_black_alpha(14)
+                };
+                ui.visuals_mut().widgets.active.weak_bg_fill = if dark {
+                    Color32::from_white_alpha(30)
+                } else {
+                    Color32::from_black_alpha(22)
+                };
                 ui.menu_button(RichText::new("Archivo").color(t.text_on_dark), |ui| {
                     for label in [
                         "Nuevo",
@@ -63,8 +72,19 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
                 ui.separator();
                 ui.add_space(6.0);
                 egui::Frame::new()
-                    .fill(Color32::from_white_alpha(7))
-                    .stroke(egui::Stroke::new(1.0, Color32::from_white_alpha(16)))
+                    .fill(if dark {
+                        Color32::from_white_alpha(7)
+                    } else {
+                        t.panel_alt
+                    })
+                    .stroke(egui::Stroke::new(
+                        1.0,
+                        if dark {
+                            Color32::from_white_alpha(16)
+                        } else {
+                            t.border
+                        },
+                    ))
                     .corner_radius(6.0)
                     .inner_margin(egui::Margin::symmetric(12, 4))
                     .show(ui, |ui| {

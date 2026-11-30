@@ -16,7 +16,7 @@ use hm_units::{Quantity, parse_quantity, parse_unit};
 use crate::analysis::{Analysis, CurvePoints, require_mechanics_and_viscosity};
 use crate::case::Case;
 use crate::convert::{
-    MAX_COUNT, case_from_project, casing_results, eye_is_fixed, is_eye_selection,
+    MAX_COUNT, case_from_project, derived_selections, eye_is_fixed, is_eye_selection,
 };
 use crate::dispatch::analyze;
 use crate::error::{EngineError, cli_message};
@@ -391,6 +391,7 @@ fn stale_selections(
         blade_count: case.design.blade_count.filter(|_| locked("blade_count")),
         c0: case.design.c0.filter(|_| eye_kept("c0")),
         cm0: case.design.cm0.filter(|_| eye_kept("cm0")),
+        eye_diameter: case.design.eye_diameter,
         j: case.design.j.filter(|_| eye_kept("J")),
         margin: case.design.margin,
         eta_v: case.design.eta_v,
@@ -411,7 +412,19 @@ fn stale_selections(
         blade_thickness_hub: case.design.blade_thickness_hub,
         blade_thickness_shroud: case.design.blade_thickness_shroud,
         draft_angle_deg: case.design.draft_angle_deg,
+        draft_anchor: case.design.draft_anchor,
+        blade_shape: case.design.blade_shape,
+        blockage_mode: case.design.blockage_mode,
+        shockless_ratio: case.design.shockless_ratio,
+        pre_swirl: case.design.pre_swirl,
+        trailing_hub: case.design.trailing_hub,
+        trailing_shroud: case.design.trailing_shroud,
+        slip_model: case.design.slip_model,
+        slip_user: case.design.slip_user,
+        pfleiderer_a: case.design.pfleiderer_a,
+        impeller: case.design.impeller,
         outlet_hub_radius: case.design.outlet_hub_radius,
+        outlet_width: case.design.outlet_width,
         beta_abscissa: case.design.beta_abscissa,
         radial_inlet: case.design.radial_inlet,
         suction_specific_speed: case.design.suction_specific_speed,
@@ -420,7 +433,7 @@ fn stale_selections(
         ..DesignOptions::default()
     };
     let fresh = design_with_options(input, &data_only)?;
-    let results = casing_results(project);
+    let results = derived_selections(project);
     Ok(NQ_SELECTIONS
         .into_iter()
         .filter(|name| !results.contains(name))
